@@ -4,7 +4,8 @@ from collections import Counter
 import urllib.parse as up, urllib.request as ur
 from datetime import datetime, timedelta, timezone
 
-DAYS_AHEAD, MIN_LIQ, HTML_FILE = 7, 1000, "watchlist.html"
+DAYS_AHEAD, MIN_LIQ, HTML_FILE = 7, 1000, os.environ.get("HTML_FILE", "watchlist.html")
+ON_GITHUB = bool(os.environ.get("GITHUB_ACTIONS"))
 LIQ_BAND = 0.05  # count only orders within this many dollars of the midpoint
 # Only sports and short-cycle markets are excluded
 SPORTS = {"sports","esports"}
@@ -164,6 +165,11 @@ with cf.ThreadPoolExecutor(max_workers=16) as pool:
 
 results.sort(key=lambda x: (x["end_dt"], -x["liq"]))
 print(f"Found {len(results)} markets within {DAYS_AHEAD} days. Book drops: {dict(book_drop)} | total {time.monotonic() - started:.0f}s", flush=True)
+if ON_GITHUB:
+    # fail the run, keeping the last good page online, rather than publish a broken list
+    failed = sum(n for k, n in book_drop.items() if k.startswith("ERROR"))
+    if not events or failed > len(shortlist) * 0.1:
+        sys.exit(f"Not publishing: {len(events)} events, {failed} failed book requests")
 for r in results[:5]:
     print(f"- {r['q']} | {r['opt']} | {r['dates']}")
 sample = [r["slug"] for r in results[:2]] or [c["slug"] for c in shortlist[:2]]
@@ -247,9 +253,14 @@ p{padding:0 10px}
 .usd{color:#34d399}
 .low{color:#94a3b8}
 """
+# reload every 2 minutes, and on returning to the tab; the timestamp in the URL dodges the cached copy
+reload_js = ("<script>const born=Date.now(),go=()=>location.replace(location.pathname+'?t='+Date.now());"
+             "setInterval(go,120000);document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-born>60000)go()})</script>"
+             if ON_GITHUB else "")
 page = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><style>{css}</style></head><body><div class='wrap'>"
         f"<header><h1>{len(results)} markets</h1><span class='stamp'>{clock(now.astimezone())}</span><div class='cols'><span>GAIN</span><span>PUT IN</span></div></header>"
-        f"{''.join(body)}</div></body></html>")
+        f"{''.join(body)}</div>{reload_js}</body></html>")
 
 with open(HTML_FILE, "w", encoding="utf-8") as f: f.write(page)
-subprocess.run(["view", os.path.abspath(HTML_FILE)], check=False)
+if not ON_GITHUB:
+    subprocess.run(["view", os.path.abspath(HTML_FILE)], check=False)
