@@ -176,6 +176,7 @@ sample = [r["slug"] for r in results[:2]] or [c["slug"] for c in shortlist[:2]]
 with open("sample.json", "w", encoding="utf-8") as f: json.dump([raw[x] for x in sample], f, indent=1)
 
 fmt_usd = lambda v: f"${v/1e6:.2f}M" if v >= 1e6 else (f"${v/1e3:.{0 if v >= 1e5 else 1}f}K" if v >= 1e3 else f"${v:,.0f}")
+usd_class = lambda v: "usd big" if v > 10_000 else "usd"  # orange above $10,000
 clock = lambda d: d.strftime("%I:%M %p").lstrip("0")
 
 def gain(px):
@@ -216,8 +217,8 @@ def row_html(m, mixed):
     return (f"<div class='row'><a class='title' href='{event_url}'><div>{html.escape(title)} <span class='cat'>{html.escape(m['tag'].upper())}</span></div></a>"
             f"<a class='pick' href='{html.escape(outcome_url)}'>"
             f"<div class='side'><span class='{m['side'].lower()}'>{m['side']}</span>{when}</div>"
-            f"<div class='box'><div class='top'><span>{gain(m['best_px'])}</span><span class='usd'>{fmt_usd(m['best_usd'])}</span></div>"
-            f"<div class='bot'><span class='low'>{gain(m['avg_px'])}</span><span class='usd'>{fmt_usd(m['liq'])}</span></div></div></a></div>")
+            f"<div class='box'><div class='top'><span>{gain(m['best_px'])}</span><span class='{usd_class(m['best_usd'])}'>{fmt_usd(m['best_usd'])}</span></div>"
+            f"<div class='bot'><span class='low'>{gain(m['avg_px'])}</span><span class='{usd_class(m['liq'])}'>{fmt_usd(m['liq'])}</span></div></div></a></div>")
 
 body = []
 for day, rows in days.items():
@@ -251,6 +252,7 @@ p{padding:0 10px}
 .top{font-size:19px;line-height:23px}
 .bot{font-size:12.5px;line-height:16px;border-top:1px solid #2b3750}
 .usd{color:#34d399}
+.usd.big{color:#fb923c}
 .low{color:#94a3b8}
 """
 # reload every 2 minutes, and on returning to the tab; the timestamp in the URL dodges the cached copy
