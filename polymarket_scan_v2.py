@@ -256,7 +256,7 @@ p{padding:0 10px}
 .top{font-size:17px;line-height:22px}
 .bot{font-size:12.5px;line-height:16px;border-top:1px solid #2b3750}
 .usd{color:#34d399}
-.usd.big{color:#fb923c}.usd.dim{color:#94a3b8}
+.usd.big{color:#fb923c}.usd.dim{color:#64748b}
 .low{color:#94a3b8}
 """
 # reload every 2 minutes, and on returning to the tab; the timestamp in the URL dodges the cached copy
