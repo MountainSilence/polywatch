@@ -186,7 +186,7 @@ clock = lambda d: d.strftime("%I:%M %p").lstrip("0")
 def gain(px):
     # profit as a share of money put in (px includes the taker fee), if the bet wins
     g = (1 - px) / px * 100
-    return f"{g:.1f}%" if g < 10 else f"{g:.0f}%"
+    return f"{g:.1f}%"
 
 days = {}
 for m in results:
@@ -238,7 +238,7 @@ body{margin:0;background:#0b0f19;color:#f1f5f9;font-family:-apple-system,system-
 header{display:flex;align-items:flex-end;gap:6px;padding:14px 10px 8px}
 h1{margin:0;font-size:18px}
 .stamp{flex:1;font-size:11px;color:#94a3b8;margin-left:2px}
-.cols{width:136px;display:flex;justify-content:space-between;box-sizing:border-box;padding-left:14px;font-size:10px;font-weight:700;color:#94a3b8}
+.cols{width:142px;display:flex;justify-content:space-between;box-sizing:border-box;padding-left:14px;font-size:10px;font-weight:700;color:#94a3b8}
 h2{margin:0;height:26px;line-height:26px;padding:0 10px;background:#131a2a;font-size:11px;color:#93c5fd}
 p{padding:0 10px}
 .row{display:flex;align-items:stretch;min-height:49px;border-bottom:1px solid #1e293b}
@@ -251,7 +251,7 @@ p{padding:0 10px}
 .side small{display:block;font-size:9px;font-weight:400;color:#94a3b8;margin-top:2px;white-space:nowrap}
 .yes{background:#172b4d;color:#93c5fd}
 .no{background:#43161c;color:#fca5a5}
-.box{width:136px;flex:none;box-sizing:border-box;padding:2px 7px;border-radius:7px;background:#131a2a;font-weight:700}
+.box{width:142px;flex:none;box-sizing:border-box;padding:2px 7px;border-radius:7px;background:#131a2a;font-weight:700}
 .top,.bot{display:flex;gap:8px;justify-content:space-between;align-items:baseline}
 .top{font-size:17px;line-height:22px}
 .bot{font-size:12.5px;line-height:16px;border-top:1px solid #2b3750}
