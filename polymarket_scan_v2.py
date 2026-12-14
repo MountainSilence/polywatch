@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 DAYS_AHEAD, MIN_LIQ, HTML_FILE = 30, 1000, os.environ.get("HTML_FILE", "watchlist.html")
 ON_GITHUB = bool(os.environ.get("GITHUB_ACTIONS"))
 LIQ_BAND = 0.05  # count only orders within this many dollars of the midpoint
+TAKER_FEE = 0.10  # app fee = TAKER_FEE x price x (1 - price) per contract; change if your tier differs
 # Only sports and short-cycle markets are excluded
 SPORTS = {"sports","esports"}
 SHORT_TAGS = {"15m","1h","daily","daily-close","up-or-down","recurring"}
@@ -152,8 +153,11 @@ def check_book(it):
         if it["v24"] + vtot <= 0: book_drop["never traded"] += 1; return None
         best_px, best_qty = levels[0] if levels else (0.0, 0.0)
         avg_px = liq / sum(q for _, q in levels)  # average price if you take everything in the band
+        cost = lambda p: p + TAKER_FEE * p * (1 - p)  # price plus fee for one contract
+        best_cost = cost(best_px)
+        avg_cost = sum(cost(p) * q for p, q in levels) / sum(q for _, q in levels)
         if side == "NO": prob, bb, ba = 1 - prob, 1 - ba, 1 - bb
-        it.update({"side":side,"best_px":best_px,"best_usd":best_px * best_qty,"avg_px":avg_px,"prob":prob,"bid":bb,"ask":ba,"liq":liq,"oi":num(st.get("openInterest")),"vtot":vtot})
+        it.update({"side":side,"best_px":best_px,"best_usd":best_px * best_qty,"avg_px":avg_px,"best_cost":best_cost,"avg_cost":avg_cost,"prob":prob,"bid":bb,"ask":ba,"liq":liq,"oi":num(st.get("openInterest")),"vtot":vtot})
         return it
     except Exception as e:
         book_drop[f"ERROR {type(e).__name__} {getattr(e, 'code', '')}".strip()] += 1
@@ -176,11 +180,11 @@ sample = [r["slug"] for r in results[:2]] or [c["slug"] for c in shortlist[:2]]
 with open("sample.json", "w", encoding="utf-8") as f: json.dump([raw[x] for x in sample], f, indent=1)
 
 fmt_usd = lambda v: f"${v/1e6:.2f}M" if v >= 1e6 else (f"${v/1e3:.{0 if v >= 1e5 else 1}f}K" if v >= 1e3 else f"${v:,.0f}")
-usd_class = lambda v: "usd big" if v > 10_000 else "usd"  # orange above $10,000
+usd_class = lambda v: "usd big" if v > 10_000 else ("usd dim" if round(v) < 1_000 else "usd")  # orange above $10,000, gray below $1,000
 clock = lambda d: d.strftime("%I:%M %p").lstrip("0")
 
 def gain(px):
-    # profit as a share of money put in, if the bet wins, before fees
+    # profit as a share of money put in (px includes the taker fee), if the bet wins
     g = (1 - px) / px * 100
     return f"{g:.1f}%" if g < 10 else f"{g:.0f}%"
 
@@ -217,8 +221,8 @@ def row_html(m, mixed):
     return (f"<div class='row'><a class='title' href='{event_url}'><div>{html.escape(title)} <span class='cat'>{html.escape(m['tag'].upper())}</span></div></a>"
             f"<a class='pick' href='{html.escape(outcome_url)}'>"
             f"<div class='side'><span class='{m['side'].lower()}'>{m['side']}</span>{when}</div>"
-            f"<div class='box'><div class='top'><span>{gain(m['best_px'])}</span><span class='{usd_class(m['best_usd'])}'>{fmt_usd(m['best_usd'])}</span></div>"
-            f"<div class='bot'><span class='low'>{gain(m['avg_px'])}</span><span class='{usd_class(m['liq'])}'>{fmt_usd(m['liq'])}</span></div></div></a></div>")
+            f"<div class='box'><div class='top'><span>{gain(m['best_cost'])}</span><span class='{usd_class(m['best_usd'])}'>{fmt_usd(m['best_usd'])}</span></div>"
+            f"<div class='bot'><span class='low'>{gain(m['avg_cost'])}</span><span class='{usd_class(m['liq'])}'>{fmt_usd(m['liq'])}</span></div></div></a></div>")
 
 body = []
 for day, rows in days.items():
@@ -252,7 +256,7 @@ p{padding:0 10px}
 .top{font-size:17px;line-height:22px}
 .bot{font-size:12.5px;line-height:16px;border-top:1px solid #2b3750}
 .usd{color:#34d399}
-.usd.big{color:#fb923c}
+.usd.big{color:#fb923c}.usd.dim{color:#94a3b8}
 .low{color:#94a3b8}
 """
 # reload every 2 minutes, and on returning to the tab; the timestamp in the URL dodges the cached copy
