@@ -245,7 +245,7 @@ p{padding:0 10px}
 .row a{display:flex;align-items:center;padding:4px 0;color:inherit;text-decoration:none}
 .pick{flex:none;gap:6px;padding:4px 10px 4px 6px!important}
 .title{flex:1;padding-left:10px!important;min-width:0;font-size:13.5px;line-height:17px;font-weight:600;overflow-wrap:anywhere}
-.out{color:#94a3b8}
+.out{color:#b8c4d6}
 .cat{font-size:9.5px;font-weight:600;letter-spacing:.04em;color:#8290a8;margin-left:2px;white-space:nowrap}
 .side{width:30px;flex:none;text-align:center;font-size:10px;font-weight:700}
 .side span{display:block;border-radius:4px;padding:2px 0}
