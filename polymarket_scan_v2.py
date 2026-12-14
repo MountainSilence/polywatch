@@ -4,7 +4,7 @@ from collections import Counter
 import urllib.parse as up, urllib.request as ur
 from datetime import datetime, timedelta, timezone
 
-DAYS_AHEAD, MIN_LIQ, HTML_FILE = 7, 1000, os.environ.get("HTML_FILE", "watchlist.html")
+DAYS_AHEAD, MIN_LIQ, HTML_FILE = 30, 1000, os.environ.get("HTML_FILE", "watchlist.html")
 ON_GITHUB = bool(os.environ.get("GITHUB_ACTIONS"))
 LIQ_BAND = 0.05  # count only orders within this many dollars of the midpoint
 # Only sports and short-cycle markets are excluded
