@@ -1,5 +1,6 @@
 name: scan
 on:
+  push:
   schedule:
     - cron: "3-58/5 * * * *"
   workflow_dispatch:
