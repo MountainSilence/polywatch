@@ -213,12 +213,12 @@ OUTCOME_URL = "https://polymarket.us/event/{event}?marketSlug={market}"
 def row_html(m, mixed):
     ev = m["ev"]
     out = m["opt"] or (m["q"] if m["q"] != ev else "")
-    title = f"{ev}: {out}" if out and out.lower() not in ev.lower() else ev
+    tail = f"<span class='out'> - {html.escape(out)}</span>" if out and out.lower() not in ev.lower() else ""
     # show a per-row end time only when the day's markets end at different times
     when = f"<small>{clock(m['end_dt'].astimezone())[:-1].replace(' ', '').lower()}</small>" if mixed else ""
     event_url = f"https://polymarket.us/event/{up.quote(m['eslug'])}"
     outcome_url = OUTCOME_URL.format(event=up.quote(m['eslug']), market=up.quote(m['slug']))
-    return (f"<div class='row'><a class='title' href='{event_url}'><div>{html.escape(title)} <span class='cat'>{html.escape(m['tag'].upper())}</span></div></a>"
+    return (f"<div class='row'><a class='title' href='{event_url}'><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span></div></a>"
             f"<a class='pick' href='{html.escape(outcome_url)}'>"
             f"<div class='side'><span class='{m['side'].lower()}'>{m['side']}</span>{when}</div>"
             f"<div class='box'><div class='top'><span>{gain(m['best_cost'])}</span><span class='{usd_class(m['best_usd'])}'>{fmt_usd(m['best_usd'])}</span></div>"
@@ -245,6 +245,7 @@ p{padding:0 10px}
 .row a{display:flex;align-items:center;padding:4px 0;color:inherit;text-decoration:none}
 .pick{flex:none;gap:6px;padding:4px 10px 4px 6px!important}
 .title{flex:1;padding-left:10px!important;min-width:0;font-size:13.5px;line-height:17px;font-weight:600;overflow-wrap:anywhere}
+.out{color:#94a3b8}
 .cat{font-size:9.5px;font-weight:600;letter-spacing:.04em;color:#8290a8;margin-left:2px;white-space:nowrap}
 .side{width:30px;flex:none;text-align:center;font-size:10px;font-weight:700}
 .side span{display:block;border-radius:4px;padding:2px 0}
@@ -264,7 +265,7 @@ reload_js = ("<script>const born=Date.now(),go=()=>location.replace(location.pat
              "setInterval(go,120000);document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-born>60000)go()})</script>"
              if ON_GITHUB else "")
 page = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><style>{css}</style></head><body><div class='wrap'>"
-        f"<header><h1>{len(results)} markets</h1><span class='stamp'>{clock(now.astimezone())}</span><div class='cols'><span>GAIN</span><span>PUT IN</span></div></header>"
+        f"<header><h1>{len(results)} markets</h1><span class='stamp'>{clock(now.astimezone())}</span><div class='cols'><span>RETURN</span><span>BOOK $</span></div></header>"
         f"{''.join(body)}</div>{reload_js}</body></html>")
 
 with open(HTML_FILE, "w", encoding="utf-8") as f: f.write(page)
