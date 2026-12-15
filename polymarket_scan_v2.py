@@ -4,7 +4,7 @@ from collections import Counter
 import urllib.parse as up, urllib.request as ur
 from datetime import datetime, timedelta, timezone
 
-DAYS_AHEAD, MIN_LIQ, HTML_FILE = 30, 1000, os.environ.get("HTML_FILE", "watchlist.html")
+DAYS_AHEAD, MIN_PROFIT, HTML_FILE = 30, 50, os.environ.get("HTML_FILE", "watchlist.html")
 ON_GITHUB = bool(os.environ.get("GITHUB_ACTIONS"))
 LIQ_BAND = 0.05  # count only orders within this many dollars of the midpoint
 TAKER_FEE = 0.10  # app fee = TAKER_FEE x price x (1 - price) per contract; change if your tier differs
@@ -170,12 +170,15 @@ def check_book(it):
         book = asks if side == "YES" else bids
         levels = [(p if side == "YES" else 1 - p, q) for p, q in book if abs(p - mid) <= LIQ_BAND + 1e-9]
         liq = sum(p * q for p, q in levels)
-        if liq < MIN_LIQ: book_drop["low liquidity"] += 1; return None
+        cost = lambda p: p + TAKER_FEE * p * (1 - p)  # price plus fee for one contract
+        # Sliding floor: filling everything within the band must win at least MIN_PROFIT after fees,
+        # i.e. the book needed is MIN_PROFIT / return (25% -> $200, 5% -> $1,000, 1% -> $5,000).
+        profit = sum(q for _, q in levels) - sum(cost(p) * q for p, q in levels)
+        if not levels or profit < MIN_PROFIT: book_drop["profit under floor"] += 1; return None
         vtot = max(it["vtot"], num(st.get("sharesTraded")))
         if it["v24"] + vtot <= 0: book_drop["never traded"] += 1; return None
         best_px, best_qty = levels[0] if levels else (0.0, 0.0)
         avg_px = liq / sum(q for _, q in levels)  # average price if you take everything in the band
-        cost = lambda p: p + TAKER_FEE * p * (1 - p)  # price plus fee for one contract
         best_cost = cost(best_px)
         avg_cost = sum(cost(p) * q for p, q in levels) / sum(q for _, q in levels)
         if side == "NO": prob, bb, ba = 1 - prob, 1 - ba, 1 - bb
@@ -287,7 +290,7 @@ for day, rows in days.items():
     body.append(f"<h2>{day_header(day, rows)}</h2>")
     body.extend(row_html(m, mixed) for m in rows)
 if not body:
-    body = [f"<p>No markets matched ${MIN_LIQ:,} within {LIQ_BAND*100:.0f}c in 5-25% or 75-95% over {DAYS_AHEAD} days.</p>"]
+    body = [f"<p>No markets matched ${MIN_PROFIT} of profit within {LIQ_BAND*100:.0f}c in 5-25% or 75-95% over {DAYS_AHEAD} days.</p>"]
 
 css = """
 body{margin:0;background:#0b0f19;color:#f1f5f9;font-family:-apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums}
