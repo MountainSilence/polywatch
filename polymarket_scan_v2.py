@@ -8,7 +8,7 @@ DAYS_AHEAD, MIN_PROFIT, HTML_FILE = 30, 50, os.environ.get("HTML_FILE", "watchli
 ON_GITHUB = bool(os.environ.get("GITHUB_ACTIONS"))
 LIQ_BAND = 0.05  # only used to skip quotes with a wide spread
 PRICE_CAP = 0.99  # never walk the book past this price per contract
-BOTTOM_PROFIT = 200  # bottom row: most you'd put in = this much profit / the after-fee return at the price you've reached (so ~$200 at every return, a bit more if cheaper contracts come first)
+BOTTOM_PROFIT = 300  # bottom row: most you'd put in = this much profit / the after-fee return at the price you've reached (so ~$200 at every return, a bit more if cheaper contracts come first)
 def stake_limit(r):
     """Most you'd put into one outcome at after-fee return r: the stake that would win BOTTOM_PROFIT at that return."""
     return BOTTOM_PROFIT / r
