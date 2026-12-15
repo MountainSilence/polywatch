@@ -271,8 +271,8 @@ def row_html(m, mixed):
     event_url = f"https://polymarket.us/event/{up.quote(m['eslug'])}"
     outcome_url = OUTCOME_URL.format(event=up.quote(m['eslug']), market=up.quote(m['slug']))
     left = (f"<span>M:{fmt_usd(m['ev_oi'])}</span> | " if m["ev_n"] > 1 and m["ev_oi"] is not None else "") + f"<span>O:{fmt_usd(m['oi'])}</span>"
-    mult = m["liq"] / m["mkt_oi"] if m["mkt_oi"] else None  # Book $ as a multiple of market open interest
-    mult = "n/a" if mult is None else ("<0.01x" if mult < 0.005 else f"{mult:.2f}x")
+    mult = m["mkt_oi"] / m["liq"] if m["liq"] else None  # how many times bigger the market's open interest is than Book $
+    mult = "n/a" if mult is None else ("<1x" if mult < 1 else f"{mult:.0f}x")
     play = f"<span class='l'>{left}</span><span class='r'>{ago(m['last_trade'])} | ({html.escape(mult)})</span>"
     return (f"<div class='row'><a class='title' href='{event_url}'><div><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span></div><div class='oi'>{play}</div></div></a>"
             f"<a class='pick' href='{html.escape(outcome_url)}'>"
