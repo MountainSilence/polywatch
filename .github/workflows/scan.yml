@@ -6,16 +6,12 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  pages: write
-  id-token: write
 concurrency:
   group: scan
 jobs:
-  scan:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 4
-    environment:
-      name: github-pages
     steps:
       - uses: actions/checkout@v6
       - run: mkdir site && python3 polymarket_scan_v2.py
@@ -25,4 +21,14 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+    steps:
       - uses: actions/deploy-pages@v5
