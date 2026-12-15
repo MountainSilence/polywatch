@@ -1,4 +1,4 @@
-import concurrent.futures as cf, gzip, html, json, os, subprocess, sys, threading, time
+import concurrent.futures as cf, gzip, html, json, os, re, subprocess, sys, threading, time
 import urllib.error as ue
 from collections import Counter
 import urllib.parse as up, urllib.request as ur
@@ -82,6 +82,25 @@ def num(v):
     try: return float(v)
     except (TypeError, ValueError): return 0.0
 
+MONTHS = {m: i for i, m in enumerate(["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"], 1)}
+def own_deadline(m):
+    """The deadline in this market's own title or slug (e.g. 'June 30, 2027'), or None.
+    Needed because event.endDate is just the earliest market's date and is shared by every market under the event."""
+    from zoneinfo import ZoneInfo
+    for t in (m.get("titleShort"), m.get("title")):
+        r = re.search(r"\b([A-Za-z]{3,9})\.? (\d{1,2}),? (20\d\d)\b", t or "")
+        if r and r.group(1).lower()[:3] in MONTHS: y, mo, d = int(r.group(3)), MONTHS[r.group(1).lower()[:3]], int(r.group(2)); break
+    else:
+        sl = m.get("slug") or ""
+        r = re.search(r"-(\d{2})-(\d{2})-(20\d\d)$", sl)  # ...-06-30-2027
+        if r: mo, d, y = int(r.group(1)), int(r.group(2)), int(r.group(3))
+        else:
+            r = re.search(r"-(20\d\d)-(\d{2})-(\d{2})$", sl)  # ...-2026-12-31
+            if not r: return None
+            y, mo, d = int(r.group(1)), int(r.group(2)), int(r.group(3))
+    try: return datetime(y, mo, d, 23, 59, tzinfo=ZoneInfo("America/New_York"))
+    except ValueError: return None
+
 candidates, drop, raw = [], Counter(), {}
 for ev in events:
     mkts = ev.get("markets") or []
@@ -105,6 +124,8 @@ for ev in events:
         if not ends: drop["no future endDate"] += 1; continue
         end_dt = min(ends)
         if end_dt > cutoff: drop["endDate beyond window"] += 1; continue
+        own = own_deadline(m)
+        if own and own > cutoff: drop["this outcome's own date beyond window"] += 1; continue
         base_q = m.get("question") or m.get("title") or ev.get("title") or slug
         opt = get_outcome(m, ev.get("title"), base_q)
         qb, qa = num(m.get("bestBidQuote")), num(m.get("bestAskQuote"))
