@@ -9,6 +9,7 @@ ON_GITHUB = bool(os.environ.get("GITHUB_ACTIONS"))
 LIQ_BAND = 0.05  # only used to skip quotes with a wide spread
 PRICE_CAP = 0.99  # never walk the book past this price per contract
 PLANS = (200, 300, 400)  # daily profit lines: each plan spreads its target over up to target / MIN_PROFIT positions (fewer, and bigger, if the day has fewer rows)
+SPARE_WINS = (50, 100, 200)  # rows beyond every plan show the stake for each of these wins
 TAKER_FEE = 0.10  # app fee = TAKER_FEE x price x (1 - price) per contract; change if your tier differs
 cost = lambda p: p + TAKER_FEE * p * (1 - p)  # price plus fee for one contract
 def walk_ladder(ladder, target):
@@ -317,7 +318,9 @@ def plan_day(rows):
         if n < full: each = f" · {'up to ' if max(alloc) - min(alloc) > 0.5 else ''}${max(alloc):,.0f} each"
         bars.append((n - 1, k, f"${T} line · {n} position{'s' if n != 1 else ''}{each}", f"${sum(stakes):,.0f} in"))
         used = max(used, n)
-    for i in range(used, m): lines[i].append((0, rows[i]["best_usd"], MIN_PROFIT))  # spare: what it would cost to win the minimum
+    for i in range(used, m):  # spare rows: what it would cost to win $50 / $100 / $200, as far as the book goes
+        for w in SPARE_WINS:
+            if w <= rows[i]["cap_profit"] + 1e-6: lines[i].append((0, walk_ladder(rows[i]["ladder"], w)[0], w))
     return lines, bars
 
 body = []
