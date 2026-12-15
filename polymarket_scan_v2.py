@@ -6,7 +6,9 @@ from datetime import datetime, timedelta, timezone
 
 DAYS_AHEAD, MIN_PROFIT, HTML_FILE = 30, 50, os.environ.get("HTML_FILE", "watchlist.html")
 ON_GITHUB = bool(os.environ.get("GITHUB_ACTIONS"))
-LIQ_BAND = 0.05  # count only orders within this many dollars of the midpoint
+LIQ_BAND = 0.05  # only used to skip quotes with a wide spread
+PRICE_CAP = 0.95  # never walk the book past this price per contract
+MAX_PROFIT = 200  # bottom row: stake to make this much (or the whole book if it can't)
 TAKER_FEE = 0.10  # app fee = TAKER_FEE x price x (1 - price) per contract; change if your tier differs
 MIN_MARKET_OI = 10_000  # hide markets whose whole-market open interest ($) is below this
 # Only sports and short-cycle markets are excluded
@@ -168,21 +170,28 @@ def check_book(it):
         # Yes favorite: buy Yes from the offers. Longshot: buy No against the Yes bids at (1 - bid).
         side, mid = ("YES" if prob >= 0.5 else "NO"), (bb + ba) / 2
         book = asks if side == "YES" else bids
-        levels = [(p if side == "YES" else 1 - p, q) for p, q in book if abs(p - mid) <= LIQ_BAND + 1e-9]
-        liq = sum(p * q for p, q in levels)
+        # Walk the book from the best price outward, never paying more than PRICE_CAP per contract (the top of the 75-95% band).
         cost = lambda p: p + TAKER_FEE * p * (1 - p)  # price plus fee for one contract
-        # Sliding floor: filling everything within the band must win at least MIN_PROFIT after fees,
-        # i.e. the book needed is MIN_PROFIT / return (25% -> $200, 5% -> $1,000, 1% -> $5,000).
-        profit = sum(q for _, q in levels) - sum(cost(p) * q for p, q in levels)
-        if not levels or profit < MIN_PROFIT: book_drop["profit under floor"] += 1; return None
+        ladder = [(p if side == "YES" else 1 - p, q) for p, q in book]
+        ladder = sorted((px, q) for px, q in ladder if px <= PRICE_CAP + 1e-9)
+        def walk(target):
+            """Buy up the book until the after-fee profit reaches target (or the book runs out). Returns (stake, profit, contracts)."""
+            stake = prof = n = 0.0
+            for px, q in ladder:
+                per = 1 - cost(px)  # profit per contract after fees
+                if per <= 0: break
+                take = q if prof + per * q < target else (target - prof) / per
+                stake += cost(px) * take; prof += per * take; n += take
+                if prof >= target - 1e-9: break
+            return stake, prof, n
+        s_lo, p_lo, n_lo = walk(MIN_PROFIT)
+        if p_lo < MIN_PROFIT - 1e-6: book_drop["profit under floor"] += 1; return None  # book can't make the minimum by PRICE_CAP
         vtot = max(it["vtot"], num(st.get("sharesTraded")))
         if it["v24"] + vtot <= 0: book_drop["never traded"] += 1; return None
-        best_px, best_qty = levels[0] if levels else (0.0, 0.0)
-        avg_px = liq / sum(q for _, q in levels)  # average price if you take everything in the band
-        best_cost = cost(best_px)
-        avg_cost = sum(cost(p) * q for p, q in levels) / sum(q for _, q in levels)
-        if side == "NO": prob, bb, ba = 1 - prob, 1 - ba, 1 - bb
-        it.update({"side":side,"best_px":best_px,"best_usd":best_px * best_qty,"avg_px":avg_px,"best_cost":best_cost,"avg_cost":avg_cost,"prob":prob,"bid":bb,"ask":ba,"liq":liq,"oi":num(st.get("openInterest")),"last_trade":parse_dt(st.get("lastTradeSetTime")),"traded_qty":num(st.get("sharesTraded")),"vtot":vtot})
+        s_hi, p_hi, n_hi = walk(MAX_PROFIT)
+        best_cost, avg_cost = s_lo / n_lo, s_hi / n_hi  # average price paid incl. fee: top row (to make $50), bottom row (to make $200)
+        best_px, best_qty, avg_px, liq = 0.0, 0.0, 0.0, s_hi
+        it.update({"side":side,"best_px":best_px,"best_usd":s_lo,"max_profit":p_hi,"avg_px":avg_px,"best_cost":best_cost,"avg_cost":avg_cost,"prob":prob,"bid":bb,"ask":ba,"liq":liq,"oi":num(st.get("openInterest")),"last_trade":parse_dt(st.get("lastTradeSetTime")),"traded_qty":num(st.get("sharesTraded")),"vtot":vtot})
         return it
     except Exception as e:
         book_drop[f"ERROR {type(e).__name__} {getattr(e, 'code', '')}".strip()] += 1
@@ -279,7 +288,8 @@ def row_html(m, mixed):
     turn = "n/a" if turn is None else ("<1x" if turn < 1 else f"{turn:.0f}x")
     play = f"<span class='l'>{left}</span><span class='r'>{ago(m['last_trade'])} | <span class='{'warn' if slow else ''}'>(T:{html.escape(turn)})</span></span>"
     same = gain(m['best_cost']) == gain(m['avg_cost']) and fmt_usd(m['best_usd']) == fmt_usd(m['liq'])  # bottom row would repeat the top
-    bot = "" if same else f"<div class='bot'><span class='low'>{gain(m['avg_cost'])}</span><span class='{usd_class(m['liq'])}'>{fmt_usd(m['liq'])}</span></div>"
+    short = f"<div class='cap'>max +{fmt_usd(m['max_profit'])}</div>" if m["max_profit"] < MAX_PROFIT - 0.5 else ""  # book can't make the full $200
+    bot = "" if same else f"<div class='bot'><span class='low'>{gain(m['avg_cost'])}</span><span class='{usd_class(m['liq'])}'>{fmt_usd(m['liq'])}</span></div>{short}"
     return (f"<div class='row'><a class='title' href='{event_url}'><div><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span></div><div class='oi'>{play}</div></div></a>"
             f"<a class='pick' href='{html.escape(outcome_url)}'>"
             f"<div class='side'><span class='{m['side'].lower()}'>{m['side']}</span>{when}</div>"
@@ -292,7 +302,7 @@ for day, rows in days.items():
     body.append(f"<h2>{day_header(day, rows)}</h2>")
     body.extend(row_html(m, mixed) for m in rows)
 if not body:
-    body = [f"<p>No markets matched ${MIN_PROFIT} of profit within {LIQ_BAND*100:.0f}c in 5-25% or 75-95% over {DAYS_AHEAD} days.</p>"]
+    body = [f"<p>No markets matched ${MIN_PROFIT} of profit by {PRICE_CAP*100:.0f}c in 5-25% or 75-95% over {DAYS_AHEAD} days.</p>"]
 
 css = """
 body{margin:0;background:#0b0f19;color:#f1f5f9;font-family:-apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums}
@@ -326,6 +336,7 @@ p{padding:0 10px}
 .usd{color:#34d399}
 .usd.big{color:#fb923c}.usd.dim{color:#64748b}
 .low{color:#94a3b8}
+.cap{font-size:10.5px;line-height:13px;font-weight:600;color:#facc15;text-align:right;padding-bottom:1px}
 """
 # reload every 2 minutes, and on returning to the tab; the timestamp in the URL dodges the cached copy
 reload_js = ("<script>const born=Date.now(),go=()=>location.replace(location.pathname+'?t='+Date.now());"
