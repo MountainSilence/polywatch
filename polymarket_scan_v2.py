@@ -303,7 +303,7 @@ def row_html(m, mixed):
     return (f"<div class='row'><a class='title' href='{event_url}'><div><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span></div><div class='oi'>{play}</div></div></a>"
             f"<a class='pick' href='{html.escape(outcome_url)}'>"
             f"<div class='side'><span class='{m['side'].lower()}'>{m['side']}</span>{when}</div>"
-            f"<div class='box'><div class='top'><span>{gain(m['best_cost'])}</span><span class='usd'>{fmt_usd(m['best_usd'])}</span></div>"
+            f"<div class='box'><div class='top'><span>{gain(m['best_cost'])}</span><span>{fmt_usd(m['best_usd'])}</span></div>"
             f"{bot}{prof}</div></a></div>")
 
 body = []
@@ -345,7 +345,7 @@ p{padding:0 10px}
 .bot{font-size:12.5px;line-height:16px;border-top:1px solid #2b3750}
 .usd{color:#94a3b8}
 .low{color:#94a3b8}
-.cap{font-size:10.5px;line-height:13px;font-weight:600;color:#94a3b8;text-align:right;padding-bottom:1px}
+.cap{font-size:10.5px;line-height:13px;font-weight:600;color:#34d399;text-align:right;padding-bottom:1px}
 .cap.warn{color:#facc15}
 """
 # reload every 2 minutes, and on returning to the tab; the timestamp in the URL dodges the cached copy
