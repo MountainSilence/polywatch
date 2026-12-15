@@ -258,7 +258,7 @@ def row_html(m, mixed):
     when = f"<small>{clock(m['end_dt'].astimezone())[:-1].replace(' ', '').lower()}</small>" if mixed else ""
     event_url = f"https://polymarket.us/event/{up.quote(m['eslug'])}"
     outcome_url = OUTCOME_URL.format(event=up.quote(m['eslug']), market=up.quote(m['slug']))
-    play = f"<span>in play: {fmt_usd(m['oi'])} here</span>" + (f" · <span>{fmt_usd(m['ev_oi'])} whole market</span>" if m["ev_n"] > 1 and m["ev_oi"] is not None else "")
+    play = (f"<span>M: {fmt_usd(m['ev_oi'])}</span> | " if m["ev_n"] > 1 and m["ev_oi"] is not None else "") + f"<span>O: {fmt_usd(m['oi'])}</span>"  # open interest: M = whole market, O = this outcome
     return (f"<div class='row'><a class='title' href='{event_url}'><div><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span></div><div class='oi'>{play}</div></div></a>"
             f"<a class='pick' href='{html.escape(outcome_url)}'>"
             f"<div class='side'><span class='{m['side'].lower()}'>{m['side']}</span>{when}</div>"
