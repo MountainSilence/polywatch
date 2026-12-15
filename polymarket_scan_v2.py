@@ -179,7 +179,7 @@ def check_book(it):
         best_cost = cost(best_px)
         avg_cost = sum(cost(p) * q for p, q in levels) / sum(q for _, q in levels)
         if side == "NO": prob, bb, ba = 1 - prob, 1 - ba, 1 - bb
-        it.update({"side":side,"best_px":best_px,"best_usd":best_px * best_qty,"avg_px":avg_px,"best_cost":best_cost,"avg_cost":avg_cost,"prob":prob,"bid":bb,"ask":ba,"liq":liq,"oi":num(st.get("openInterest")),"last_trade":parse_dt(st.get("lastTradeSetTime")),"vtot":vtot})
+        it.update({"side":side,"best_px":best_px,"best_usd":best_px * best_qty,"avg_px":avg_px,"best_cost":best_cost,"avg_cost":avg_cost,"prob":prob,"bid":bb,"ask":ba,"liq":liq,"oi":num(st.get("openInterest")),"last_trade":parse_dt(st.get("lastTradeSetTime")),"traded_usd":num(st.get("notionalTraded")),"vtot":vtot})
         return it
     except Exception as e:
         book_drop[f"ERROR {type(e).__name__} {getattr(e, 'code', '')}".strip()] += 1
@@ -271,9 +271,9 @@ def row_html(m, mixed):
     event_url = f"https://polymarket.us/event/{up.quote(m['eslug'])}"
     outcome_url = OUTCOME_URL.format(event=up.quote(m['eslug']), market=up.quote(m['slug']))
     left = (f"<span>M:{fmt_usd(m['ev_oi'])}</span> | " if m["ev_n"] > 1 and m["ev_oi"] is not None else "") + f"<span>O:{fmt_usd(m['oi'])}</span>"
-    mult = m["mkt_oi"] / m["liq"] if m["liq"] else None  # how many times bigger the market's open interest is than Book $
-    mult = "n/a" if mult is None else ("<1x" if mult < 1 else f"{mult:.0f}x")
-    play = f"<span class='l'>{left}</span><span class='r'>{ago(m['last_trade'])} | ({html.escape(mult)})</span>"
+    turn = m["traded_usd"] / m["oi"] if m["oi"] else None  # turnover: all dollars ever traded in this outcome / its open interest
+    turn = "n/a" if turn is None else ("<1x" if turn < 1 else f"{turn:.0f}x")
+    play = f"<span class='l'>{left}</span><span class='r'>{ago(m['last_trade'])} | (T:{html.escape(turn)})</span>"
     return (f"<div class='row'><a class='title' href='{event_url}'><div><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span></div><div class='oi'>{play}</div></div></a>"
             f"<a class='pick' href='{html.escape(outcome_url)}'>"
             f"<div class='side'><span class='{m['side'].lower()}'>{m['side']}</span>{when}</div>"
