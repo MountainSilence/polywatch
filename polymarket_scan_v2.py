@@ -272,8 +272,9 @@ def row_html(m, mixed):
     outcome_url = OUTCOME_URL.format(event=up.quote(m['eslug']), market=up.quote(m['slug']))
     left = (f"<span>M:{fmt_usd(m['ev_oi'])}</span> | " if m["ev_n"] > 1 and m["ev_oi"] is not None else "") + f"<span>O:{fmt_usd(m['oi'])}</span>"
     turn = m["traded_qty"] / m["oi"] if m["oi"] else None  # turnover: contracts ever traded in this outcome / contracts outstanding (like for like)
+    slow = turn is None or round(turn) < 10  # yellow when turnover is under 10x (or unknown)
     turn = "n/a" if turn is None else ("<1x" if turn < 1 else f"{turn:.0f}x")
-    play = f"<span class='l'>{left}</span><span class='r'>{ago(m['last_trade'])} | (T:{html.escape(turn)})</span>"
+    play = f"<span class='l'>{left}</span><span class='r'>{ago(m['last_trade'])} | <span class='{'warn' if slow else ''}'>(T:{html.escape(turn)})</span></span>"
     return (f"<div class='row'><a class='title' href='{event_url}'><div><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span></div><div class='oi'>{play}</div></div></a>"
             f"<a class='pick' href='{html.escape(outcome_url)}'>"
             f"<div class='side'><span class='{m['side'].lower()}'>{m['side']}</span>{when}</div>"
@@ -305,6 +306,7 @@ p{padding:0 10px}
 .oi{display:flex;flex-wrap:wrap;column-gap:10px;font-size:10.5px;font-weight:500;color:#8290a8;margin-top:2px}
 .oi span{white-space:nowrap}
 .oi .r{margin-left:auto}
+.oi .warn{color:#facc15}
 .title>div{flex:1;min-width:0}
 .cat{font-size:9.5px;font-weight:600;letter-spacing:.04em;color:#8290a8;margin-left:2px;white-space:nowrap}
 .side{width:30px;flex:none;text-align:center;font-size:10px;font-weight:700}
