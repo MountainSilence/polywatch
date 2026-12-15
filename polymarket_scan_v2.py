@@ -8,7 +8,12 @@ DAYS_AHEAD, MIN_PROFIT, HTML_FILE = 30, 50, os.environ.get("HTML_FILE", "watchli
 ON_GITHUB = bool(os.environ.get("GITHUB_ACTIONS"))
 LIQ_BAND = 0.05  # only used to skip quotes with a wide spread
 PRICE_CAP = 0.95  # never walk the book past this price per contract
-MAX_PROFIT = 200  # bottom row: stake to make this much (or the whole book if it can't)
+LIMIT_LO_RET, LIMIT_LO_USD = 0.05, 10_000  # most you'd put in at a 5% return (or less)
+LIMIT_HI_RET, LIMIT_HI_USD = 0.25, 1_000   # ...and at a 25% return (or more); falls geometrically in between
+def stake_limit(r):
+    """Most you'd put into one outcome at after-fee return r: $10K at 5%, $1K at 25%, shrinking by a constant factor per point between."""
+    r = min(max(r, LIMIT_LO_RET), LIMIT_HI_RET)
+    return LIMIT_LO_USD * (LIMIT_HI_USD / LIMIT_LO_USD) ** ((r - LIMIT_LO_RET) / (LIMIT_HI_RET - LIMIT_LO_RET))
 TAKER_FEE = 0.10  # app fee = TAKER_FEE x price x (1 - price) per contract; change if your tier differs
 MIN_MARKET_OI = 10_000  # hide markets whose whole-market open interest ($) is below this
 # Only sports and short-cycle markets are excluded
@@ -174,24 +179,29 @@ def check_book(it):
         cost = lambda p: p + TAKER_FEE * p * (1 - p)  # price plus fee for one contract
         ladder = [(p if side == "YES" else 1 - p, q) for p, q in book]
         ladder = sorted((px, q) for px, q in ladder if px <= PRICE_CAP + 1e-9)
-        def walk(target):
-            """Buy up the book until the after-fee profit reaches target (or the book runs out). Returns (stake, profit, contracts)."""
+        def walk(target=None):
+            """Buy up the book from the best price. With a target, stop once the after-fee profit reaches it; with none, stop once the stake
+            reaches stake_limit() at the return of the level being bought. Returns (stake, profit, contracts, hit) where hit says the stop was reached
+            before the book (or PRICE_CAP) ran out."""
             stake = prof = n = 0.0
             for px, q in ladder:
-                per = 1 - cost(px)  # profit per contract after fees
+                c = cost(px); per = 1 - c  # price incl. fee, and profit per contract after fees
                 if per <= 0: break
-                take = q if prof + per * q < target else (target - prof) / per
-                stake += cost(px) * take; prof += per * take; n += take
-                if prof >= target - 1e-9: break
-            return stake, prof, n
-        s_lo, p_lo, n_lo = walk(MIN_PROFIT)
+                if target is not None: room = (target - prof) / per
+                else: room = (stake_limit(per / c) - stake) / c
+                if room <= 1e-9: return stake, prof, n, True
+                take = min(q, room)
+                stake += c * take; prof += per * take; n += take
+                if take < q: return stake, prof, n, True
+            return stake, prof, n, False
+        s_lo, p_lo, n_lo, _ = walk(MIN_PROFIT)
         if p_lo < MIN_PROFIT - 1e-6: book_drop["profit under floor"] += 1; return None  # book can't make the minimum by PRICE_CAP
         vtot = max(it["vtot"], num(st.get("sharesTraded")))
         if it["v24"] + vtot <= 0: book_drop["never traded"] += 1; return None
-        s_hi, p_hi, n_hi = walk(MAX_PROFIT)
-        best_cost, avg_cost = s_lo / n_lo, s_hi / n_hi  # average price paid incl. fee: top row (to make $50), bottom row (to make $200)
+        s_hi, p_hi, n_hi, hit = walk()
+        best_cost, avg_cost = s_lo / n_lo, s_hi / n_hi  # average price paid incl. fee: top row (to make $50), bottom row (up to your stake limit)
         best_px, best_qty, avg_px, liq = 0.0, 0.0, 0.0, s_hi
-        it.update({"side":side,"best_px":best_px,"best_usd":s_lo,"max_profit":p_hi,"avg_px":avg_px,"best_cost":best_cost,"avg_cost":avg_cost,"prob":prob,"bid":bb,"ask":ba,"liq":liq,"oi":num(st.get("openInterest")),"last_trade":parse_dt(st.get("lastTradeSetTime")),"traded_qty":num(st.get("sharesTraded")),"vtot":vtot})
+        it.update({"side":side,"best_px":best_px,"best_usd":s_lo,"max_profit":p_hi,"short":not hit,"avg_px":avg_px,"best_cost":best_cost,"avg_cost":avg_cost,"prob":prob,"bid":bb,"ask":ba,"liq":liq,"oi":num(st.get("openInterest")),"last_trade":parse_dt(st.get("lastTradeSetTime")),"traded_qty":num(st.get("sharesTraded")),"vtot":vtot})
         return it
     except Exception as e:
         book_drop[f"ERROR {type(e).__name__} {getattr(e, 'code', '')}".strip()] += 1
@@ -288,7 +298,7 @@ def row_html(m, mixed):
     turn = "n/a" if turn is None else ("<1x" if turn < 1 else f"{turn:.0f}x")
     play = f"<span class='l'>{left}</span><span class='r'>{ago(m['last_trade'])} | <span class='{'warn' if slow else ''}'>(T:{html.escape(turn)})</span></span>"
     same = gain(m['best_cost']) == gain(m['avg_cost']) and fmt_usd(m['best_usd']) == fmt_usd(m['liq'])  # bottom row would repeat the top
-    short = f"<div class='cap'>max +{fmt_usd(m['max_profit'])}</div>" if m["max_profit"] < MAX_PROFIT - 0.5 else ""  # book can't make the full $200
+    short = f"<div class='cap'>max +{fmt_usd(m['max_profit'])}</div>" if m["short"] else ""  # book ran out before reaching the stake limit
     bot = "" if same else f"<div class='bot'><span class='low'>{gain(m['avg_cost'])}</span><span class='{usd_class(m['liq'])}'>{fmt_usd(m['liq'])}</span></div>{short}"
     return (f"<div class='row'><a class='title' href='{event_url}'><div><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span></div><div class='oi'>{play}</div></div></a>"
             f"<a class='pick' href='{html.escape(outcome_url)}'>"
