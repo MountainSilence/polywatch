@@ -270,7 +270,7 @@ def row_html(m, mixed):
     when = f"<small>{clock(m['end_dt'].astimezone())[:-1].replace(' ', '').lower()}</small>" if mixed else ""
     event_url = f"https://polymarket.us/event/{up.quote(m['eslug'])}"
     outcome_url = OUTCOME_URL.format(event=up.quote(m['eslug']), market=up.quote(m['slug']))
-    left = (f"<span>M:{fmt_usd(m['ev_oi'])}</span> | " if m["ev_n"] > 1 and m["ev_oi"] is not None else "") + f"<span>O:{fmt_usd(m['oi'])}</span>"
+    left = (f"<span class='{'warn' if m['ev_oi'] > 100_000 else ''}'>M:{fmt_usd(m['ev_oi'])}</span> | " if m["ev_n"] > 1 and m["ev_oi"] is not None else "") + f"<span>O:{fmt_usd(m['oi'])}</span>"
     turn = m["traded_qty"] / m["oi"] if m["oi"] else None  # turnover: contracts ever traded in this outcome / contracts outstanding (like for like)
     slow = turn is None or round(turn) < 10  # yellow when turnover is under 10x (or unknown)
     turn = "n/a" if turn is None else ("<1x" if turn < 1 else f"{turn:.0f}x")
