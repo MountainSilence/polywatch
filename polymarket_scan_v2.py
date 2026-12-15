@@ -7,13 +7,14 @@ from datetime import datetime, timedelta, timezone
 DAYS_AHEAD, MIN_PROFIT, HTML_FILE = 30, 50, os.environ.get("HTML_FILE", "watchlist.html")
 ON_GITHUB = bool(os.environ.get("GITHUB_ACTIONS"))
 LIQ_BAND = 0.05  # only used to skip quotes with a wide spread
-PRICE_CAP = 0.95  # never walk the book past this price per contract
-LIMIT_LO_RET, LIMIT_LO_USD = 0.05, 10_000  # most you'd put in at a 5% return (or less)
-LIMIT_HI_RET, LIMIT_HI_USD = 0.25, 1_000   # ...and at a 25% return (or more); falls geometrically in between
+PRICE_CAP = 0.99  # never walk the book past this price per contract
+LIMIT_POINTS = ((0.01, 20_000), (0.05, 10_000), (0.25, 1_000))  # (after-fee return, most you'd put in): $20K at 1%, $10K at 5%, $1K at 25%
 def stake_limit(r):
-    """Most you'd put into one outcome at after-fee return r: $10K at 5%, $1K at 25%, shrinking by a constant factor per point between."""
-    r = min(max(r, LIMIT_LO_RET), LIMIT_HI_RET)
-    return LIMIT_LO_USD * (LIMIT_HI_USD / LIMIT_LO_USD) ** ((r - LIMIT_LO_RET) / (LIMIT_HI_RET - LIMIT_LO_RET))
+    """Most you'd put into one outcome at after-fee return r. Flat beyond the end points; between points it shrinks by a constant factor per point of return."""
+    if r <= LIMIT_POINTS[0][0]: return LIMIT_POINTS[0][1]
+    for (r0, u0), (r1, u1) in zip(LIMIT_POINTS, LIMIT_POINTS[1:]):
+        if r <= r1: return u0 * (u1 / u0) ** ((r - r0) / (r1 - r0))
+    return LIMIT_POINTS[-1][1]
 TAKER_FEE = 0.10  # app fee = TAKER_FEE x price x (1 - price) per contract; change if your tier differs
 MIN_MARKET_OI = 10_000  # hide markets whose whole-market open interest ($) is below this
 # Only sports and short-cycle markets are excluded
@@ -142,7 +143,7 @@ for ev in events:
             # a spread over 10c leaves nothing within 5c of the midpoint (2c slack for quote lag)
             if qa - qb > LIQ_BAND * 2 + 0.02: drop["spread too wide"] += 1; continue
             mid = (qa + qb) / 2
-            if not (0.03 <= mid <= 0.27 or 0.73 <= mid <= 0.97): drop["quote outside bands"] += 1; continue
+            if not (0.005 <= mid <= 0.27 or 0.73 <= mid <= 0.995): drop["quote outside bands"] += 1; continue
         dates = {"market.endDate": m.get("endDate"), "event.endDate": ev.get("endDate"), "event.eventDate": ev.get("eventDate"), "event.startTime": ev.get("startTime")}
         candidates.append({"ev":ev.get("title") or base_q,"slug":slug,"eslug":eslug,"q":base_q,"opt":opt,"tag":f"{cat} - {sub}" if sub else (cat or "general"),"end_dt":end_dt,"v24":num(m.get("volume24hr")),"vtot":num(m.get("volume")),"oi":0.0,"dates":{k:v for k,v in dates.items() if v}})
         raw[slug] = {"event":{k:v for k,v in ev.items() if k not in ("markets","description")},"market":{k:v for k,v in m.items() if k != "description"}}
@@ -171,11 +172,11 @@ def check_book(it):
         bb, ba = bids[0][0], asks[0][0]
         lp = norm_px(st.get("lastTradePx"))
         prob = lp if ((ba - bb) > 0.10 and lp is not None and bb <= lp <= ba) else (bb + ba) / 2.0
-        if not (0.05 <= prob <= 0.25 or 0.75 <= prob <= 0.95): book_drop["price outside bands"] += 1; return None
+        if not (0.01 <= prob <= 0.25 or 0.75 <= prob <= 0.99): book_drop["price outside bands"] += 1; return None
         # Yes favorite: buy Yes from the offers. Longshot: buy No against the Yes bids at (1 - bid).
         side, mid = ("YES" if prob >= 0.5 else "NO"), (bb + ba) / 2
         book = asks if side == "YES" else bids
-        # Walk the book from the best price outward, never paying more than PRICE_CAP per contract (the top of the 75-95% band).
+        # Walk the book from the best price outward, never paying more than PRICE_CAP per contract (the top of the 75-99% band).
         cost = lambda p: p + TAKER_FEE * p * (1 - p)  # price plus fee for one contract
         ladder = [(p if side == "YES" else 1 - p, q) for p, q in book]
         ladder = sorted((px, q) for px, q in ladder if px <= PRICE_CAP + 1e-9)
@@ -248,7 +249,6 @@ sample = [r["slug"] for r in results[:2]] or [c["slug"] for c in shortlist[:2]]
 with open("sample.json", "w", encoding="utf-8") as f: json.dump([raw[x] for x in sample], f, indent=1)
 
 fmt_usd = lambda v: f"${v/1e6:.2f}M" if v >= 1e6 else (f"${v/1e3:.{0 if v >= 1e5 else 1}f}K" if v >= 1e3 else f"${v:,.0f}")
-usd_class = lambda v: "usd big" if v > 10_000 else ("usd dim" if round(v) < 1_000 else "usd")  # orange above $10,000, gray below $1,000
 clock = lambda d: d.strftime("%I:%M %p").lstrip("0")
 
 def gain(px):
@@ -299,11 +299,11 @@ def row_html(m, mixed):
     play = f"<span class='l'>{left}</span><span class='r'>{ago(m['last_trade'])} | <span class='{'warn' if slow else ''}'>(T:{html.escape(turn)})</span></span>"
     same = gain(m['best_cost']) == gain(m['avg_cost']) and fmt_usd(m['best_usd']) == fmt_usd(m['liq'])  # bottom row would repeat the top
     prof = f"<div class='cap{' warn' if m['short'] else ''}'>({fmt_usd(m['max_profit'])})</div>"  # profit from the bottom row's fill; yellow when the book ran out before the stake limit
-    bot = "" if same else f"<div class='bot'><span class='low'>{gain(m['avg_cost'])}</span><span class='{usd_class(m['liq'])}'>{fmt_usd(m['liq'])}</span></div>"
+    bot = "" if same else f"<div class='bot'><span class='low'>{gain(m['avg_cost'])}</span><span class='usd'>{fmt_usd(m['liq'])}</span></div>"
     return (f"<div class='row'><a class='title' href='{event_url}'><div><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span></div><div class='oi'>{play}</div></div></a>"
             f"<a class='pick' href='{html.escape(outcome_url)}'>"
             f"<div class='side'><span class='{m['side'].lower()}'>{m['side']}</span>{when}</div>"
-            f"<div class='box'><div class='top'><span>{gain(m['best_cost'])}</span><span class='{usd_class(m['best_usd'])}'>{fmt_usd(m['best_usd'])}</span></div>"
+            f"<div class='box'><div class='top'><span>{gain(m['best_cost'])}</span><span class='usd'>{fmt_usd(m['best_usd'])}</span></div>"
             f"{bot}{prof}</div></a></div>")
 
 body = []
@@ -312,7 +312,7 @@ for day, rows in days.items():
     body.append(f"<h2>{day_header(day, rows)}</h2>")
     body.extend(row_html(m, mixed) for m in rows)
 if not body:
-    body = [f"<p>No markets matched ${MIN_PROFIT} of profit by {PRICE_CAP*100:.0f}c in 5-25% or 75-95% over {DAYS_AHEAD} days.</p>"]
+    body = [f"<p>No markets matched ${MIN_PROFIT} of profit by {PRICE_CAP*100:.0f}c in 1-25% or 75-99% over {DAYS_AHEAD} days.</p>"]
 
 css = """
 body{margin:0;background:#0b0f19;color:#f1f5f9;font-family:-apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums}
@@ -343,8 +343,7 @@ p{padding:0 10px}
 .top,.bot{display:flex;gap:8px;justify-content:space-between;align-items:baseline}
 .top{font-size:17px;line-height:22px}
 .bot{font-size:12.5px;line-height:16px;border-top:1px solid #2b3750}
-.usd{color:#34d399}
-.usd.big{color:#fb923c}.usd.dim{color:#64748b}
+.usd{color:#94a3b8}
 .low{color:#94a3b8}
 .cap{font-size:10.5px;line-height:13px;font-weight:600;color:#94a3b8;text-align:right;padding-bottom:1px}
 .cap.warn{color:#facc15}
