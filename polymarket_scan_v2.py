@@ -338,7 +338,7 @@ header{display:flex;align-items:flex-end;gap:6px;padding:14px 10px 8px}
 h1{margin:0;font-size:18px}
 .stamp{flex:1;font-size:11px;color:#94a3b8;margin-left:2px}
 .cols{width:142px;display:flex;justify-content:space-between;box-sizing:border-box;padding-left:14px;font-size:10px;font-weight:700;color:#94a3b8}
-h2{margin:0;height:26px;line-height:26px;padding:0 10px;background:#131a2a;font-size:11px;color:#93c5fd}
+h2{margin:0;height:26px;line-height:26px;padding:0 10px;background:#5b8bc4;font-size:11px;color:#0b1220}
 p{padding:0 10px}
 .row{display:flex;align-items:stretch;min-height:49px;border-bottom:1px solid #1e293b}
 .row a{display:flex;align-items:center;padding:4px 0;color:inherit;text-decoration:none}
