@@ -188,7 +188,8 @@ print(f"Checking {len(shortlist)} books...", flush=True)
 with cf.ThreadPoolExecutor(max_workers=16) as pool:
     results = [r for r in pool.map(check_book, shortlist) if r] if shortlist else []
 
-results.sort(key=lambda x: (x["end_dt"], -x["liq"]))
+# days stay in date order; within a day, lowest top-line return first (higher cost = lower return)
+results.sort(key=lambda x: (x["end_dt"].astimezone().date(), -x["best_cost"], x["end_dt"], -x["liq"]))
 print(f"Found {len(results)} markets within {DAYS_AHEAD} days. Book drops: {dict(book_drop)} | total {time.monotonic() - started:.0f}s", flush=True)
 if ON_GITHUB:
     # fail the run, keeping the last good page online, rather than publish a broken list
@@ -215,7 +216,7 @@ for m in results:
 
 def day_header(day, rows):
     times = {clock(r["end_dt"].astimezone()) for r in rows}
-    first = rows[0]["end_dt"]
+    first = min(r["end_dt"] for r in rows)
     label = first.astimezone().strftime("%a %b ") + str(day.day)
     if day == now.astimezone().date():
         label = "Tonight" if first.astimezone().hour >= 17 else "Today"
