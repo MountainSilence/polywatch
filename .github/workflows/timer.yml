@@ -1,0 +1,38 @@
+# Keeps the watchlist refreshing: waits, starts a scan, then starts itself again.
+# The wait length is the "Wait timer" on the "timer" environment (Settings > Environments).
+# To stop it, disable this workflow on the Actions tab.
+name: timer
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/timer.yml]
+  schedule:
+    - cron: "17 * * * *"   # restarts the loop if it ever breaks
+  workflow_dispatch:
+permissions:
+  actions: write
+concurrency:
+  group: timer
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment:
+      name: timer
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Stop if the wait timer is not set
+        run: |
+          created=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          waited=$(( $(date +%s) - $(date -d "$created" +%s) ))
+          echo "Waited ${waited}s"
+          if [ "$waited" -lt 240 ]; then
+            echo "::error::No wait happened. Set a wait timer of at least 5 minutes on the timer environment."
+            exit 1
+          fi
+      - name: Start the next wait
+        run: gh workflow run timer.yml --ref main
+      - name: Start a scan
+        run: gh workflow run scan.yml --ref main
