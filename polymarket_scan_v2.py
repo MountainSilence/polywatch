@@ -8,13 +8,10 @@ DAYS_AHEAD, MIN_PROFIT, HTML_FILE = 30, 50, os.environ.get("HTML_FILE", "watchli
 ON_GITHUB = bool(os.environ.get("GITHUB_ACTIONS"))
 LIQ_BAND = 0.05  # only used to skip quotes with a wide spread
 PRICE_CAP = 0.99  # never walk the book past this price per contract
-LIMIT_POINTS = ((0.01, 20_000), (0.05, 10_000), (0.25, 1_000))  # (after-fee return, most you'd put in): $20K at 1%, $10K at 5%, $1K at 25%
+BOTTOM_PROFIT = 200  # bottom row: most you'd put in = this much profit / the after-fee return at the price you've reached (so ~$200 at every return, a bit more if cheaper contracts come first)
 def stake_limit(r):
-    """Most you'd put into one outcome at after-fee return r. Flat beyond the end points; between points it shrinks by a constant factor per point of return."""
-    if r <= LIMIT_POINTS[0][0]: return LIMIT_POINTS[0][1]
-    for (r0, u0), (r1, u1) in zip(LIMIT_POINTS, LIMIT_POINTS[1:]):
-        if r <= r1: return u0 * (u1 / u0) ** ((r - r0) / (r1 - r0))
-    return LIMIT_POINTS[-1][1]
+    """Most you'd put into one outcome at after-fee return r: the stake that would win BOTTOM_PROFIT at that return."""
+    return BOTTOM_PROFIT / r
 TAKER_FEE = 0.10  # app fee = TAKER_FEE x price x (1 - price) per contract; change if your tier differs
 MIN_MARKET_OI = 10_000  # hide markets whose whole-market open interest ($) is below this
 # Only sports and short-cycle markets are excluded
