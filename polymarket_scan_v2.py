@@ -298,13 +298,13 @@ def row_html(m, mixed):
     turn = "n/a" if turn is None else ("<1x" if turn < 1 else f"{turn:.0f}x")
     play = f"<span class='l'>{left}</span><span class='r'>{ago(m['last_trade'])} | <span class='{'warn' if slow else ''}'>(T:{html.escape(turn)})</span></span>"
     same = gain(m['best_cost']) == gain(m['avg_cost']) and fmt_usd(m['best_usd']) == fmt_usd(m['liq'])  # bottom row would repeat the top
-    short = f"<div class='cap'>max +{fmt_usd(m['max_profit'])}</div>" if m["short"] else ""  # book ran out before reaching the stake limit
-    bot = "" if same else f"<div class='bot'><span class='low'>{gain(m['avg_cost'])}</span><span class='{usd_class(m['liq'])}'>{fmt_usd(m['liq'])}</span></div>{short}"
+    prof = f"<div class='cap{' warn' if m['short'] else ''}'>({fmt_usd(m['max_profit'])})</div>"  # profit from the bottom row's fill; yellow when the book ran out before the stake limit
+    bot = "" if same else f"<div class='bot'><span class='low'>{gain(m['avg_cost'])}</span><span class='{usd_class(m['liq'])}'>{fmt_usd(m['liq'])}</span></div>"
     return (f"<div class='row'><a class='title' href='{event_url}'><div><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span></div><div class='oi'>{play}</div></div></a>"
             f"<a class='pick' href='{html.escape(outcome_url)}'>"
             f"<div class='side'><span class='{m['side'].lower()}'>{m['side']}</span>{when}</div>"
             f"<div class='box'><div class='top'><span>{gain(m['best_cost'])}</span><span class='{usd_class(m['best_usd'])}'>{fmt_usd(m['best_usd'])}</span></div>"
-            f"{bot}</div></a></div>")
+            f"{bot}{prof}</div></a></div>")
 
 body = []
 for day, rows in days.items():
@@ -346,7 +346,8 @@ p{padding:0 10px}
 .usd{color:#34d399}
 .usd.big{color:#fb923c}.usd.dim{color:#64748b}
 .low{color:#94a3b8}
-.cap{font-size:10.5px;line-height:13px;font-weight:600;color:#facc15;text-align:right;padding-bottom:1px}
+.cap{font-size:10.5px;line-height:13px;font-weight:600;color:#94a3b8;text-align:right;padding-bottom:1px}
+.cap.warn{color:#facc15}
 """
 # reload every 2 minutes, and on returning to the tab; the timestamp in the URL dodges the cached copy
 reload_js = ("<script>const born=Date.now(),go=()=>location.replace(location.pathname+'?t='+Date.now());"
