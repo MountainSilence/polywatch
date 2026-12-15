@@ -8,11 +8,19 @@ DAYS_AHEAD, MIN_PROFIT, HTML_FILE = 30, 50, os.environ.get("HTML_FILE", "watchli
 ON_GITHUB = bool(os.environ.get("GITHUB_ACTIONS"))
 LIQ_BAND = 0.05  # only used to skip quotes with a wide spread
 PRICE_CAP = 0.99  # never walk the book past this price per contract
-BOTTOM_PROFIT = 300  # bottom row: most you'd put in = this much profit / the after-fee return at the price you've reached (so ~$200 at every return, a bit more if cheaper contracts come first)
-def stake_limit(r):
-    """Most you'd put into one outcome at after-fee return r: the stake that would win BOTTOM_PROFIT at that return."""
-    return BOTTOM_PROFIT / r
+PLANS = (200, 300, 400)  # daily profit lines: each plan spreads its target over up to target / MIN_PROFIT positions (fewer, and bigger, if the day has fewer rows)
 TAKER_FEE = 0.10  # app fee = TAKER_FEE x price x (1 - price) per contract; change if your tier differs
+cost = lambda p: p + TAKER_FEE * p * (1 - p)  # price plus fee for one contract
+def walk_ladder(ladder, target):
+    """Buy up the book from the best price until the after-fee profit reaches target (or the book runs out). Returns (stake, profit, contracts)."""
+    stake = prof = n = 0.0
+    for px, q in ladder:
+        c = cost(px); per = 1 - c  # price incl. fee, and profit per contract after fees
+        if per <= 0: break
+        take = q if prof + per * q < target else (target - prof) / per
+        stake += c * take; prof += per * take; n += take
+        if prof >= target - 1e-9: break
+    return stake, prof, n
 MIN_MARKET_OI = 10_000  # hide markets whose whole-market open interest ($) is below this
 # Only sports and short-cycle markets are excluded
 SPORTS = {"sports","esports"}
@@ -173,33 +181,14 @@ def check_book(it):
         # Yes favorite: buy Yes from the offers. Longshot: buy No against the Yes bids at (1 - bid).
         side, mid = ("YES" if prob >= 0.5 else "NO"), (bb + ba) / 2
         book = asks if side == "YES" else bids
-        # Walk the book from the best price outward, never paying more than PRICE_CAP per contract (the top of the 75-99% band).
-        cost = lambda p: p + TAKER_FEE * p * (1 - p)  # price plus fee for one contract
-        ladder = [(p if side == "YES" else 1 - p, q) for p, q in book]
-        ladder = sorted((px, q) for px, q in ladder if px <= PRICE_CAP + 1e-9)
-        def walk(target=None):
-            """Buy up the book from the best price. With a target, stop once the after-fee profit reaches it; with none, stop once the stake
-            reaches stake_limit() at the return of the level being bought. Returns (stake, profit, contracts, hit) where hit says the stop was reached
-            before the book (or PRICE_CAP) ran out."""
-            stake = prof = n = 0.0
-            for px, q in ladder:
-                c = cost(px); per = 1 - c  # price incl. fee, and profit per contract after fees
-                if per <= 0: break
-                if target is not None: room = (target - prof) / per
-                else: room = (stake_limit(per / c) - stake) / c
-                if room <= 1e-9: return stake, prof, n, True
-                take = min(q, room)
-                stake += c * take; prof += per * take; n += take
-                if take < q: return stake, prof, n, True
-            return stake, prof, n, False
-        s_lo, p_lo, n_lo, _ = walk(MIN_PROFIT)
+        # Buy side of the book, cheapest first, never paying more than PRICE_CAP per contract (the top of the 75-99% band).
+        ladder = sorted((px, q) for px, q in ((p if side == "YES" else 1 - p, q) for p, q in book) if px <= PRICE_CAP + 1e-9)
+        s_lo, p_lo, n_lo = walk_ladder(ladder, MIN_PROFIT)
         if p_lo < MIN_PROFIT - 1e-6: book_drop["profit under floor"] += 1; return None  # book can't make the minimum by PRICE_CAP
         vtot = max(it["vtot"], num(st.get("sharesTraded")))
         if it["v24"] + vtot <= 0: book_drop["never traded"] += 1; return None
-        s_hi, p_hi, n_hi, hit = walk()
-        best_cost, avg_cost = s_lo / n_lo, s_hi / n_hi  # average price paid incl. fee: top row (to make $50), bottom row (up to your stake limit)
-        best_px, best_qty, avg_px, liq = 0.0, 0.0, 0.0, s_hi
-        it.update({"side":side,"best_px":best_px,"best_usd":s_lo,"max_profit":p_hi,"short":not hit,"avg_px":avg_px,"best_cost":best_cost,"avg_cost":avg_cost,"prob":prob,"bid":bb,"ask":ba,"liq":liq,"oi":num(st.get("openInterest")),"last_trade":parse_dt(st.get("lastTradeSetTime")),"traded_qty":num(st.get("sharesTraded")),"vtot":vtot})
+        cap_profit = walk_ladder(ladder, float("inf"))[1]  # the most this outcome's book can pay
+        it.update({"side":side,"ladder":ladder,"best_usd":s_lo,"best_cost":s_lo / n_lo,"cap_profit":cap_profit,"prob":prob,"bid":bb,"ask":ba,"oi":num(st.get("openInterest")),"last_trade":parse_dt(st.get("lastTradeSetTime")),"traded_qty":num(st.get("sharesTraded")),"vtot":vtot})
         return it
     except Exception as e:
         book_drop[f"ERROR {type(e).__name__} {getattr(e, 'code', '')}".strip()] += 1
@@ -209,8 +198,8 @@ print(f"Checking {len(shortlist)} books...", flush=True)
 with cf.ThreadPoolExecutor(max_workers=16) as pool:
     results = [r for r in pool.map(check_book, shortlist) if r] if shortlist else []
 
-# days stay in date order; within a day, lowest top-line return first (higher cost = lower return)
-results.sort(key=lambda x: (x["end_dt"].astimezone().date(), -x["best_cost"], x["end_dt"], -x["liq"]))
+# days stay in date order; within a day, highest return first (lower cost = higher return)
+results.sort(key=lambda x: (x["end_dt"].astimezone().date(), x["best_cost"], x["end_dt"], -x["cap_profit"]))
 print(f"Found {len(results)} markets within {DAYS_AHEAD} days. Book drops: {dict(book_drop)} | total {time.monotonic() - started:.0f}s", flush=True)
 # Money in play = open interest: contracts bought and still outstanding, $1 each (resting orders don't count).
 # Per outcome from its book; per market (event) by adding up every live outcome of the event.
@@ -281,7 +270,7 @@ def ago(t):
     sec = max(0, (now - t).total_seconds())
     return f"{int(sec // 60)}m" if sec < 3600 else (f"{int(sec // 3600)}h" if sec < 86400 else f"{int(sec // 86400)}d")
 
-def row_html(m, mixed):
+def row_html(m, mixed, lines):
     ev = m["ev"]
     out = m["opt"] or (m["q"] if m["q"] != ev else "")
     tail = f"<span class='out'> - {html.escape(out)}</span>" if out and out.lower() not in ev.lower() else ""
@@ -294,20 +283,51 @@ def row_html(m, mixed):
     slow = turn is None or round(turn) < 10  # yellow when turnover is under 10x (or unknown)
     turn = "n/a" if turn is None else ("<1x" if turn < 1 else f"{turn:.0f}x")
     play = f"<span class='l'>{left}</span><span class='r'>{ago(m['last_trade'])} | <span class='{'warn' if slow else ''}'>(T:{html.escape(turn)})</span></span>"
-    same = gain(m['best_cost']) == gain(m['avg_cost']) and fmt_usd(m['best_usd']) == fmt_usd(m['liq'])  # bottom row would repeat the top
-    prof = f"<div class='cap{' warn' if m['short'] else ''}'>({fmt_usd(m['max_profit'])})</div>"  # profit from the bottom row's fill; yellow when the book ran out before the stake limit
-    bot = "" if same else f"<div class='bot'><span class='low'>{gain(m['avg_cost'])}</span><span class='usd'>{fmt_usd(m['liq'])}</span></div>"
-    return (f"<div class='row'><a class='title' href='{event_url}'><div><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span></div><div class='oi'>{play}</div></div></a>"
+    ln = "".join(f"<div class='ln c{c}'><span>{fmt_usd(stake)}</span><span>{fmt_usd(win)}</span></div>" for c, stake, win in lines)
+    return (f"<div class='row{' spare' if lines and lines[0][0] == 0 else ''}'><a class='title' href='{event_url}'><div><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span></div><div class='oi'>{play}</div></div></a>"
             f"<a class='pick' href='{html.escape(outcome_url)}'>"
             f"<div class='side'><span class='{m['side'].lower()}'>{m['side']}</span>{when}</div>"
-            f"<div class='box'><div class='top'><span>{gain(m['best_cost'])}</span><span>{fmt_usd(m['best_usd'])}</span></div>"
-            f"{bot}{prof}</div></a></div>")
+            f"<div class='b2'><span class='rt'>{gain(m['best_cost'])}</span><div class='pl'>{ln}</div></div></a></div>")
+
+def split_profit(caps, total):
+    """Share total profit equally over rows, but no row beyond what its book supports; the rest goes to the others. None if the books can't cover it."""
+    if sum(caps) < total - 1e-6: return None
+    alloc, remaining, left = [0.0] * len(caps), total, len(caps)
+    for i in sorted(range(len(caps)), key=lambda i: caps[i]):
+        alloc[i] = min(caps[i], remaining / left); remaining -= alloc[i]; left -= 1
+    return alloc
+
+def plan_day(rows):
+    """For a day's rows (highest return first): the lines each row shows [(class, stake, win)], and the bars [(after row, class, text, total)].
+    Class 1-3 = the PLANS in order; 4 = books can't reach the plan (yellow, shows the most they can do); 0 = spare row, outside every plan."""
+    m, lines, bars, used = len(rows), [[] for _ in rows], [], 0
+    for k, T in enumerate(PLANS, 1):
+        full = int(T // MIN_PROFIT)  # positions at MIN_PROFIT each
+        n = min(m, full)
+        alloc = split_profit([r["cap_profit"] for r in rows[:n]], T)
+        if alloc is None:
+            fills = [walk_ladder(r["ladder"], float("inf")) for r in rows]
+            for i, (stake, prof, _) in enumerate(fills): lines[i].append((4, stake, prof))
+            bars.append((m - 1, 4, f"${T} line · books top out at {fmt_usd(sum(f[1] for f in fills))}", f"${sum(f[0] for f in fills):,.0f} in"))
+            used = m
+            break
+        stakes = [walk_ladder(rows[i]["ladder"], w)[0] for i, w in enumerate(alloc)]
+        for i, w in enumerate(alloc): lines[i].append((k, stakes[i], w))
+        each = ""
+        if n < full: each = f" · {'up to ' if max(alloc) - min(alloc) > 0.5 else ''}${max(alloc):,.0f} each"
+        bars.append((n - 1, k, f"${T} line · {n} position{'s' if n != 1 else ''}{each}", f"${sum(stakes):,.0f} in"))
+        used = max(used, n)
+    for i in range(used, m): lines[i].append((0, rows[i]["best_usd"], MIN_PROFIT))  # spare: what it would cost to win the minimum
+    return lines, bars
 
 body = []
 for day, rows in days.items():
     mixed = len({clock(r["end_dt"].astimezone()) for r in rows}) > 1
     body.append(f"<h2>{day_header(day, rows)}</h2>")
-    body.extend(row_html(m, mixed) for m in rows)
+    lines, bars = plan_day(rows)
+    for i, m in enumerate(rows):
+        body.append(row_html(m, mixed, lines[i]))
+        body.extend(f"<div class='cut k{c}'><span>{html.escape(left)}</span><span>{right}</span></div>" for after, c, left, right in bars if after == i)
 if not body:
     body = [f"<p>No markets matched ${MIN_PROFIT} of profit by {PRICE_CAP*100:.0f}c in 1-25% or 75-99% over {DAYS_AHEAD} days.</p>"]
 
@@ -336,14 +356,18 @@ p{padding:0 10px}
 .side small{display:block;font-size:9px;font-weight:400;color:#94a3b8;margin-top:2px;white-space:nowrap}
 .yes{background:#172b4d;color:#93c5fd}
 .no{background:#43161c;color:#fca5a5}
-.box{width:142px;flex:none;box-sizing:border-box;padding:2px 7px;border-radius:7px;background:#131a2a;font-weight:700}
-.top,.bot{display:flex;gap:8px;justify-content:space-between;align-items:baseline}
-.top{font-size:17px;line-height:22px}
-.bot{font-size:12.5px;line-height:16px;border-top:1px solid #2b3750}
-.usd{color:#94a3b8}
-.low{color:#94a3b8}
-.cap{font-size:10.5px;line-height:13px;font-weight:600;color:#34d399;text-align:right;padding-bottom:1px}
-.cap.warn{color:#facc15}
+.b2{flex:none;display:flex;align-items:center;gap:10px;box-sizing:border-box;padding:3px 8px 3px 9px;border-radius:7px;background:#131a2a;font-weight:700}
+.rt{font-size:17px;color:#f1f5f9;min-width:38px}
+.pl{display:flex;flex-direction:column;gap:1px}
+.ln{display:flex;justify-content:space-between;gap:9px;font-size:13px;line-height:17px;min-width:84px}
+.ln.c1 span{color:#4ade80}.ln.c2 span{color:#26a865}.ln.c3 span{color:#1a8049}.ln.c4 span{color:#facc15}.ln.c0 span{color:#64748b}
+.ln span:last-child{font-size:12px}
+.row.spare .rt{color:#94a3b8}
+.cut{height:22px;line-height:22px;padding:0 10px;font-size:10.5px;font-weight:700;border-bottom:1px solid #1e293b;display:flex;justify-content:space-between}
+.cut.k1{background:#0f2d1e;color:#4ade80}.cut.k1 span:last-child{color:#86efac}
+.cut.k2{background:#0d2418;color:#26a865}.cut.k2 span:last-child{color:#4cc98a}
+.cut.k3{background:#0b1c13;color:#1a8049}.cut.k3 span:last-child{color:#2fa066}
+.cut.k4{background:#2b2508;color:#facc15}.cut.k4 span:last-child{color:#fde047}
 """
 # reload every 2 minutes, and on returning to the tab; the timestamp in the URL dodges the cached copy
 reload_js = ("<script>const born=Date.now(),go=()=>location.replace(location.pathname+'?t='+Date.now());"
