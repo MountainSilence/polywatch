@@ -315,7 +315,12 @@ def plan_day(rows):
         stakes = [walk_ladder(rows[i]["ladder"], w)[0] for i, w in enumerate(alloc)]
         for i, w in enumerate(alloc): lines[i].append((k, stakes[i], w))
         each = ""
-        if n < full: each = f" · {'up to ' if max(alloc) - min(alloc) > 0.5 else ''}${max(alloc):,.0f} each"
+        if n < full:
+            groups = {}
+            for w in alloc: groups[round(w)] = groups.get(round(w), 0) + 1
+            if len(groups) == 1: each = f" · ${max(groups):,} each"
+            elif len(groups) == 2: each = " · " + " + ".join(f"{c} × ${w:,}" for w, c in sorted(groups.items(), reverse=True))  # a thin book caps one row below the rest
+            else: each = f" · ${max(groups):,} down to ${min(groups):,}"
         bars.append((n - 1, k, f"${T} line · {n} position{'s' if n != 1 else ''}{each}", f"${sum(stakes):,.0f} in"))
         used = max(used, n)
     for i in range(used, m):  # spare rows: what it would cost to win $50 / $100 / $200, as far as the book goes
