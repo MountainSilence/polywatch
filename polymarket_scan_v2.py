@@ -285,10 +285,12 @@ def row_html(m, mixed, lines):
     turn = "n/a" if turn is None else ("<1x" if turn < 1 else f"{turn:.0f}x")
     play = f"<span class='l'>{left}</span><span class='r'>{ago(m['last_trade'])} | <span class='{'warn' if slow else ''}'>(T:{html.escape(turn)})</span></span>"
     ln = "".join(f"<div class='ln c{c}'><span>{fmt_usd(stake)}</span><span>{fmt_usd(win)}</span></div>" for c, stake, win in lines)
-    return (f"<div class='row{' spare' if lines and lines[0][0] == 0 else ''}'><a class='title' href='{event_url}'><div><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span></div><div class='oi'>{play}</div></div></a>"
+    ref = "".join(f"<span>{fmt_usd(win)}: <b>{fmt_usd(stake)}</b></span>" for stake, win in ref_wins(m, lines))
+    strip = f"<div class='strip'>{ref}</div>" if ref else ""
+    return (f"<div class='rw'><div class='row{'' if lines else ' spare'}'><a class='title' href='{event_url}'><div><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span></div><div class='oi'>{play}</div></div></a>"
             f"<a class='pick' href='{html.escape(outcome_url)}'>"
-            f"<div class='side'><span class='{m['side'].lower()}'>{m['side']}</span>{when}</div>"
-            f"<div class='b2'><span class='rt'>{gain(m['best_cost'])}</span><div class='pl'>{ln}</div></div></a></div>")
+            f"<div class='b2'><div class='rc'><span class='rt'>{gain(m['best_cost'])}</span><div class='side'><span class='{m['side'].lower()}'>{m['side']}</span>{when}</div></div>"
+            f"{f'<div class=pl>{ln}</div>' if ln else ''}</div></a></div>{strip}</div>")
 
 def split_profit(caps, total):
     """Share total profit equally over rows, but no row beyond what its book supports; the rest goes to the others. None if the books can't cover it."""
@@ -300,7 +302,7 @@ def split_profit(caps, total):
 
 def plan_day(rows):
     """For a day's rows (highest return first): the lines each row shows [(class, stake, win)], and the bars [(after row, class, text, total)].
-    Class 1-3 = the PLANS in order; 4 = books can't reach the plan (yellow, shows the most they can do); 0 = spare row, outside every plan."""
+    Class 1-3 = the PLANS in order; 4 = books can't reach the plan (yellow, shows the most they can do). A row outside every plan has no lines."""
     m, lines, bars, used = len(rows), [[] for _ in rows], [], 0
     for k, T in enumerate(PLANS, 1):
         full = int(T // MIN_PROFIT)  # positions at MIN_PROFIT each
@@ -323,10 +325,12 @@ def plan_day(rows):
             else: each = f" · ${max(groups):,} down to ${min(groups):,}"
         bars.append((n - 1, k, f"${T} line · {n} position{'s' if n != 1 else ''}{each}", f"${sum(stakes):,.0f} in"))
         used = max(used, n)
-    for i in range(used, m):  # spare rows: what it would cost to win $50 / $100 / $200, as far as the book goes
-        for w in SPARE_WINS:
-            if w <= rows[i]["cap_profit"] + 1e-6: lines[i].append((0, walk_ladder(rows[i]["ladder"], w)[0], w))
     return lines, bars
+
+def ref_wins(m, lines):
+    """What it costs to win $50 / $100 / $200 on this row, as far as its book goes, leaving out any win the row's plan lines already show."""
+    have = {round(w) for _, _, w in lines}
+    return [(walk_ladder(m["ladder"], w)[0], w) for w in SPARE_WINS if round(w) not in have and w <= m["cap_profit"] + 1e-6]
 
 body = []
 for day, rows in days.items():
@@ -348,7 +352,8 @@ h1{margin:0;font-size:18px}
 .cols{width:142px;display:flex;justify-content:space-between;box-sizing:border-box;padding-left:14px;font-size:10px;font-weight:700;color:#94a3b8}
 h2{margin:0;height:26px;line-height:26px;padding:0 10px;background:#5b8bc4;font-size:11px;color:#0b1220}
 p{padding:0 10px}
-.row{display:flex;align-items:stretch;min-height:49px;border-bottom:1px solid #1e293b}
+.rw{border-bottom:1px solid #1e293b}
+.row{display:flex;align-items:stretch;min-height:49px}
 .row a{display:flex;align-items:center;padding:4px 0;color:inherit;text-decoration:none}
 .pick{flex:none;gap:6px;padding:4px 10px 4px 6px!important}
 .title{flex:1;padding-left:10px!important;min-width:0;font-size:13.5px;line-height:17px;font-weight:600;overflow-wrap:anywhere}
@@ -359,7 +364,11 @@ p{padding:0 10px}
 .oi .warn{color:#facc15}
 .title>div{flex:1;min-width:0}
 .cat{font-size:9.5px;font-weight:600;letter-spacing:.04em;color:#8290a8;margin-left:2px;white-space:nowrap}
+.rc{display:flex;flex-direction:column;align-items:center;gap:3px}
 .side{width:30px;flex:none;text-align:center;font-size:10px;font-weight:700}
+.rc .side{width:auto;min-width:30px}
+.strip{display:flex;justify-content:flex-end;gap:12px;padding:0 14px 6px 10px;margin-top:-2px;font-size:11px;font-weight:700;color:#64748b}
+.strip b{color:#7b8aa3}
 .side span{display:block;border-radius:4px;padding:2px 0}
 .side small{display:block;font-size:9px;font-weight:400;color:#94a3b8;margin-top:2px;white-space:nowrap}
 .yes{background:#172b4d;color:#93c5fd}
@@ -368,7 +377,7 @@ p{padding:0 10px}
 .rt{font-size:17px;color:#f1f5f9;min-width:38px}
 .pl{display:flex;flex-direction:column;gap:1px}
 .ln{display:flex;justify-content:space-between;gap:9px;font-size:13px;line-height:17px;min-width:84px}
-.ln.c1 span{color:#bef264}.ln.c2 span{color:#22c55e}.ln.c3 span{color:#14b8a6}.ln.c4 span{color:#facc15}.ln.c0 span{color:#64748b}
+.ln.c1 span{color:#bef264}.ln.c2 span{color:#22c55e}.ln.c3 span{color:#14b8a6}.ln.c4 span{color:#facc15}
 .row.spare .rt{color:#94a3b8}
 .cut{height:22px;line-height:22px;padding:0 10px;font-size:10.5px;font-weight:700;border-bottom:1px solid #1e293b;display:flex;justify-content:space-between}
 .cut.k1{background:#26300f;color:#bef264}.cut.k1 span:last-child{color:#d9f99d}
