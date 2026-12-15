@@ -360,12 +360,12 @@ p{padding:0 10px}
 .rt{font-size:10.5px;line-height:14px;color:#f1f5f9;min-width:30px}
 .pl{display:flex;flex-direction:column;gap:1px}
 .ln{display:flex;justify-content:space-between;gap:9px;font-size:10.5px;line-height:14px;min-width:66px}
-.ln.c1 span{color:#4ade80}.ln.c2 span{color:#26a865}.ln.c3 span{color:#1a8049}.ln.c4 span{color:#facc15}.ln.c0 span{color:#64748b}
+.ln.c1 span{color:#bef264}.ln.c2 span{color:#22c55e}.ln.c3 span{color:#14b8a6}.ln.c4 span{color:#facc15}.ln.c0 span{color:#64748b}
 .row.spare .rt{color:#94a3b8}
 .cut{height:22px;line-height:22px;padding:0 10px;font-size:10.5px;font-weight:700;border-bottom:1px solid #1e293b;display:flex;justify-content:space-between}
-.cut.k1{background:#0f2d1e;color:#4ade80}.cut.k1 span:last-child{color:#86efac}
-.cut.k2{background:#0d2418;color:#26a865}.cut.k2 span:last-child{color:#4cc98a}
-.cut.k3{background:#0b1c13;color:#1a8049}.cut.k3 span:last-child{color:#2fa066}
+.cut.k1{background:#26300f;color:#bef264}.cut.k1 span:last-child{color:#d9f99d}
+.cut.k2{background:#0f2d1b;color:#22c55e}.cut.k2 span:last-child{color:#6ee7a0}
+.cut.k3{background:#0b2a29;color:#14b8a6}.cut.k3 span:last-child{color:#5eead4}
 .cut.k4{background:#2b2508;color:#facc15}.cut.k4 span:last-child{color:#fde047}
 """
 # reload every 2 minutes, and on returning to the tab; the timestamp in the URL dodges the cached copy
