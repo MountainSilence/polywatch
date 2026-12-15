@@ -8,6 +8,7 @@ DAYS_AHEAD, MIN_LIQ, HTML_FILE = 30, 1000, os.environ.get("HTML_FILE", "watchlis
 ON_GITHUB = bool(os.environ.get("GITHUB_ACTIONS"))
 LIQ_BAND = 0.05  # count only orders within this many dollars of the midpoint
 TAKER_FEE = 0.10  # app fee = TAKER_FEE x price x (1 - price) per contract; change if your tier differs
+MIN_MARKET_OI = 10_000  # hide markets whose whole-market open interest ($) is below this
 # Only sports and short-cycle markets are excluded
 SPORTS = {"sports","esports"}
 SHORT_TAGS = {"15m","1h","daily","daily-close","up-or-down","recurring"}
@@ -178,7 +179,7 @@ def check_book(it):
         best_cost = cost(best_px)
         avg_cost = sum(cost(p) * q for p, q in levels) / sum(q for _, q in levels)
         if side == "NO": prob, bb, ba = 1 - prob, 1 - ba, 1 - bb
-        it.update({"side":side,"best_px":best_px,"best_usd":best_px * best_qty,"avg_px":avg_px,"best_cost":best_cost,"avg_cost":avg_cost,"prob":prob,"bid":bb,"ask":ba,"liq":liq,"oi":num(st.get("openInterest")),"vtot":vtot})
+        it.update({"side":side,"best_px":best_px,"best_usd":best_px * best_qty,"avg_px":avg_px,"best_cost":best_cost,"avg_cost":avg_cost,"prob":prob,"bid":bb,"ask":ba,"liq":liq,"oi":num(st.get("openInterest")),"last_trade":parse_dt(st.get("lastTradeSetTime")),"vtot":vtot})
         return it
     except Exception as e:
         book_drop[f"ERROR {type(e).__name__} {getattr(e, 'code', '')}".strip()] += 1
@@ -208,6 +209,11 @@ for r in results:
     sl = siblings.get(r["eslug"]) or [r["slug"]]
     vals = [oi_of.get(x) for x in sl]
     r["ev_oi"], r["ev_n"] = (sum(vals) if None not in vals else None), len(sl)
+    r["mkt_oi"] = r["ev_oi"] if r["ev_n"] > 1 and r["ev_oi"] is not None else r["oi"]  # M: whole market (a lone outcome is its own market)
+n_before = len(results)
+# keep a row when M is big enough, or when the sibling lookups failed and M is unknown
+results = [r for r in results if r["mkt_oi"] >= MIN_MARKET_OI or (r["ev_n"] > 1 and r["ev_oi"] is None)]
+print(f"Market open interest under ${MIN_MARKET_OI:,}: hid {n_before - len(results)} of {n_before}", flush=True)
 print(f"Open interest looked up for {len(oi_of)} outcomes | total {time.monotonic() - started:.0f}s", flush=True)
 if ON_GITHUB:
     # fail the run, keeping the last good page online, rather than publish a broken list
@@ -250,6 +256,12 @@ def day_header(day, rows):
 # Link for the Yes/No tag and numbers: the event page with one outcome picked. Change here if it lands wrong.
 OUTCOME_URL = "https://polymarket.us/event/{event}?marketSlug={market}"
 
+def ago(t):
+    # time since the outcome's last trade
+    if not t: return "?"
+    sec = max(0, (now - t).total_seconds())
+    return f"{int(sec // 60)}m" if sec < 3600 else (f"{int(sec // 3600)}h" if sec < 86400 else f"{int(sec // 86400)}d")
+
 def row_html(m, mixed):
     ev = m["ev"]
     out = m["opt"] or (m["q"] if m["q"] != ev else "")
@@ -258,7 +270,10 @@ def row_html(m, mixed):
     when = f"<small>{clock(m['end_dt'].astimezone())[:-1].replace(' ', '').lower()}</small>" if mixed else ""
     event_url = f"https://polymarket.us/event/{up.quote(m['eslug'])}"
     outcome_url = OUTCOME_URL.format(event=up.quote(m['eslug']), market=up.quote(m['slug']))
-    play = (f"<span>M: {fmt_usd(m['ev_oi'])}</span> | " if m["ev_n"] > 1 and m["ev_oi"] is not None else "") + f"<span>O: {fmt_usd(m['oi'])}</span>"  # open interest: M = whole market, O = this outcome
+    left = (f"<span>M:{fmt_usd(m['ev_oi'])}</span> | " if m["ev_n"] > 1 and m["ev_oi"] is not None else "") + f"<span>O:{fmt_usd(m['oi'])}</span>"
+    mult = m["liq"] / m["mkt_oi"] if m["mkt_oi"] else None  # Book $ as a multiple of market open interest
+    mult = "n/a" if mult is None else ("<0.1x" if mult < 0.05 else f"{mult:.1f}x")
+    play = f"<span class='l'>{left}</span><span class='r'>{ago(m['last_trade'])} | ({html.escape(mult)})</span>"
     return (f"<div class='row'><a class='title' href='{event_url}'><div><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span></div><div class='oi'>{play}</div></div></a>"
             f"<a class='pick' href='{html.escape(outcome_url)}'>"
             f"<div class='side'><span class='{m['side'].lower()}'>{m['side']}</span>{when}</div>"
@@ -287,8 +302,10 @@ p{padding:0 10px}
 .pick{flex:none;gap:6px;padding:4px 10px 4px 6px!important}
 .title{flex:1;padding-left:10px!important;min-width:0;font-size:13.5px;line-height:17px;font-weight:600;overflow-wrap:anywhere}
 .out{color:#b8c4d6}
-.oi{font-size:10.5px;font-weight:500;color:#8290a8;margin-top:2px}
+.oi{display:flex;flex-wrap:wrap;column-gap:10px;font-size:10.5px;font-weight:500;color:#8290a8;margin-top:2px}
 .oi span{white-space:nowrap}
+.oi .r{margin-left:auto}
+.title>div{flex:1;min-width:0}
 .cat{font-size:9.5px;font-weight:600;letter-spacing:.04em;color:#8290a8;margin-left:2px;white-space:nowrap}
 .side{width:30px;flex:none;text-align:center;font-size:10px;font-weight:700}
 .side span{display:block;border-radius:4px;padding:2px 0}
