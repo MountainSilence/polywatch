@@ -278,11 +278,13 @@ def row_html(m, mixed):
     slow = turn is None or round(turn) < 10  # yellow when turnover is under 10x (or unknown)
     turn = "n/a" if turn is None else ("<1x" if turn < 1 else f"{turn:.0f}x")
     play = f"<span class='l'>{left}</span><span class='r'>{ago(m['last_trade'])} | <span class='{'warn' if slow else ''}'>(T:{html.escape(turn)})</span></span>"
+    same = gain(m['best_cost']) == gain(m['avg_cost']) and fmt_usd(m['best_usd']) == fmt_usd(m['liq'])  # bottom row would repeat the top
+    bot = "" if same else f"<div class='bot'><span class='low'>{gain(m['avg_cost'])}</span><span class='{usd_class(m['liq'])}'>{fmt_usd(m['liq'])}</span></div>"
     return (f"<div class='row'><a class='title' href='{event_url}'><div><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span></div><div class='oi'>{play}</div></div></a>"
             f"<a class='pick' href='{html.escape(outcome_url)}'>"
             f"<div class='side'><span class='{m['side'].lower()}'>{m['side']}</span>{when}</div>"
             f"<div class='box'><div class='top'><span>{gain(m['best_cost'])}</span><span class='{usd_class(m['best_usd'])}'>{fmt_usd(m['best_usd'])}</span></div>"
-            f"<div class='bot'><span class='low'>{gain(m['avg_cost'])}</span><span class='{usd_class(m['liq'])}'>{fmt_usd(m['liq'])}</span></div></div></a></div>")
+            f"{bot}</div></a></div>")
 
 body = []
 for day, rows in days.items():
