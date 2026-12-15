@@ -191,6 +191,24 @@ with cf.ThreadPoolExecutor(max_workers=16) as pool:
 # days stay in date order; within a day, lowest top-line return first (higher cost = lower return)
 results.sort(key=lambda x: (x["end_dt"].astimezone().date(), -x["best_cost"], x["end_dt"], -x["liq"]))
 print(f"Found {len(results)} markets within {DAYS_AHEAD} days. Book drops: {dict(book_drop)} | total {time.monotonic() - started:.0f}s", flush=True)
+# Money in play = open interest: contracts bought and still outstanding, $1 each (resting orders don't count).
+# Per outcome from its book; per market (event) by adding up every live outcome of the event.
+oi_of = {r["slug"]: r["oi"] for r in results}
+shown_ev = {r["eslug"] for r in results}
+siblings = {e["slug"]: [m["slug"] for m in e.get("markets") or [] if m.get("slug") and not (m.get("closed") or m.get("hidden") or m.get("active") is False)] for e in events if e.get("slug") in shown_ev}
+def fetch_oi(slug):
+    try:
+        resp = get_json(f"{BASE}/markets/{up.quote(slug)}/book", timeout=8)
+        return slug, num(((resp.get("marketData") or resp).get("stats") or {}).get("openInterest"))
+    except Exception:
+        return slug, None
+with cf.ThreadPoolExecutor(max_workers=16) as pool:
+    oi_of.update(pool.map(fetch_oi, sorted({x for v in siblings.values() for x in v} - oi_of.keys())))
+for r in results:
+    sl = siblings.get(r["eslug"]) or [r["slug"]]
+    vals = [oi_of.get(x) for x in sl]
+    r["ev_oi"], r["ev_n"] = (sum(vals) if None not in vals else None), len(sl)
+print(f"Open interest looked up for {len(oi_of)} outcomes | total {time.monotonic() - started:.0f}s", flush=True)
 if ON_GITHUB:
     # fail the run, keeping the last good page online, rather than publish a broken list
     failed = sum(n for k, n in book_drop.items() if k.startswith("ERROR"))
@@ -240,7 +258,8 @@ def row_html(m, mixed):
     when = f"<small>{clock(m['end_dt'].astimezone())[:-1].replace(' ', '').lower()}</small>" if mixed else ""
     event_url = f"https://polymarket.us/event/{up.quote(m['eslug'])}"
     outcome_url = OUTCOME_URL.format(event=up.quote(m['eslug']), market=up.quote(m['slug']))
-    return (f"<div class='row'><a class='title' href='{event_url}'><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span></div></a>"
+    play = f"<span>in play: {fmt_usd(m['oi'])} here</span>" + (f" · <span>{fmt_usd(m['ev_oi'])} whole market</span>" if m["ev_n"] > 1 and m["ev_oi"] is not None else "")
+    return (f"<div class='row'><a class='title' href='{event_url}'><div><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span></div><div class='oi'>{play}</div></div></a>"
             f"<a class='pick' href='{html.escape(outcome_url)}'>"
             f"<div class='side'><span class='{m['side'].lower()}'>{m['side']}</span>{when}</div>"
             f"<div class='box'><div class='top'><span>{gain(m['best_cost'])}</span><span class='{usd_class(m['best_usd'])}'>{fmt_usd(m['best_usd'])}</span></div>"
@@ -268,6 +287,8 @@ p{padding:0 10px}
 .pick{flex:none;gap:6px;padding:4px 10px 4px 6px!important}
 .title{flex:1;padding-left:10px!important;min-width:0;font-size:13.5px;line-height:17px;font-weight:600;overflow-wrap:anywhere}
 .out{color:#b8c4d6}
+.oi{font-size:10.5px;font-weight:500;color:#8290a8;margin-top:2px}
+.oi span{white-space:nowrap}
 .cat{font-size:9.5px;font-weight:600;letter-spacing:.04em;color:#8290a8;margin-left:2px;white-space:nowrap}
 .side{width:30px;flex:none;text-align:center;font-size:10px;font-weight:700}
 .side span{display:block;border-radius:4px;padding:2px 0}
