@@ -9,7 +9,6 @@ ON_GITHUB = bool(os.environ.get("GITHUB_ACTIONS"))
 LIQ_BAND = 0.05  # only used to skip quotes with a wide spread
 PRICE_CAP = 0.99  # never walk the book past this price per contract
 PLANS = (200, 300, 400)  # daily profit lines: each plan spreads its target over up to target / MIN_PROFIT positions (fewer, and bigger, if the day has fewer rows)
-DEPTH_MARGIN = 0.25  # books move between scans, so count only this much less than the posted size at every price level
 SPARE_WINS = (50, 100, 200)  # rows beyond every plan show the stake for each of these wins
 TAKER_FEE = 0.10  # fallback only: each market carries its own feeCoefficient (0.11 on Micron), used when present; fee = coefficient x price x (1 - price) per contract
 cost = lambda p, f=TAKER_FEE: p + f * p * (1 - p)  # price plus fee for one contract
@@ -197,7 +196,7 @@ def check_book(it):
         book = asks if side == "YES" else bids
         # Buy side of the book, cheapest first, never paying more than PRICE_CAP per contract (the top of the 75-99% band).
         fee = it.get("fee") or TAKER_FEE
-        ladder = sorted((px, q * (1 - DEPTH_MARGIN), fee) for px, q in ((p if side == "YES" else 1 - p, q) for p, q in book) if px <= PRICE_CAP + 1e-9)
+        ladder = sorted((px, q, fee) for px, q in ((p if side == "YES" else 1 - p, q) for p, q in book) if px <= PRICE_CAP + 1e-9)
         s_lo, p_lo, n_lo = walk_ladder(ladder, MIN_PROFIT)
         if p_lo < MIN_PROFIT - 1e-6: book_drop["profit under floor"] += 1; return None  # book can't make the minimum by PRICE_CAP
         vtot = max(it["vtot"], num(st.get("sharesTraded")))
