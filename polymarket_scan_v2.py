@@ -10,13 +10,13 @@ LIQ_BAND = 0.05  # only used to skip quotes with a wide spread
 PRICE_CAP = 0.99  # never walk the book past this price per contract
 PLANS = (200, 300, 400)  # daily profit lines: each plan spreads its target over up to target / MIN_PROFIT positions (fewer, and bigger, if the day has fewer rows)
 SPARE_WINS = (50, 100, 200)  # rows beyond every plan show the stake for each of these wins
-TAKER_FEE = 0.10  # app fee = TAKER_FEE x price x (1 - price) per contract; change if your tier differs
-cost = lambda p: p + TAKER_FEE * p * (1 - p)  # price plus fee for one contract
+TAKER_FEE = 0.10  # fallback only: each market carries its own feeCoefficient (0.11 on Micron), used when present; fee = coefficient x price x (1 - price) per contract
+cost = lambda p, f=TAKER_FEE: p + f * p * (1 - p)  # price plus fee for one contract
 def walk_ladder(ladder, target):
     """Buy up the book from the best price until the after-fee profit reaches target (or the book runs out). Returns (stake, profit, contracts)."""
     stake = prof = n = 0.0
-    for px, q in ladder:
-        c = cost(px); per = 1 - c  # price incl. fee, and profit per contract after fees
+    for px, q, f in ladder:
+        c = cost(px, f); per = 1 - c  # price incl. fee, and profit per contract after fees
         if per <= 0: break
         take = q if prof + per * q < target else (target - prof) / per
         stake += c * take; prof += per * take; n += take
@@ -163,7 +163,7 @@ for ev in events:
             mid = (qa + qb) / 2
             if not (0.005 <= mid <= 0.27 or 0.73 <= mid <= 0.995): drop["quote outside bands"] += 1; continue
         dates = {"market.endDate": m.get("endDate"), "event.endDate": ev.get("endDate"), "event.eventDate": ev.get("eventDate"), "event.startTime": ev.get("startTime")}
-        candidates.append({"ev":ev.get("title") or base_q,"slug":slug,"eslug":eslug,"q":base_q,"opt":opt,"tag":f"{cat} - {sub}" if sub else (cat or "general"),"end_dt":end_dt,"v24":num(m.get("volume24hr")),"vtot":num(m.get("volume")),"oi":0.0,"kind":flag_kind(m, ev),"dates":{k:v for k,v in dates.items() if v}})
+        candidates.append({"ev":ev.get("title") or base_q,"slug":slug,"eslug":eslug,"q":base_q,"opt":opt,"tag":f"{cat} - {sub}" if sub else (cat or "general"),"end_dt":end_dt,"v24":num(m.get("volume24hr")),"vtot":num(m.get("volume")),"oi":0.0,"fee":num(m.get("feeCoefficient")),"kind":flag_kind(m, ev),"dates":{k:v for k,v in dates.items() if v}})
         raw[slug] = {"event":{k:v for k,v in ev.items() if k not in ("markets","description")},"market":{k:v for k,v in m.items() if k != "description"}}
 
 shortlist = candidates  # check every one; a cap would silently cut markets off
@@ -195,7 +195,8 @@ def check_book(it):
         side, mid = ("YES" if prob >= 0.5 else "NO"), (bb + ba) / 2
         book = asks if side == "YES" else bids
         # Buy side of the book, cheapest first, never paying more than PRICE_CAP per contract (the top of the 75-99% band).
-        ladder = sorted((px, q) for px, q in ((p if side == "YES" else 1 - p, q) for p, q in book) if px <= PRICE_CAP + 1e-9)
+        fee = it.get("fee") or TAKER_FEE
+        ladder = sorted((px, q, fee) for px, q in ((p if side == "YES" else 1 - p, q) for p, q in book) if px <= PRICE_CAP + 1e-9)
         s_lo, p_lo, n_lo = walk_ladder(ladder, MIN_PROFIT)
         if p_lo < MIN_PROFIT - 1e-6: book_drop["profit under floor"] += 1; return None  # book can't make the minimum by PRICE_CAP
         vtot = max(it["vtot"], num(st.get("sharesTraded")))
