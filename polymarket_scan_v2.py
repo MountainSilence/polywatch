@@ -330,7 +330,7 @@ def row_html(m, mixed):
         txt = "n/a" if t is None else ("<1x" if t < 1 else f"{t:.0f}x")
         return f"<span class='{'warn' if slow else ''}'>({html.escape(txt)})</span>"
     o_turn = m["traded_qty"] / m["oi"] if m["oi"] else None  # outcome turnover: contracts ever traded in this outcome / contracts outstanding
-    left = (f"<span class='{'warn' if m_warn else ''}'>M:{fmt_usd(m['ev_oi'])}</span> {mult(m.get('ev_turn'))} | " if has_m else "") + f"<span class='{'warn' if o_warn else ''}'>O:{fmt_usd(m['oi'])}</span> {mult(o_turn)}"
+    left = (f"<span class='{'warn' if m_warn else ''}'>M:{fmt_usd(m['ev_oi'])}</span> {mult(m.get('ev_turn'))} &nbsp;·&nbsp; " if has_m else "") + f"<span class='{'warn' if o_warn else ''}'>O:{fmt_usd(m['oi'])}</span> {mult(o_turn)}"
     play = f"<span class='l'>{left}</span><span class='r'>{ago(m['last_trade'])}</span>"  # time since this outcome's last trade, far right"
     shown = [w for w in WINS if w <= m["cap_profit"] + 1e-6]
     ln = "".join(f"<div class='ln c{c}'><span>{fmt_usd(walk_ladder(m['ladder'], w)[0])}</span><span>{fmt_usd(w)}</span></div>" for c, w in enumerate(shown, 1))
@@ -385,7 +385,7 @@ p{padding:0 10px}
 .rt{font-size:17px;color:#f1f5f9;min-width:38px}
 .pl{display:flex;flex-direction:column;gap:1px}
 .ln{display:flex;justify-content:space-between;gap:9px;font-size:13px;line-height:17px;min-width:84px}
-.ln.c1 span{color:#bef264}.ln.c2 span{color:#22c55e}.ln.c3 span{color:#14b8a6}.ln.c4 span{color:#64748b}.ln.c4{font-size:10px;line-height:13px}.ln.c4 span:first-child::before{content:'('}.ln.c4 span:last-child{position:relative}.ln.c4 span:last-child::after{content:')';position:absolute;left:100%}
+.ln.c1 span{color:#bef264}.ln.c2 span{color:#22c55e}.ln.c3 span{color:#14b8a6}.ln.c4 span{color:#64748b}.ln.c4{font-size:10px;line-height:13px}
 """
 # reload every 2 minutes, and on returning to the tab; the timestamp in the URL dodges the cached copy
 reload_js = ("<script>const born=Date.now(),go=()=>location.replace(location.pathname+'?t='+Date.now());"
