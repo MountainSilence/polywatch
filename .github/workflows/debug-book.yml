@@ -1,0 +1,16 @@
+name: debug-book
+on:
+  workflow_dispatch:
+    inputs:
+      match:
+        description: "words to match, separated by |"
+        default: "micron|gross margin|92.5"
+permissions:
+  contents: read
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v6
+      - run: python3 debug_book.py "${{ inputs.match }}"
