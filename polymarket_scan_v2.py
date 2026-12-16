@@ -261,6 +261,12 @@ for r in results:
 n_before = len(results)
 # keep a row when M is big enough, or when the sibling lookups failed and M is unknown
 results = [r for r in results if r["mkt_oi"] >= MIN_MARKET_OI or (r["ev_n"] > 1 and r["ev_oi"] is None)]
+_nom = [r for r in results if not (r["ev_n"] > 1 and r["ev_oi"] is not None)]  # diagnostic: rows that show no M, and why
+print(f"No-M rows: {len(_nom)} of {len(results)} | single live outcome: {sum(1 for r in _nom if r['ev_n'] <= 1)} | lookup failed: {sum(1 for r in _nom if r['ev_n'] > 1)}", flush=True)
+for r in _nom[:25]:
+    ev0 = next((e for e in events if e.get("slug") == r["eslug"]), {})
+    sts = [(x.get("slug", "?")[-14:], bool(x.get("closed")), bool(x.get("hidden")), x.get("active")) for x in (ev0.get("markets") or [])]
+    print(f"  NOM {r['ev'][:55]} | {r['opt'][:28]} | ev_n={r['ev_n']} ev_oi={r['ev_oi']} | listed markets={len(sts)} {sts[:6]}", flush=True)
 print(f"Market open interest under ${MIN_MARKET_OI:,}: hid {n_before - len(results)} of {n_before}", flush=True)
 print(f"Open interest looked up for {len(oi_of)} outcomes | total {time.monotonic() - started:.0f}s", flush=True)
 if ON_GITHUB:
