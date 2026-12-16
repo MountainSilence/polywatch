@@ -176,6 +176,7 @@ def parse_levels(lvls):
     return [(p, q) for x in (lvls or []) for p, q in [(norm_px(x.get("px")), num(x.get("qty")))] if p and q > 0]
 
 book_drop = Counter()
+onesided = []
 
 def check_book(it):
     try:
@@ -185,7 +186,19 @@ def check_book(it):
         st = md.get("stats") or {}
         if md.get("state") not in (None, "MARKET_STATE_OPEN"): book_drop["not open"] += 1; return None
         bids, asks = sorted(parse_levels(md.get("bids")), reverse=True), sorted(parse_levels(md.get("offers")))
-        if not bids or not asks: book_drop["one-sided/empty"] += 1; return None
+        if not bids or not asks:
+            book_drop["one-sided/empty"] += 1
+            # diagnostic only (log): would the side we'd buy still pass? YES buys the offers, NO buys against the bids at 1 - bid
+            lp0 = norm_px(st.get("lastTradePx"))
+            fee0 = it.get("fee") or TAKER_FEE
+            lad = sorted((px, q, fee0) for px, q in asks if px <= PRICE_CAP + 1e-9)
+            lad_no = sorted((1 - p, q, fee0) for p, q in bids if 1 - p <= PRICE_CAP + 1e-9)
+            kind = "no quotes" if not bids and not asks else ("offers only" if asks else "bids only")
+            ladd = lad if asks else lad_no
+            pr = walk_ladder(ladd, float("inf"))[1] if ladd else 0.0
+            ref = lp0 if lp0 is not None else (asks[0][0] if asks else (bids[0][0] if bids else None))
+            onesided.append((kind, it["ev"], it["opt"], ref, pr, num(st.get("openInterest"))))
+            return None
         bb, ba = bids[0][0], asks[0][0]
         lp = norm_px(st.get("lastTradePx"))
         prob = lp if ((ba - bb) > 0.10 and lp is not None and bb <= lp <= ba) else (bb + ba) / 2.0
@@ -210,6 +223,14 @@ def check_book(it):
 print(f"Checking {len(shortlist)} books...", flush=True)
 with cf.ThreadPoolExecutor(max_workers=16) as pool:
     results = [r for r in pool.map(check_book, shortlist) if r] if shortlist else []
+
+# diagnostic: what the one-sided/empty drops look like
+_c = Counter(k for k, *_ in onesided)
+_in_band = [x for x in onesided if x[3] is not None and ((x[0] == "offers only" and 0.75 <= x[3] <= 0.99) or (x[0] == "bids only" and 0.01 <= x[3] <= 0.25))]  # the side we'd buy must be the side that exists
+_pay = [x for x in _in_band if x[4] >= MIN_PROFIT]
+print(f"One-sided drops: {dict(_c)} | with a price in band: {len(_in_band)} | of those, buy side pays >= ${MIN_PROFIT}: {len(_pay)}", flush=True)
+for k, e, o, rf, pr, oi in sorted(_pay, key=lambda x: -x[4])[:25]:
+    print(f"  OS {k} | {e[:60]} | {(o or '')[:30]} | ref {rf:.2f} | pays ${pr:,.0f} | OI ${oi:,.0f}", flush=True)
 
 # days stay in date order; within a day, highest return first (lower cost = higher return)
 results.sort(key=lambda x: (x["end_dt"].astimezone().date(), x["best_cost"], x["end_dt"], -x["cap_profit"]))
