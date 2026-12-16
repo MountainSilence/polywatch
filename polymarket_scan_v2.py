@@ -392,7 +392,7 @@ reload_js = ("<script>const born=Date.now(),go=()=>location.replace(location.pat
              "setInterval(go,120000);document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-born>60000)go()})</script>"
              if ON_GITHUB else "")
 page = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Polywatch · {clock(now.astimezone())}</title><style>{css}</style></head><body><div class='wrap'>"
-        f"<header><h1>{len(results)} markets</h1><span class='stamp'>{clock(now.astimezone())}</span></header>"
+        f"<header><h1>{len(results)} outcome{'' if len(results) == 1 else 's'}</h1><span class='stamp'>{clock(now.astimezone())}</span></header>"
         f"{''.join(body)}</div>{reload_js}</body></html>")
 
 with open(HTML_FILE, "w", encoding="utf-8") as f: f.write(page)
