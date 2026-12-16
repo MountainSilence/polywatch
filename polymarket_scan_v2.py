@@ -8,6 +8,7 @@ DAYS_AHEAD, MIN_PROFIT, HTML_FILE = 14, 50, os.environ.get("HTML_FILE", "watchli
 ON_GITHUB = bool(os.environ.get("GITHUB_ACTIONS"))
 LIQ_BAND = 0.05  # only used to skip quotes with a wide spread
 PRICE_CAP = 0.99  # never walk the book past this price per contract
+DONE_RETURN = 0.01  # an outcome whose best price returns under 1% after fees is "done": not worth watching
 WINS = (50, 100, 200)  # every row shows the stake needed to win each of these (as far as its book goes)
 TAKER_FEE = 0.10  # fallback only: each market carries its own feeCoefficient (0.11 on Micron), used when present; fee = coefficient x price x (1 - price) per contract
 cost = lambda p, f=TAKER_FEE: p + f * p * (1 - p)  # price plus fee for one contract
@@ -210,11 +211,17 @@ def check_book(it):
         fee = it.get("fee") or TAKER_FEE
         ladder = sorted((px, q, fee) for px, q in ((p if side == "YES" else 1 - p, q) for p, q in book) if px <= PRICE_CAP + 1e-9)
         s_lo, p_lo, n_lo = walk_ladder(ladder, MIN_PROFIT)
-        if p_lo < MIN_PROFIT - 1e-6: book_drop["profit under floor"] += 1; return None  # book can't make the minimum by PRICE_CAP
         vtot = max(it["vtot"], num(st.get("sharesTraded")))
         if it["v24"] + vtot <= 0: book_drop["never traded"] += 1; return None
+        if n_lo <= 0: book_drop["no buy-side book"] += 1; return None
+        # a book that can't make the minimum by PRICE_CAP right now stays on the Watching list (it may refill), unless it is "done" (best price returns < DONE_RETURN)
+        near = p_lo < MIN_PROFIT - 1e-6
+        if near:
+            c0 = cost(ladder[0][0], ladder[0][2])
+            if (1 - c0) / c0 < DONE_RETURN: book_drop["done (best return under 1%)"] += 1; return None
+            book_drop["profit under floor"] += 1
         cap_profit = walk_ladder(ladder, float("inf"))[1]  # the most this outcome's book can pay
-        it.update({"side":side,"ladder":ladder,"best_usd":s_lo,"best_cost":s_lo / n_lo,"cap_profit":cap_profit,"prob":prob,"bid":bb,"ask":ba,"oi":num(st.get("openInterest")),"last_trade":parse_dt(st.get("lastTradeSetTime")),"traded_qty":num(st.get("sharesTraded")),"vtot":vtot})
+        it.update({"side":side,"ladder":ladder,"best_usd":s_lo,"best_cost":s_lo / n_lo,"cap_profit":cap_profit,"prob":prob,"bid":bb,"ask":ba,"oi":num(st.get("openInterest")),"last_trade":parse_dt(st.get("lastTradeSetTime")),"traded_qty":num(st.get("sharesTraded")),"vtot":vtot,"near":near})
         return it
     except Exception as e:
         book_drop[f"ERROR {type(e).__name__} {getattr(e, 'code', '')}".strip()] += 1
@@ -268,6 +275,9 @@ for r in _nom[:25]:
     sts = [(x.get("slug", "?")[-14:], bool(x.get("closed")), bool(x.get("hidden")), x.get("active")) for x in (ev0.get("markets") or [])]
     print(f"  NOM {r['ev'][:55]} | {r['opt'][:28]} | ev_n={r['ev_n']} ev_oi={r['ev_oi']} | listed markets={len(sts)} {sts[:6]}", flush=True)
 print(f"Market open interest under ${MIN_MARKET_OI:,}: hid {n_before - len(results)} of {n_before}", flush=True)
+near = [r for r in results if r["near"]]  # Watching list: in the price band, books too thin for the minimum right now
+results = [r for r in results if not r["near"]]
+print(f"Watching {len(near)} outcomes whose books are too thin right now; {len(results)} qualify", flush=True)
 print(f"Open interest looked up for {len(oi_of)} outcomes | total {time.monotonic() - started:.0f}s", flush=True)
 if ON_GITHUB:
     # fail the run, keeping the last good page online, rather than publish a broken list
@@ -343,16 +353,24 @@ def row_html(m, mixed):
     stake, prof, _ = walk_ladder(m["ladder"], float("inf"))  # the whole book up to PRICE_CAP: yellow, small, in parentheses, on every row
     if not shown or prof - shown[-1] >= 1: ln += f"<div class='ln c4'><span>{fmt_usd(stake)}</span><span>{fmt_usd(prof)}</span></div>"
     chip = {"n": "<span class='chip n'>NARROWS</span>", "d": "<span class='chip d'>BY DATE</span>"}.get(m.get("kind"), "")
-    return (f"<div class='rw'><div class='row'><a class='title' href='{event_url}'><div><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span>{chip}</div><div class='oi'>{play}</div></div></a>"
+    dy = f"<span class='dy'>{m['end_dt'].astimezone().strftime('%a %b %d').upper()}</span>" if m["near"] else ""  # shown only once a watched row jumps to the top
+    return (f"<div class='rw' data-s='{html.escape(m['slug'])}' data-side='{m['side']}' data-f='{m.get('fee') or TAKER_FEE}'{' data-near=1' if m['near'] else ''}><div class='row'><a class='title' href='{event_url}'><div><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span>{chip}</div><div class='oi'>{dy}{play}</div></div></a>"
             f"<a class='pick' href='{html.escape(outcome_url)}'>"
             f"<div class='b2'><div class='rc'><span class='rt'>{gain(m['best_cost'])}</span><div class='side'><span class='{m['side'].lower()}'>{m['side']}</span>{when}</div></div>"
-            f"{f'<div class=pl>{ln}</div>' if ln else ''}</div></a></div></div>")
+            f"<div class=pl>{ln}</div></div></a></div></div>")
 
 body = []
 for day, rows in days.items():
     mixed = len({clock(r["end_dt"].astimezone()) for r in rows}) > 1
     body.append(f"<h2>{day_header(day, rows)}</h2>")
     body.extend(row_html(m, mixed) for m in rows)
+watch = []
+ndays = {}
+for m in near: ndays.setdefault(m["end_dt"].astimezone().date(), []).append(m)
+for day, rows in ndays.items():
+    mixed = len({clock(r["end_dt"].astimezone()) for r in rows}) > 1
+    watch.append(f"<h2>{day_header(day, rows)}</h2>")
+    watch.extend(row_html(m, mixed) for m in rows)
 if not body:
     body = [f"<p>No markets matched ${MIN_PROFIT} of profit by {PRICE_CAP*100:.0f}c in 1-25% or 75-99% over {DAYS_AHEAD} days.</p>"]
 
@@ -391,15 +409,97 @@ p{padding:0 10px}
 .rt{font-size:17px;color:#f1f5f9;min-width:38px}
 .pl{display:flex;flex-direction:column;gap:1px}
 .ln{display:flex;justify-content:space-between;gap:9px;font-size:13px;line-height:17px;min-width:84px}
+.livestamp{font-size:10px;color:#64748b;white-space:nowrap}
+.livestamp.bad{color:#facc15}
+.rw.dim{opacity:.4}
+.rw.hot{box-shadow:inset 3px 0 0 #bef264}
+#up h2{background:#bef264}
+.dy{display:none;font-weight:700;letter-spacing:.03em}
+#up .dy{display:inline}
+details#watch>summary{padding:12px 10px;font-size:12px;color:#94a3b8;cursor:pointer}
+details#watch summary b{color:#f1f5f9}
 .ln.c1 span{color:#bef264}.ln.c2 span{color:#22c55e}.ln.c3 span{color:#14b8a6}.ln.c4 span{color:#64748b}.ln.c4{font-size:10px;line-height:13px}
 """
+LIVE_JS = r"""
+(()=>{
+const BASE='__BASE__',CAP=__CAP__,MIN=__MIN__,WINS=__WINS__,MINPX=0.75,EVERY=30000;
+const num=v=>{if(v&&typeof v==='object')v=v.value;v=parseFloat(v);return isNaN(v)?0:v};
+const pxv=v=>{const p=num(v);return p>0&&p<1?p:null};
+const cost=(p,f)=>p+f*p*(1-p);
+function walk(L,t){let s=0,pr=0,n=0;for(const [p,q,f] of L){const c=cost(p,f),per=1-c;if(per<=0)break;const take=pr+per*q<t?q:(t-pr)/per;s+=c*take;pr+=per*take;n+=take;if(pr>=t-1e-9)break}return [s,pr,n]}
+const usd=v=>v>=1e6?'$'+(v/1e6).toFixed(2)+'M':v>=1e3?'$'+(v/1e3).toFixed(v>=1e5?0:1)+'K':'$'+Math.round(v).toLocaleString('en-US');
+function build(md,side,fee){
+  if(md.state&&md.state!=='MARKET_STATE_OPEN')return null;
+  const lv=a=>(a||[]).map(x=>[pxv(x.px),num(x.qty)]).filter(x=>x[0]&&x[1]>0);
+  const bids=lv(md.bids),asks=lv(md.offers);
+  if(!bids.length||!asks.length)return null;
+  const src=side==='YES'?asks:bids.map(x=>[1-x[0],x[1]]);
+  return src.filter(x=>x[0]<=CAP+1e-9).sort((a,b)=>a[0]-b[0]).map(x=>[x[0],x[1],fee]);
+}
+function paint(row,L){
+  const rt=row.querySelector('.rt'),pl=row.querySelector('.pl');
+  if(!L||!L.length){pl.innerHTML='';return false}
+  const [s50,p50,n50]=walk(L,MIN),[sT,pT]=walk(L,Infinity);
+  if(n50>0){const c=s50/n50;rt.textContent=((1-c)/c*100).toFixed(1)+'%'}
+  const shown=WINS.filter(w=>w<=pT+1e-6);
+  let h=shown.map((w,i)=>`<div class='ln c${i+1}'><span>${usd(walk(L,w)[0])}</span><span>${usd(w)}</span></div>`).join('');
+  if(!shown.length||pT-shown[shown.length-1]>=1)h+=`<div class='ln c4'><span>${usd(sT)}</span><span>${usd(pT)}</span></div>`;
+  pl.innerHTML=h;
+  return p50>=MIN-1e-6&&L[0][0]>=MINPX-1e-9;
+}
+const $=id=>document.getElementById(id),up=$('up'),watch=$('watch');
+function apply(row,ok){
+  const near=row.hasAttribute('data-near'),hot=row.classList.contains('hot');
+  if(near&&!hot){if(ok){row.classList.add('hot');row.classList.remove('dim');up.appendChild(row)}}
+  else row.classList.toggle('dim',!ok);
+}
+function tidy(){
+  if(watch){const kids=[...watch.children].filter(e=>e.tagName!=='SUMMARY');
+    kids.forEach((e,i)=>{if(e.tagName==='H2'){const nx=kids[i+1];e.style.display=nx&&nx.classList.contains('rw')?'':'none'}});
+    const n=kids.filter(e=>e.classList.contains('rw')).length;$('wn').textContent=n;watch.style.display=n?'':'none'}
+  up.hidden=!up.querySelector('.rw');
+  const q=[...document.querySelectorAll('.rw[data-s]')].filter(r=>!(watch&&watch.contains(r))&&!r.classList.contains('dim')).length;
+  $('cnt').textContent=q;$('cs').textContent=q===1?'':'s';
+}
+let last=0,busy=false,fails=0,total=0;
+async function one(row){
+  const ctl=new AbortController(),t=setTimeout(()=>ctl.abort(),8000);
+  try{
+    const r=await fetch(BASE+'/markets/'+encodeURIComponent(row.dataset.s)+'/book',{cache:'no-store',signal:ctl.signal});
+    if(!r.ok)throw 0;
+    const j=await r.json(),md=j.marketData||j;
+    apply(row,paint(row,build(md,row.dataset.side,parseFloat(row.dataset.f))));
+  }catch(e){fails++}finally{clearTimeout(t)}
+}
+async function cycle(){
+  if(busy)return;busy=true;fails=0;
+  const rows=[...document.querySelectorAll('.rw[data-s]')];total=rows.length;let i=0;
+  await Promise.all(Array.from({length:6},async()=>{while(i<rows.length)await one(rows[i++])}));
+  last=Date.now();busy=false;tidy();
+}
+function stamp(){
+  const el=$('live');if(!el)return;
+  if(!last){el.textContent='live · loading';return}
+  el.textContent='live · '+Math.round((Date.now()-last)/1000)+'s ago'+(fails?' · '+fails+' failed':'');
+  el.className='livestamp'+(fails>total*0.2?' bad':'');
+}
+setInterval(stamp,1000);
+setInterval(()=>{if(!document.hidden)cycle()},EVERY);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-last>EVERY)cycle()});
+cycle();
+})();
+"""
+live_js = "<script>" + LIVE_JS.replace("__BASE__", BASE).replace("__CAP__", str(PRICE_CAP)).replace("__MIN__", str(MIN_PROFIT)).replace("__WINS__", json.dumps(list(WINS))) + "</script>"
 # reload every 2 minutes, and on returning to the tab; the timestamp in the URL dodges the cached copy
 reload_js = ("<script>const born=Date.now(),go=()=>location.replace(location.pathname+'?t='+Date.now());"
              "setInterval(go,120000);document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-born>60000)go()})</script>"
              if ON_GITHUB else "")
 page = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Polywatch · {clock(now.astimezone())}</title><style>{css}</style></head><body><div class='wrap'>"
-        f"<header><h1>{len(results)} outcome{'' if len(results) == 1 else 's'}</h1><span class='stamp'>{clock(now.astimezone())}</span></header>"
-        f"{''.join(body)}</div>{reload_js}</body></html>")
+        f"<header><h1><span id='cnt'>{len(results)}</span> outcome<span id='cs'>{'' if len(results) == 1 else 's'}</span></h1><span class='stamp'>{clock(now.astimezone())}</span><span id='live' class='livestamp'></span></header>"
+        f"<div id='up' hidden><h2>JUST APPEARED · BOOKS NOW DEEP ENOUGH</h2></div>"
+        f"{''.join(body)}"
+        + (f"<details id='watch'><summary>Watching <b id='wn'>{len(near)}</b> · books too thin right now</summary>{''.join(watch)}</details>" if near else "")
+        + f"</div>{live_js}{reload_js}</body></html>")
 
 with open(HTML_FILE, "w", encoding="utf-8") as f: f.write(page)
 if not ON_GITHUB:
