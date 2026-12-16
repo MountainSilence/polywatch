@@ -238,20 +238,25 @@ print(f"Found {len(results)} markets within {DAYS_AHEAD} days. Book drops: {dict
 # Money in play = open interest: contracts bought and still outstanding, $1 each (resting orders don't count).
 # Per outcome from its book; per market (event) by adding up every live outcome of the event.
 oi_of = {r["slug"]: r["oi"] for r in results}
+traded_of = {r["slug"]: r["traded_qty"] for r in results}
 shown_ev = {r["eslug"] for r in results}
 siblings = {e["slug"]: [m["slug"] for m in e.get("markets") or [] if m.get("slug") and not (m.get("closed") or m.get("hidden") or m.get("active") is False)] for e in events if e.get("slug") in shown_ev}
 def fetch_oi(slug):
     try:
         resp = get_json(f"{BASE}/markets/{up.quote(slug)}/book", timeout=8)
-        return slug, num(((resp.get("marketData") or resp).get("stats") or {}).get("openInterest"))
+        st = (resp.get("marketData") or resp).get("stats") or {}
+        return slug, num(st.get("openInterest")), num(st.get("sharesTraded"))
     except Exception:
-        return slug, None
+        return slug, None, None
 with cf.ThreadPoolExecutor(max_workers=16) as pool:
-    oi_of.update(pool.map(fetch_oi, sorted({x for v in siblings.values() for x in v} - oi_of.keys())))
+    for slug, oi, tr in pool.map(fetch_oi, sorted({x for v in siblings.values() for x in v} - oi_of.keys())):
+        oi_of[slug], traded_of[slug] = oi, tr
 for r in results:
     sl = siblings.get(r["eslug"]) or [r["slug"]]
     vals = [oi_of.get(x) for x in sl]
     r["ev_oi"], r["ev_n"] = (sum(vals) if None not in vals else None), len(sl)
+    trs = [traded_of.get(x) for x in sl]
+    r["ev_turn"] = (sum(trs) / r["ev_oi"]) if r["ev_oi"] and None not in trs else None  # market turnover: contracts traded across its live outcomes / contracts outstanding
     r["mkt_oi"] = r["ev_oi"] if r["ev_n"] > 1 and r["ev_oi"] is not None else r["oi"]  # M: whole market (a lone outcome is its own market)
 n_before = len(results)
 # keep a row when M is big enough, or when the sibling lookups failed and M is unknown
@@ -320,11 +325,13 @@ def row_html(m, mixed):
     has_m = m["ev_n"] > 1 and m["ev_oi"] is not None
     m_warn = has_m and (m["ev_oi"] > 100_000 or m["ev_oi"] < 5_000)  # whole market too big or too small
     o_warn = m["oi"] < 1_000 or (not has_m and m["oi"] < 5_000)  # outcome nearly empty (a one-outcome market is its own whole market)
-    left = (f"<span class='{'warn' if m_warn else ''}'>M:{fmt_usd(m['ev_oi'])}</span> | " if has_m else "") + f"<span class='{'warn' if o_warn else ''}'>O:{fmt_usd(m['oi'])}</span>"
-    turn = m["traded_qty"] / m["oi"] if m["oi"] else None  # turnover: contracts ever traded in this outcome / contracts outstanding (like for like)
-    slow = turn is None or round(turn) < 10  # yellow when turnover is under 10x (or unknown)
-    turn = "n/a" if turn is None else ("<1x" if turn < 1 else f"{turn:.0f}x")
-    play = f"<span class='l'>{left}</span><span class='r'>{ago(m['last_trade'])} | <span class='{'warn' if slow else ''}'>(T:{html.escape(turn)})</span></span>"
+    def mult(t):  # turnover multiple, in parentheses, yellow when under 10x (or unknown)
+        slow = t is None or round(t) < 10
+        txt = "n/a" if t is None else ("<1x" if t < 1 else f"{t:.0f}x")
+        return f"<span class='{'warn' if slow else ''}'>({html.escape(txt)})</span>"
+    o_turn = m["traded_qty"] / m["oi"] if m["oi"] else None  # outcome turnover: contracts ever traded in this outcome / contracts outstanding
+    left = (f"<span class='{'warn' if m_warn else ''}'>M:{fmt_usd(m['ev_oi'])}</span> {mult(m.get('ev_turn'))} | " if has_m else "") + f"<span class='{'warn' if o_warn else ''}'>O:{fmt_usd(m['oi'])}</span> {mult(o_turn)} {ago(m['last_trade'])}"  # time since this outcome's last trade, right after its turnover
+    play = f"<span class='l'>{left}</span>"
     shown = [w for w in WINS if w <= m["cap_profit"] + 1e-6]
     ln = "".join(f"<div class='ln c{c}'><span>{fmt_usd(walk_ladder(m['ladder'], w)[0])}</span><span>{fmt_usd(w)}</span></div>" for c, w in enumerate(shown, 1))
     stake, prof, _ = walk_ladder(m["ladder"], float("inf"))  # the whole book up to PRICE_CAP: yellow, small, in parentheses, on every row
@@ -378,7 +385,7 @@ p{padding:0 10px}
 .rt{font-size:17px;color:#f1f5f9;min-width:38px}
 .pl{display:flex;flex-direction:column;gap:1px}
 .ln{display:flex;justify-content:space-between;gap:9px;font-size:13px;line-height:17px;min-width:84px}
-.ln.c1 span{color:#bef264}.ln.c2 span{color:#22c55e}.ln.c3 span{color:#14b8a6}.ln.c4 span{color:#facc15}.ln.c4{font-size:10px;line-height:13px}.ln.c4 span:first-child::before{content:'('}.ln.c4 span:last-child{position:relative}.ln.c4 span:last-child::after{content:')';position:absolute;left:100%}
+.ln.c1 span{color:#bef264}.ln.c2 span{color:#22c55e}.ln.c3 span{color:#14b8a6}.ln.c4 span{color:#64748b}.ln.c4{font-size:10px;line-height:13px}.ln.c4 span:first-child::before{content:'('}.ln.c4 span:last-child{position:relative}.ln.c4 span:last-child::after{content:')';position:absolute;left:100%}
 """
 # reload every 2 minutes, and on returning to the tab; the timestamp in the URL dodges the cached copy
 reload_js = ("<script>const born=Date.now(),go=()=>location.replace(location.pathname+'?t='+Date.now());"
