@@ -21,7 +21,7 @@ def walk_ladder(ladder, target):
         stake += c * take; prof += per * take; n += take
         if prof >= target - 1e-9: break
     return stake, prof, n
-MIN_MARKET_OI = 5_000  # hide markets whose whole-market open interest ($) is below this
+MIN_MARKET_OI = 1_000  # hide markets whose whole-market open interest ($) is below this
 # Only sports and short-cycle markets are excluded
 SPORTS = {"sports","esports"}
 SHORT_TAGS = {"15m","1h","daily","daily-close","up-or-down","recurring"}
