@@ -354,8 +354,8 @@ def row_html(m, mixed):
     if not shown or prof - shown[-1] >= 1: ln += f"<div class='ln c4'><span>{fmt_usd(stake)}</span><span>{fmt_usd(prof)}</span></div>"
     chip = {"n": "<span class='chip n'>NARROWS</span>", "d": "<span class='chip d'>BY DATE</span>"}.get(m.get("kind"), "")
     dy = f"<span class='dy'>{m['end_dt'].astimezone().strftime('%a %b %d').upper()}</span>" if m["near"] else ""  # shown only once a watched row jumps to the top
-    return (f"<div class='rw' data-s='{html.escape(m['slug'])}' data-side='{m['side']}' data-f='{m.get('fee') or TAKER_FEE}'{' data-near=1' if m['near'] else ''}><div class='row'><a class='title' href='{event_url}'><div><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span>{chip}</div><div class='oi'>{dy}{play}</div></div></a>"
-            f"<a class='pick' href='{html.escape(outcome_url)}'>"
+    return (f"<div class='rw' data-s='{html.escape(m['slug'])}' data-side='{m['side']}' data-f='{m.get('fee') or TAKER_FEE}'{' data-near=1' if m['near'] else ''}><div class='row'><a class='title' href='{event_url}' target='_blank' rel='noopener noreferrer'><div><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span>{chip}</div><div class='oi'>{dy}{play}</div></div></a>"
+            f"<a class='pick' href='{html.escape(outcome_url)}' target='_blank' rel='noopener noreferrer'>"
             f"<div class='b2'><div class='rc'><span class='rt'>{gain(m['best_cost'])}</span><div class='side'><span class='{m['side'].lower()}'>{m['side']}</span>{when}</div></div>"
             f"<div class=pl>{ln}</div></div></a></div></div>")
 
