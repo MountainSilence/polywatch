@@ -317,7 +317,10 @@ def row_html(m, mixed):
     when = f"<small>{clock(m['end_dt'].astimezone())[:-1].replace(' ', '').lower()}</small>" if mixed else ""
     event_url = f"https://polymarket.us/event/{up.quote(m['eslug'])}"
     outcome_url = OUTCOME_URL.format(event=up.quote(m['eslug']), market=up.quote(m['slug']))
-    left = (f"<span class='{'warn' if m['ev_oi'] > 100_000 else ''}'>M:{fmt_usd(m['ev_oi'])}</span> | " if m["ev_n"] > 1 and m["ev_oi"] is not None else "") + f"<span>O:{fmt_usd(m['oi'])}</span>"
+    has_m = m["ev_n"] > 1 and m["ev_oi"] is not None
+    m_warn = has_m and (m["ev_oi"] > 100_000 or m["ev_oi"] < 5_000)  # whole market too big or too small
+    o_warn = m["oi"] < 1_000 or (not has_m and m["oi"] < 5_000)  # outcome nearly empty (a one-outcome market is its own whole market)
+    left = (f"<span class='{'warn' if m_warn else ''}'>M:{fmt_usd(m['ev_oi'])}</span> | " if has_m else "") + f"<span class='{'warn' if o_warn else ''}'>O:{fmt_usd(m['oi'])}</span>"
     turn = m["traded_qty"] / m["oi"] if m["oi"] else None  # turnover: contracts ever traded in this outcome / contracts outstanding (like for like)
     slow = turn is None or round(turn) < 10  # yellow when turnover is under 10x (or unknown)
     turn = "n/a" if turn is None else ("<1x" if turn < 1 else f"{turn:.0f}x")
@@ -375,7 +378,7 @@ p{padding:0 10px}
 .rt{font-size:17px;color:#f1f5f9;min-width:38px}
 .pl{display:flex;flex-direction:column;gap:1px}
 .ln{display:flex;justify-content:space-between;gap:9px;font-size:13px;line-height:17px;min-width:84px}
-.ln.c1 span{color:#bef264}.ln.c2 span{color:#22c55e}.ln.c3 span{color:#14b8a6}.ln.c4 span{color:#facc15}.ln.c4{font-size:11px;line-height:14px}.ln.c4 span:first-child::before{content:'('}.ln.c4 span:last-child{position:relative}.ln.c4 span:last-child::after{content:')';position:absolute;left:100%}
+.ln.c1 span{color:#bef264}.ln.c2 span{color:#22c55e}.ln.c3 span{color:#14b8a6}.ln.c4 span{color:#facc15}.ln.c4{font-size:10px;line-height:13px}.ln.c4 span:first-child::before{content:'('}.ln.c4 span:last-child{position:relative}.ln.c4 span:last-child::after{content:')';position:absolute;left:100%}
 """
 # reload every 2 minutes, and on returning to the tab; the timestamp in the URL dodges the cached copy
 reload_js = ("<script>const born=Date.now(),go=()=>location.replace(location.pathname+'?t='+Date.now());"
