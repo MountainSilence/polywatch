@@ -324,10 +324,8 @@ def row_html(m, mixed):
     play = f"<span class='l'>{left}</span><span class='r'>{ago(m['last_trade'])} | <span class='{'warn' if slow else ''}'>(T:{html.escape(turn)})</span></span>"
     shown = [w for w in WINS if w <= m["cap_profit"] + 1e-6]
     ln = "".join(f"<div class='ln c{c}'><span>{fmt_usd(walk_ladder(m['ladder'], w)[0])}</span><span>{fmt_usd(w)}</span></div>" for c, w in enumerate(shown, 1))
-    if len(shown) < len(WINS):  # book tops out before the biggest win: yellow line with the most it can pay and what that takes
-        stake, prof, _ = walk_ladder(m["ladder"], float("inf"))
-        if not shown or prof - shown[-1] >= 1: ln += f"<div class='ln c4'><span>{fmt_usd(stake)}</span><span>{fmt_usd(prof)}</span></div>"
-
+    stake, prof, _ = walk_ladder(m["ladder"], float("inf"))  # the whole book up to PRICE_CAP: yellow, small, in parentheses, on every row
+    if not shown or prof - shown[-1] >= 1: ln += f"<div class='ln c4'><span>{fmt_usd(stake)}</span><span>{fmt_usd(prof)}</span></div>"
     chip = {"n": "<span class='chip n'>NARROWS</span>", "d": "<span class='chip d'>BY DATE</span>"}.get(m.get("kind"), "")
     return (f"<div class='rw'><div class='row'><a class='title' href='{event_url}'><div><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span>{chip}</div><div class='oi'>{play}</div></div></a>"
             f"<a class='pick' href='{html.escape(outcome_url)}'>"
@@ -377,7 +375,7 @@ p{padding:0 10px}
 .rt{font-size:17px;color:#f1f5f9;min-width:38px}
 .pl{display:flex;flex-direction:column;gap:1px}
 .ln{display:flex;justify-content:space-between;gap:9px;font-size:13px;line-height:17px;min-width:84px}
-.ln.c1 span{color:#bef264}.ln.c2 span{color:#22c55e}.ln.c3 span{color:#14b8a6}.ln.c4 span{color:#facc15}
+.ln.c1 span{color:#bef264}.ln.c2 span{color:#22c55e}.ln.c3 span{color:#14b8a6}.ln.c4 span{color:#facc15}.ln.c4{font-size:11px;line-height:14px}.ln.c4 span:first-child::before{content:'('}.ln.c4 span:last-child{position:relative}.ln.c4 span:last-child::after{content:')';position:absolute;left:100%}
 """
 # reload every 2 minutes, and on returning to the tab; the timestamp in the URL dodges the cached copy
 reload_js = ("<script>const born=Date.now(),go=()=>location.replace(location.pathname+'?t='+Date.now());"
