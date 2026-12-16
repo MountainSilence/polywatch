@@ -116,6 +116,18 @@ def own_deadline(m):
     try: return datetime(y, mo, d, 23, 59, tzinfo=ZoneInfo("America/New_York"))
     except ValueError: return None
 
+# Flags for markets whose odds drift with time instead of waiting for one event (the API has no field for this, so it's a text/field heuristic)
+MONTH_RE = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+NARROW_RE = re.compile(r"\b(gas prices?|gasoline|price of|closing price|close (?:above|below)|(?:trade|trading) (?:above|below)|bitcoin|btc|ethereum|solana|xrp|dogecoin|s&p|nasdaq|dow jones|crude|brent|wti|oil price|(?:gold|silver|copper|platinum) (?:price|above|below)|natural gas|temperature|snowfall|rainfall)\b", re.I)
+BYDATE_RE = re.compile(r"\b(?:by|before)\s+(?:the end of\s+|end of\s+)?(?:" + MONTH_RE + r"(?:\s+\d{1,2})?|20\d\d|q[1-4])\b", re.I)
+def flag_kind(m, ev):
+    """'n' = a measurable quantity that keeps moving until the deadline (odds narrow as time runs out); 'd' = 'by <date>' (odds slide as the date nears); None = waits on one event."""
+    if m.get("assetPriceTerms"): return "n"
+    head = " ".join(str(x) for x in (m.get("title"), m.get("question"), ev.get("title"), m.get("slug")) if x)
+    if NARROW_RE.search(head + " " + (m.get("description") or "")[:600]): return "n"
+    if BYDATE_RE.search(head): return "d"
+    return None
+
 candidates, drop, raw = [], Counter(), {}
 for ev in events:
     mkts = ev.get("markets") or []
@@ -151,7 +163,7 @@ for ev in events:
             mid = (qa + qb) / 2
             if not (0.005 <= mid <= 0.27 or 0.73 <= mid <= 0.995): drop["quote outside bands"] += 1; continue
         dates = {"market.endDate": m.get("endDate"), "event.endDate": ev.get("endDate"), "event.eventDate": ev.get("eventDate"), "event.startTime": ev.get("startTime")}
-        candidates.append({"ev":ev.get("title") or base_q,"slug":slug,"eslug":eslug,"q":base_q,"opt":opt,"tag":f"{cat} - {sub}" if sub else (cat or "general"),"end_dt":end_dt,"v24":num(m.get("volume24hr")),"vtot":num(m.get("volume")),"oi":0.0,"dates":{k:v for k,v in dates.items() if v}})
+        candidates.append({"ev":ev.get("title") or base_q,"slug":slug,"eslug":eslug,"q":base_q,"opt":opt,"tag":f"{cat} - {sub}" if sub else (cat or "general"),"end_dt":end_dt,"v24":num(m.get("volume24hr")),"vtot":num(m.get("volume")),"oi":0.0,"kind":flag_kind(m, ev),"dates":{k:v for k,v in dates.items() if v}})
         raw[slug] = {"event":{k:v for k,v in ev.items() if k not in ("markets","description")},"market":{k:v for k,v in m.items() if k != "description"}}
 
 shortlist = candidates  # check every one; a cap would silently cut markets off
@@ -230,6 +242,11 @@ if ON_GITHUB:
     failed = sum(n for k, n in book_drop.items() if k.startswith("ERROR"))
     if not events or failed > len(shortlist) * 0.1:
         sys.exit(f"Not publishing: {len(events)} events, {failed} failed book requests")
+for kind in ("n", "d"):
+    hit = [r for r in results if r.get("kind") == kind]
+    print(f"Flag {kind}: {len(hit)} of {len(results)} rows;", "; ".join(f"{r['ev']} | {r['opt']}" for r in hit[:12]))
+print("Unflagged sample:", "; ".join(f"{r['ev']}" for r in [r for r in results if not r.get("kind")][:12]))
+print("assetPriceTerms seen:", [raw[r["slug"]]["market"].get("assetPriceTerms") for r in results if raw[r["slug"]]["market"].get("assetPriceTerms")][:3])
 for r in results[:5]:
     print(f"- {r['q']} | {r['opt']} | {r['dates']}")
 sample = [r["slug"] for r in results[:2]] or [c["slug"] for c in shortlist[:2]]
@@ -285,9 +302,10 @@ def row_html(m, mixed, lines):
     turn = "n/a" if turn is None else ("<1x" if turn < 1 else f"{turn:.0f}x")
     play = f"<span class='l'>{left}</span><span class='r'>{ago(m['last_trade'])} | <span class='{'warn' if slow else ''}'>(T:{html.escape(turn)})</span></span>"
     ln = "".join(f"<div class='ln c{c}'><span>{fmt_usd(stake)}</span><span>{fmt_usd(win)}</span></div>" for c, stake, win in lines)
+    chip = {"n": "<span class='chip n'>NARROWS</span>", "d": "<span class='chip d'>BY DATE</span>"}.get(m.get("kind"), "")
     ref = "".join(f"<span>{fmt_usd(win)}: <b>{fmt_usd(stake)}</b></span>" for stake, win in ref_wins(m, lines))
     strip = f"<div class='strip'>{ref}</div>" if ref else ""
-    return (f"<div class='rw'><div class='row{'' if lines else ' spare'}'><a class='title' href='{event_url}'><div><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span></div><div class='oi'>{play}</div></div></a>"
+    return (f"<div class='rw'><div class='row{'' if lines else ' spare'}'><a class='title' href='{event_url}'><div><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span>{chip}</div><div class='oi'>{play}</div></div></a>"
             f"<a class='pick' href='{html.escape(outcome_url)}'>"
             f"<div class='b2'><div class='rc'><span class='rt'>{gain(m['best_cost'])}</span><div class='side'><span class='{m['side'].lower()}'>{m['side']}</span>{when}</div></div>"
             f"{f'<div class=pl>{ln}</div>' if ln else ''}</div></a></div>{strip}</div>")
@@ -369,6 +387,9 @@ p{padding:0 10px}
 .rc .side{width:auto;min-width:30px}
 .strip{display:flex;justify-content:flex-end;gap:12px;padding:0 14px 6px 10px;margin-top:-2px;font-size:11px;font-weight:700;color:#64748b}
 .strip b{color:#7b8aa3}
+.chip{display:inline-block;font-size:9px;font-weight:800;letter-spacing:.4px;padding:1px 5px;border-radius:4px;margin-left:5px;vertical-align:1px}
+.chip.n{color:#fb923c;background:#3a2410}
+.chip.d{color:#f472b6;background:#3b1530}
 .side span{display:block;border-radius:4px;padding:2px 0}
 .side small{display:block;font-size:9px;font-weight:400;color:#94a3b8;margin-top:2px;white-space:nowrap}
 .yes{background:#172b4d;color:#93c5fd}
