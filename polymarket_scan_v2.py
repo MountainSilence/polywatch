@@ -4,7 +4,7 @@ from collections import Counter
 import urllib.parse as up, urllib.request as ur
 from datetime import datetime, timedelta, timezone
 
-DAYS_AHEAD, MIN_PROFIT, HTML_FILE = 30, 50, os.environ.get("HTML_FILE", "watchlist.html")
+DAYS_AHEAD, MIN_PROFIT, HTML_FILE = 7, 50, os.environ.get("HTML_FILE", "watchlist.html")
 ON_GITHUB = bool(os.environ.get("GITHUB_ACTIONS"))
 LIQ_BAND = 0.05  # only used to skip quotes with a wide spread
 PRICE_CAP = 0.99  # never walk the book past this price per contract
