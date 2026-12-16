@@ -330,8 +330,8 @@ def row_html(m, mixed):
         txt = "n/a" if t is None else ("<1x" if t < 1 else f"{t:.0f}x")
         return f"<span class='{'warn' if slow else ''}'>({html.escape(txt)})</span>"
     o_turn = m["traded_qty"] / m["oi"] if m["oi"] else None  # outcome turnover: contracts ever traded in this outcome / contracts outstanding
-    left = (f"<span class='{'warn' if m_warn else ''}'>M:{fmt_usd(m['ev_oi'])}</span> {mult(m.get('ev_turn'))} | " if has_m else "") + f"<span class='{'warn' if o_warn else ''}'>O:{fmt_usd(m['oi'])}</span> {mult(o_turn)} {ago(m['last_trade'])}"  # time since this outcome's last trade, right after its turnover
-    play = f"<span class='l'>{left}</span>"
+    left = (f"<span class='{'warn' if m_warn else ''}'>M:{fmt_usd(m['ev_oi'])}</span> {mult(m.get('ev_turn'))} | " if has_m else "") + f"<span class='{'warn' if o_warn else ''}'>O:{fmt_usd(m['oi'])}</span> {mult(o_turn)}"
+    play = f"<span class='l'>{left}</span><span class='r'>{ago(m['last_trade'])}</span>"  # time since this outcome's last trade, far right"
     shown = [w for w in WINS if w <= m["cap_profit"] + 1e-6]
     ln = "".join(f"<div class='ln c{c}'><span>{fmt_usd(walk_ladder(m['ladder'], w)[0])}</span><span>{fmt_usd(w)}</span></div>" for c, w in enumerate(shown, 1))
     stake, prof, _ = walk_ladder(m["ladder"], float("inf"))  # the whole book up to PRICE_CAP: yellow, small, in parentheses, on every row
@@ -391,7 +391,7 @@ p{padding:0 10px}
 reload_js = ("<script>const born=Date.now(),go=()=>location.replace(location.pathname+'?t='+Date.now());"
              "setInterval(go,120000);document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-born>60000)go()})</script>"
              if ON_GITHUB else "")
-page = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><style>{css}</style></head><body><div class='wrap'>"
+page = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Polywatch · {clock(now.astimezone())}</title><style>{css}</style></head><body><div class='wrap'>"
         f"<header><h1>{len(results)} markets</h1><span class='stamp'>{clock(now.astimezone())}</span></header>"
         f"{''.join(body)}</div>{reload_js}</body></html>")
 
