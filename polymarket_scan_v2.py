@@ -305,6 +305,9 @@ def gain(px):
 days = {}
 for m in results:
     days.setdefault(m["end_dt"].astimezone().date(), []).append(m)
+ndays = {}
+for m in near: ndays.setdefault(m["end_dt"].astimezone().date(), []).append(m)
+whole_day = lambda d: days.get(d, []) + ndays.get(d, [])  # listed + watching rows of one day: header and end-time column are judged on all of them, so a row promoted in place still fits
 
 def day_header(day, rows):
     times = {clock(r["end_dt"].astimezone()) for r in rows}
@@ -353,23 +356,20 @@ def row_html(m, mixed):
     stake, prof, _ = walk_ladder(m["ladder"], float("inf"))  # the whole book up to PRICE_CAP: yellow, small, in parentheses, on every row
     if not shown or prof - shown[-1] >= 1: ln += f"<div class='ln c4'><span>{fmt_usd(stake)}</span><span>{fmt_usd(prof)}</span></div>"
     chip = {"n": "<span class='chip n'>NARROWS</span>", "d": "<span class='chip d'>BY DATE</span>"}.get(m.get("kind"), "")
-    dy = f"<span class='dy'>{m['end_dt'].astimezone().strftime('%a %b %d').upper()}</span>" if m["near"] else ""  # shown only once a watched row jumps to the top
-    return (f"<div class='rw' data-s='{html.escape(m['slug'])}' data-side='{m['side']}' data-f='{m.get('fee') or TAKER_FEE}'{' data-near=1' if m['near'] else ''}><div class='row'><a class='title' href='{event_url}' target='_blank' rel='noopener noreferrer'><div><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span>{chip}</div><div class='oi'>{dy}{play}</div></div></a>"
+    return (f"<div class='rw' data-s='{html.escape(m['slug'])}' data-side='{m['side']}' data-f='{m.get('fee') or TAKER_FEE}'{' data-near=1' if m['near'] else ''} data-d='{m['end_dt'].astimezone().date().isoformat()}' data-c='{m['best_cost']:.6f}' data-e='{int(m['end_dt'].timestamp())}'><div class='row'><a class='title' href='{event_url}' target='_blank' rel='noopener noreferrer'><div><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span>{chip}</div><div class='oi'>{play}</div></div></a>"
             f"<a class='pick' href='{html.escape(outcome_url)}' target='_blank' rel='noopener noreferrer'>"
             f"<div class='b2'><div class='rc'><span class='rt'>{gain(m['best_cost'])}</span><div class='side'><span class='{m['side'].lower()}'>{m['side']}</span>{when}</div></div>"
             f"<div class=pl>{ln}</div></div></a></div></div>")
 
 body = []
 for day, rows in days.items():
-    mixed = len({clock(r["end_dt"].astimezone()) for r in rows}) > 1
-    body.append(f"<h2>{day_header(day, rows)}</h2>")
+    mixed = len({clock(r["end_dt"].astimezone()) for r in whole_day(day)}) > 1
+    body.append(f"<h2 data-d='{day.isoformat()}'>{day_header(day, whole_day(day))}</h2>")
     body.extend(row_html(m, mixed) for m in rows)
 watch = []
-ndays = {}
-for m in near: ndays.setdefault(m["end_dt"].astimezone().date(), []).append(m)
 for day, rows in ndays.items():
-    mixed = len({clock(r["end_dt"].astimezone()) for r in rows}) > 1
-    watch.append(f"<h2>{day_header(day, rows)}</h2>")
+    mixed = len({clock(r["end_dt"].astimezone()) for r in whole_day(day)}) > 1
+    watch.append(f"<h2 data-d='{day.isoformat()}'>{day_header(day, whole_day(day))}</h2>")
     watch.extend(row_html(m, mixed) for m in rows)
 if not body:
     body = [f"<p>No markets matched ${MIN_PROFIT} of profit by {PRICE_CAP*100:.0f}c in 1-25% or 75-99% over {DAYS_AHEAD} days.</p>"]
@@ -413,9 +413,6 @@ p{padding:0 10px}
 .livestamp.bad{color:#facc15}
 .rw.dim{opacity:.4}
 .rw.hot{box-shadow:inset 3px 0 0 #bef264}
-#up h2{background:#bef264}
-.dy{display:none;font-weight:700;letter-spacing:.03em}
-#up .dy{display:inline}
 details#watch>summary{padding:12px 10px;font-size:12px;color:#94a3b8;cursor:pointer}
 details#watch summary b{color:#f1f5f9}
 .ln.c1 span{color:#bef264}.ln.c2 span{color:#22c55e}.ln.c3 span{color:#14b8a6}.ln.c4 span{color:#64748b}.ln.c4{font-size:10px;line-height:13px}
@@ -447,17 +444,33 @@ function paint(row,L){
   pl.innerHTML=h;
   return p50>=MIN-1e-6&&L[0][0]>=MINPX-1e-9;
 }
-const $=id=>document.getElementById(id),up=$('up'),watch=$('watch');
+const $=id=>document.getElementById(id),wrap=document.querySelector('.wrap'),watch=$('watch');
+// a Watching row whose book refilled moves into the main list, in its own day and its scan-time return order, with the lime edge
+function place(row){
+  const d=row.dataset.d,c=+row.dataset.c,e=+row.dataset.e,top=()=>[...wrap.children].filter(x=>x.tagName==='H2'||x.classList.contains('rw'));
+  wrap.querySelectorAll(':scope>p').forEach(p=>p.remove());
+  let h=top().find(x=>x.tagName==='H2'&&x.dataset.d===d);
+  if(!h){
+    const src=watch&&[...watch.children].find(x=>x.tagName==='H2'&&x.dataset.d===d);
+    h=document.createElement('h2');h.dataset.d=d;h.textContent=src?src.textContent:d;
+    wrap.insertBefore(h,top().find(x=>x.tagName==='H2'&&x.dataset.d>d)||watch||null);
+  }
+  let nx=h.nextElementSibling;
+  while(nx&&nx.tagName!=='H2'&&nx!==watch){
+    if(nx.classList.contains('rw')&&(+nx.dataset.c>c||(+nx.dataset.c===c&&+nx.dataset.e>e)))break;
+    nx=nx.nextElementSibling;
+  }
+  wrap.insertBefore(row,nx);
+}
 function apply(row,ok){
   const near=row.hasAttribute('data-near'),hot=row.classList.contains('hot');
-  if(near&&!hot){if(ok){row.classList.add('hot');row.classList.remove('dim');up.appendChild(row)}}
+  if(near&&!hot){if(ok){row.classList.add('hot');row.classList.remove('dim');place(row)}}
   else row.classList.toggle('dim',!ok);
 }
 function tidy(){
   if(watch){const kids=[...watch.children].filter(e=>e.tagName!=='SUMMARY');
     kids.forEach((e,i)=>{if(e.tagName==='H2'){const nx=kids[i+1];e.style.display=nx&&nx.classList.contains('rw')?'':'none'}});
     const n=kids.filter(e=>e.classList.contains('rw')).length;$('wn').textContent=n;watch.style.display=n?'':'none'}
-  up.hidden=!up.querySelector('.rw');
   const q=[...document.querySelectorAll('.rw[data-s]')].filter(r=>!(watch&&watch.contains(r))&&!r.classList.contains('dim')).length;
   $('cnt').textContent=q;$('cs').textContent=q===1?'':'s';
 }
@@ -496,7 +509,6 @@ reload_js = ("<script>const born=Date.now(),go=()=>location.replace(location.pat
              if ON_GITHUB else "")
 page = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Polywatch · {clock(now.astimezone())}</title><style>{css}</style></head><body><div class='wrap'>"
         f"<header><h1><span id='cnt'>{len(results)}</span> outcome<span id='cs'>{'' if len(results) == 1 else 's'}</span></h1><span class='stamp'>{clock(now.astimezone())}</span><span id='live' class='livestamp'></span></header>"
-        f"<div id='up' hidden><h2>JUST APPEARED · BOOKS NOW DEEP ENOUGH</h2></div>"
         f"{''.join(body)}"
         + (f"<details id='watch'><summary>Watching <b id='wn'>{len(near)}</b> · books too thin right now</summary>{''.join(watch)}</details>" if near else "")
         + f"</div>{live_js}{reload_js}</body></html>")

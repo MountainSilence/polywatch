@@ -1,6 +1,6 @@
 """Headless-browser check of the page's live-refresh JavaScript against fake gateway books (needs: pip install playwright && playwright install chromium).
-Run dev/mock_scan.py first. Checks (1) parity: JS-recomputed numbers equal Python's for the same books, (2) a thin-book watched row promotes to the top
-block when its book refills, (3) a listed row dims when its book thins. Writes dev/out/live.png."""
+Run dev/mock_scan.py first. Checks (1) parity: JS-recomputed numbers equal Python's for the same books, (2) a thin-book watched row promotes in place (its own day, return order, lime edge)
+when its book refills, (3) a listed row dims when its book thins. Writes dev/out/live.png."""
 import json, copy
 from playwright.sync_api import sync_playwright
 import os
@@ -16,7 +16,7 @@ def serve(state):
         else: route.fulfill(status=404,body="")
     return handler
 def rows(pg):
-    return pg.evaluate("""()=>[...document.querySelectorAll('.rw[data-s]')].map(r=>({s:r.dataset.s,cls:r.className,inUp:!!r.closest('#up'),inWatch:!!r.closest('#watch'),rt:r.querySelector('.rt').textContent,pl:[...r.querySelectorAll('.ln')].map(l=>l.textContent.trim()).join(' / ')}))""")
+    return pg.evaluate("""()=>[...document.querySelectorAll('.rw[data-s]')].map(r=>({s:r.dataset.s,cls:r.className,hot:r.classList.contains('hot'),day:(()=>{let e=r;while(e&&e.tagName!=='H2')e=e.previousElementSibling;return e?e.textContent:''})(),inWatch:!!r.closest('#watch'),rt:r.querySelector('.rt').textContent,pl:[...r.querySelectorAll('.ln')].map(l=>l.textContent.trim()).join(' / ')}))""")
 with sync_playwright() as p:
     br=p.chromium.launch()
     # 1) no JS: what Python rendered
@@ -37,11 +37,11 @@ with sync_playwright() as p:
         b=next(x for x in same if x['s']==a['s']); jl=b['pl'].replace(' / ','|').replace(' ',''); pl=a['pl'].replace(' ','')
         print("  ",a['s'],"OK" if (a['rt']==b['rt'] and pl==jl) else f"DIFF py={a} js={b}")
     print("header:",head)
-    # 3) near-miss m6 gets deep books -> should jump to #up; m4 (qualifying) gets thin -> dim
+    # 3) near-miss m6 gets deep books -> should move into the main list under its own day with the hot edge; m4 (qualifying) gets thin -> dim
     st=copy.deepcopy(books)
     st['m6']['marketData']['offers']=[{"px":amt(.90),"qty":"5000"},{"px":amt(.92),"qty":"5000"}]
     st['m4']['marketData']['offers']=[{"px":amt(.83),"qty":"50"}]
     r2,head2=run(st,os.path.join(OUT,"live.png"),open_watch=True)
     print("AFTER BOOK CHANGES:",head2)
-    for x in r2: print("  ",x['s'],"up" if x['inUp'] else ("watch" if x['inWatch'] else "main"),x['cls'],x['rt'],x['pl'])
+    for x in r2: print("  ",x['s'],("watch" if x['inWatch'] else "main"),x['day'],x['cls'],x['rt'],x['pl'])
     br.close()
