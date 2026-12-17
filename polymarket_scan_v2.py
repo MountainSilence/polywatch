@@ -309,19 +309,11 @@ def until(end):
     return f"{mins}m" if mins < 60 else (f"{mins // 60}h" if mins < 2880 else f"{mins // 1440}d")
 
 def day_header(day, rows):
-    times = {clock(r["end_dt"].astimezone()) for r in rows}
+    # date only; the end times (and countdowns) live in the thin sub-bars under it
     first = min(r["end_dt"] for r in rows)
-    label = first.astimezone().strftime("%a %b ") + str(day.day)
     if day == now.astimezone().date():
-        label = "Tonight" if first.astimezone().hour >= 17 else "Today"
-    label, countdown = label.upper(), ""
-    if len(times) == 1:
-        today = day == now.astimezone().date()
-        label += (" " if today else " · ") + times.pop()
-        if today:
-            mins = max(0, int((first - now).total_seconds() // 60))
-            countdown = f" · {mins // 60}h" if mins >= 60 else f" · {mins}m"
-    return label + countdown
+        return "TONIGHT" if first.astimezone().hour >= 17 else "TODAY"
+    return (first.astimezone().strftime("%a %b ") + str(day.day)).upper()
 
 # Link for the Yes/No tag and numbers: the event page with one outcome picked. Change here if it lands wrong.
 OUTCOME_URL = "https://polymarket.us/event/{event}?marketSlug={market}"
@@ -332,12 +324,12 @@ def ago(t):
     sec = max(0, (now - t).total_seconds())
     return f"{int(sec // 60)}m" if sec < 3600 else (f"{int(sec // 3600)}h" if sec < 86400 else f"{int(sec // 86400)}d")
 
-def row_html(m, mixed):
+def row_html(m):
     ev = m["ev"]
     out = m["opt"] or (m["q"] if m["q"] != ev else "")
     tail = f":<span class='out'> {html.escape(out)}</span>" if out and out.lower() not in ev.lower() else ""
     # show a per-row end time only when the day's markets end at different times
-    grp = f" data-g='{clock(m['end_dt'].astimezone())} · {until(m['end_dt'])}'" if mixed else ""  # label of this row's same-end-time group; only on days whose markets end at different times
+    grp = f" data-g='{clock(m['end_dt'].astimezone())} · {until(m['end_dt'])}'"  # label of this row's same-end-time group (its sub-bar)
     event_url = f"https://polymarket.us/event/{up.quote(m['eslug'])}"
     outcome_url = OUTCOME_URL.format(event=up.quote(m['eslug']), market=up.quote(m['slug']))
     has_m = m["ev_n"] > 1 and m["ev_oi"] is not None
@@ -366,16 +358,15 @@ def row_html(m, mixed):
             f"<div class=pl>{ln}</div></div></a></div></div>")
 
 def day_block(into, day, rows):
-    # day bar, then rows; on a day whose markets end at different times, a thin sub-bar before each same-end-time group
-    mixed = len({clock(r["end_dt"].astimezone()) for r in whole_day(day)}) > 1
+    # day bar, then rows, with a thin sub-bar (end time and countdown) before each same-end-time group
     into.append(f"<h2 data-d='{day.isoformat()}'>{day_header(day, whole_day(day))}</h2>")
     last = None
     for m in rows:
         k = int(m["end_dt"].timestamp()) // 60
-        if mixed and k != last:
+        if k != last:
             into.append(f"<h3 data-d='{day.isoformat()}' data-m='{k}'>{clock(m['end_dt'].astimezone())} · {until(m['end_dt'])}</h3>")
             last = k
-        into.append(row_html(m, mixed))
+        into.append(row_html(m))
 
 body = []
 for day, rows in days.items(): day_block(body, day, rows)
