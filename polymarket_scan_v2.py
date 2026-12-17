@@ -356,7 +356,7 @@ def row_html(m, mixed):
         ln += f"<div class='ln {cls}'><span class='pc'>{txt if txt != prev else ''}</span><span>{fmt_usd(st)}</span><span>{fmt_usd(wn)}</span></div>"
         prev = txt
     chip = {"n": "<span class='chip n'>NARROWS</span>", "d": "<span class='chip d'>BY DATE</span>"}.get(m.get("kind"), "")
-    return (f"<div class='rw' data-s='{html.escape(m['slug'])}' data-side='{m['side']}' data-f='{m.get('fee') or TAKER_FEE}'{' data-near=1' if m['near'] else ''} data-d='{m['end_dt'].astimezone().date().isoformat()}' data-c='{m['best_cost']:.6f}' data-e='{int(m['end_dt'].timestamp())}'><div class='row'><a class='title' href='{event_url}' target='_blank' rel='noopener noreferrer'><div><div><span class='tg {m['side'].lower()}'>{m['side']}</span>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span>{chip}</div><div class='oi'>{play}</div></div></a>"
+    return (f"<div class='rw' data-s='{html.escape(m['slug'])}' data-side='{m['side']}' data-f='{m.get('fee') or TAKER_FEE}'{' data-near=1' if m['near'] else ''} data-d='{m['end_dt'].astimezone().date().isoformat()}' data-c='{m['best_cost']:.6f}' data-e='{int(m['end_dt'].timestamp())}'><div class='row'><a class='title' href='{event_url}' target='_blank' rel='noopener noreferrer'><div><div>{html.escape(ev)}{tail} <span class='tg {m['side'].lower()}'>{m['side']}</span> <span class='cat'>{html.escape(m['tag'].upper())}</span>{chip}</div><div class='oi'>{play}</div></div></a>"
             f"<a class='pick' href='{html.escape(outcome_url)}' target='_blank' rel='noopener noreferrer'>"
             f"<div class='b2'>"
             f"<div class=pl>{ln}</div></div></a></div></div>")
@@ -398,12 +398,12 @@ p{padding:0 10px}
 .chip{display:inline-block;font-size:9px;font-weight:800;letter-spacing:.4px;padding:1px 5px;border-radius:4px;margin-left:5px;vertical-align:1px}
 .chip.n{color:#fb923c;background:#3a2410}
 .chip.d{color:#f472b6;background:#3b1530}
-.tg{display:inline-block;font-size:9px;font-weight:800;letter-spacing:.4px;padding:1px 5px;border-radius:4px;margin-right:6px;vertical-align:1px}
+.tg{display:inline-block;font-size:9px;font-weight:800;letter-spacing:.4px;padding:1px 5px;border-radius:4px;margin-left:3px;vertical-align:1px}
 .tg.yes{background:#172b4d;color:#93c5fd}
 .tg.no{background:#43161c;color:#fca5a5}
 .oi .end{color:#cbd5e1}
 .b2{flex:none;display:flex;align-items:center;gap:10px;box-sizing:border-box;padding:3px 8px 3px 9px;border-radius:7px;background:#131a2a;font-weight:700}
-.pl{display:grid;grid-template-columns:auto auto auto;column-gap:8px;row-gap:1px;align-items:center}
+.pl{display:grid;grid-template-columns:40px 52px 44px;column-gap:8px;row-gap:1px;align-items:center}
 .ln{display:contents;font-size:13px;line-height:17px}
 .pl span{text-align:right;white-space:nowrap}
 .pl span.pc{text-align:left;font-size:10px;font-weight:600;color:#94a3b8!important}
