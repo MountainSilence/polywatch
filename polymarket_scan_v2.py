@@ -377,7 +377,7 @@ if not body:
 
 css = """
 body{margin:0;background:#0b0f19;color:#f1f5f9;font-family:-apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums}
-.wrap{max-width:540px;margin:auto}
+.wrap{max-width:540px;margin:auto;padding-bottom:calc(140px + env(safe-area-inset-bottom))}
 header{display:flex;align-items:flex-end;gap:6px;padding:14px 10px 8px}
 h1{margin:0;font-size:18px}
 .stamp{flex:1;font-size:11px;color:#94a3b8;margin-left:2px}
