@@ -297,11 +297,6 @@ with open("sample.json", "w", encoding="utf-8") as f: json.dump([raw[x] for x in
 fmt_usd = lambda v: f"${v/1e6:.2f}M" if v >= 1e6 else (f"${v/1e3:.{0 if v >= 1e5 else 1}f}K" if v >= 1e3 else f"${v:,.0f}")
 clock = lambda d: d.strftime("%I:%M %p").lstrip("0")
 
-def gain(px):
-    # profit as a share of money put in (px includes the taker fee), if the bet wins
-    g = (1 - px) / px * 100
-    return f"{g:.1f}%"
-
 days = {}
 for m in results:
     days.setdefault(m["end_dt"].astimezone().date(), []).append(m)
@@ -338,7 +333,7 @@ def row_html(m, mixed):
     out = m["opt"] or (m["q"] if m["q"] != ev else "")
     tail = f"<span class='out'> - {html.escape(out)}</span>" if out and out.lower() not in ev.lower() else ""
     # show a per-row end time only when the day's markets end at different times
-    when = f"<small>{clock(m['end_dt'].astimezone())[:-1].replace(' ', '').lower()}</small>" if mixed else ""
+    when = f"<span class='end'>ends {clock(m['end_dt'].astimezone())[:-1].replace(' ', '').lower()}</span> &nbsp;·&nbsp; " if mixed else ""  # end time, only when the day's markets end at different times
     event_url = f"https://polymarket.us/event/{up.quote(m['eslug'])}"
     outcome_url = OUTCOME_URL.format(event=up.quote(m['eslug']), market=up.quote(m['slug']))
     has_m = m["ev_n"] > 1 and m["ev_oi"] is not None
@@ -350,15 +345,20 @@ def row_html(m, mixed):
         return f"<span class='{'warn' if slow else ''}'>({html.escape(txt)})</span>"
     o_turn = m["traded_qty"] / m["oi"] if m["oi"] else None  # outcome turnover: contracts ever traded in this outcome / contracts outstanding
     left = (f"<span class='{'warn' if m_warn else ''}'>M:{fmt_usd(m['ev_oi'])}</span> {mult(m.get('ev_turn'))} &nbsp;·&nbsp; " if has_m else "") + f"<span class='{'warn' if o_warn else ''}'>O:{fmt_usd(m['oi'])}</span> {mult(o_turn)}"
-    play = f"<span class='l'>{left}</span><span class='r'>{ago(m['last_trade'])}</span>"  # time since this outcome's last trade, far right"
+    play = f"<span class='l'>{when}{left}</span><span class='r'>{ago(m['last_trade'])}</span>"  # time since this outcome's last trade, far right"
     shown = [w for w in WINS if w <= m["cap_profit"] + 1e-6]
-    ln = "".join(f"<div class='ln c{c}'><span>{fmt_usd(walk_ladder(m['ladder'], w)[0])}</span><span>{fmt_usd(w)}</span></div>" for c, w in enumerate(shown, 1))
-    stake, prof, _ = walk_ladder(m["ladder"], float("inf"))  # the whole book up to PRICE_CAP: yellow, small, in parentheses, on every row
-    if not shown or prof - shown[-1] >= 1: ln += f"<div class='ln c4'><span>{fmt_usd(stake)}</span><span>{fmt_usd(prof)}</span></div>"
+    pts = [(walk_ladder(m["ladder"], w)[0], w, f"c{c}") for c, w in enumerate(shown, 1)]
+    stake, prof, _ = walk_ladder(m["ladder"], float("inf"))  # the whole book up to PRICE_CAP, small and gray
+    if not shown or prof - shown[-1] >= 1: pts.append((stake, prof, "c4"))
+    ln, prev = "", None
+    for st, wn, cls in pts:  # each line: its average return (profit / stake), written only when it differs from the line above
+        txt = f"{wn / st * 100:.1f}%"
+        ln += f"<div class='ln {cls}'><span class='pc'>{txt if txt != prev else ''}</span><span>{fmt_usd(st)}</span><span>{fmt_usd(wn)}</span></div>"
+        prev = txt
     chip = {"n": "<span class='chip n'>NARROWS</span>", "d": "<span class='chip d'>BY DATE</span>"}.get(m.get("kind"), "")
-    return (f"<div class='rw' data-s='{html.escape(m['slug'])}' data-side='{m['side']}' data-f='{m.get('fee') or TAKER_FEE}'{' data-near=1' if m['near'] else ''} data-d='{m['end_dt'].astimezone().date().isoformat()}' data-c='{m['best_cost']:.6f}' data-e='{int(m['end_dt'].timestamp())}'><div class='row'><a class='title' href='{event_url}' target='_blank' rel='noopener noreferrer'><div><div>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span>{chip}</div><div class='oi'>{play}</div></div></a>"
+    return (f"<div class='rw' data-s='{html.escape(m['slug'])}' data-side='{m['side']}' data-f='{m.get('fee') or TAKER_FEE}'{' data-near=1' if m['near'] else ''} data-d='{m['end_dt'].astimezone().date().isoformat()}' data-c='{m['best_cost']:.6f}' data-e='{int(m['end_dt'].timestamp())}'><div class='row'><a class='title' href='{event_url}' target='_blank' rel='noopener noreferrer'><div><div><span class='tg {m['side'].lower()}'>{m['side']}</span>{html.escape(ev)}{tail} <span class='cat'>{html.escape(m['tag'].upper())}</span>{chip}</div><div class='oi'>{play}</div></div></a>"
             f"<a class='pick' href='{html.escape(outcome_url)}' target='_blank' rel='noopener noreferrer'>"
-            f"<div class='b2'><div class='rc'><span class='rt'>{gain(m['best_cost'])}</span><div class='side'><span class='{m['side'].lower()}'>{m['side']}</span>{when}</div></div>"
+            f"<div class='b2'>"
             f"<div class=pl>{ln}</div></div></a></div></div>")
 
 body = []
@@ -395,27 +395,28 @@ p{padding:0 10px}
 .oi .warn{color:#facc15}
 .title>div{flex:1;min-width:0}
 .cat{font-size:9.5px;font-weight:600;letter-spacing:.04em;color:#8290a8;margin-left:2px;white-space:nowrap}
-.rc{display:flex;flex-direction:column;align-items:center;gap:3px}
-.side{width:30px;flex:none;text-align:center;font-size:10px;font-weight:700}
-.rc .side{width:auto;min-width:30px}
 .chip{display:inline-block;font-size:9px;font-weight:800;letter-spacing:.4px;padding:1px 5px;border-radius:4px;margin-left:5px;vertical-align:1px}
 .chip.n{color:#fb923c;background:#3a2410}
 .chip.d{color:#f472b6;background:#3b1530}
-.side span{display:block;border-radius:4px;padding:2px 0}
-.side small{display:block;font-size:9px;font-weight:400;color:#94a3b8;margin-top:2px;white-space:nowrap}
-.yes{background:#172b4d;color:#93c5fd}
-.no{background:#43161c;color:#fca5a5}
+.tg{display:inline-block;font-size:9px;font-weight:800;letter-spacing:.4px;padding:1px 5px;border-radius:4px;margin-right:6px;vertical-align:1px}
+.tg.yes{background:#172b4d;color:#93c5fd}
+.tg.no{background:#43161c;color:#fca5a5}
+.oi .end{color:#cbd5e1}
 .b2{flex:none;display:flex;align-items:center;gap:10px;box-sizing:border-box;padding:3px 8px 3px 9px;border-radius:7px;background:#131a2a;font-weight:700}
-.rt{font-size:17px;color:#f1f5f9;min-width:38px}
-.pl{display:flex;flex-direction:column;gap:1px}
-.ln{display:flex;justify-content:space-between;gap:9px;font-size:13px;line-height:17px;min-width:84px}
+.pl{display:grid;grid-template-columns:auto auto auto;column-gap:8px;row-gap:1px;align-items:center}
+.ln{display:contents;font-size:13px;line-height:17px}
+.pl span{text-align:right;white-space:nowrap}
+.pl span.pc{text-align:left;font-size:10px;font-weight:600;color:#94a3b8!important}
+.pl>.ln:first-child span.pc{color:#fff!important;font-size:11.5px;font-weight:700}
 .livestamp{font-size:10px;color:#64748b;white-space:nowrap}
 .livestamp.bad{color:#facc15}
 .rw.dim{opacity:.4}
 .rw.hot{box-shadow:inset 3px 0 0 #bef264}
-details#watch>summary{padding:12px 10px;font-size:12px;color:#94a3b8;cursor:pointer}
+details#watch>summary{padding:24px 10px 12px;font-size:12px;color:#94a3b8;cursor:pointer}
 details#watch summary b{color:#f1f5f9}
 .ln.c1 span{color:#bef264}.ln.c2 span{color:#22c55e}.ln.c3 span{color:#14b8a6}.ln.c4 span{color:#64748b}.ln.c4{font-size:10px;line-height:13px}
+.ln.c4 span.pc{font-size:9px}
+.pl>.ln:first-child.c4 span.pc{font-size:10px}
 """
 LIVE_JS = r"""
 (()=>{
@@ -434,14 +435,14 @@ function build(md,side,fee){
   return src.filter(x=>x[0]<=CAP+1e-9).sort((a,b)=>a[0]-b[0]).map(x=>[x[0],x[1],fee]);
 }
 function paint(row,L){
-  const rt=row.querySelector('.rt'),pl=row.querySelector('.pl');
+  const pl=row.querySelector('.pl');
   if(!L||!L.length){pl.innerHTML='';return false}
-  const [s50,p50,n50]=walk(L,MIN),[sT,pT]=walk(L,Infinity);
-  if(n50>0){const c=s50/n50;rt.textContent=((1-c)/c*100).toFixed(1)+'%'}
+  const [s50,p50]=walk(L,MIN),[sT,pT]=walk(L,Infinity);
   const shown=WINS.filter(w=>w<=pT+1e-6);
-  let h=shown.map((w,i)=>`<div class='ln c${i+1}'><span>${usd(walk(L,w)[0])}</span><span>${usd(w)}</span></div>`).join('');
-  if(!shown.length||pT-shown[shown.length-1]>=1)h+=`<div class='ln c4'><span>${usd(sT)}</span><span>${usd(pT)}</span></div>`;
-  pl.innerHTML=h;
+  const pts=shown.map((w,i)=>[walk(L,w)[0],w,'c'+(i+1)]);
+  if(!shown.length||pT-shown[shown.length-1]>=1)pts.push([sT,pT,'c4']);
+  let prev=null;  // each line's average return, written only when it differs from the line above (same rule as the Python render)
+  pl.innerHTML=pts.map(([st,wn,c])=>{const t=(wn/st*100).toFixed(1)+'%',h=`<div class='ln ${c}'><span class='pc'>${t===prev?'':t}</span><span>${usd(st)}</span><span>${usd(wn)}</span></div>`;prev=t;return h}).join('');
   return p50>=MIN-1e-6&&L[0][0]>=MINPX-1e-9;
 }
 const $=id=>document.getElementById(id),wrap=document.querySelector('.wrap'),watch=$('watch');
