@@ -239,8 +239,8 @@ print(f"One-sided drops: {dict(_c)} | with a price in band: {len(_in_band)} | of
 for k, e, o, rf, pr, oi in sorted(_pay, key=lambda x: -x[4])[:25]:
     print(f"  OS {k} | {e[:60]} | {(o or '')[:30]} | ref {rf:.2f} | pays ${pr:,.0f} | OI ${oi:,.0f}", flush=True)
 
-# days stay in date order; within a day, highest return first (lower cost = higher return)
-results.sort(key=lambda x: (x["end_dt"].astimezone().date(), x["best_cost"], x["end_dt"], -x["cap_profit"]))
+# days stay in date order; within a day, earliest end time (to the minute) first; within the same end time, highest return first (lower cost = higher return)
+results.sort(key=lambda x: (x["end_dt"].astimezone().date(), x["end_dt"].astimezone().replace(second=0, microsecond=0), x["best_cost"], x["end_dt"], -x["cap_profit"]))
 print(f"Found {len(results)} markets within {DAYS_AHEAD} days. Book drops: {dict(book_drop)} | total {time.monotonic() - started:.0f}s", flush=True)
 # Money in play = open interest: contracts bought and still outstanding, $1 each (resting orders don't count).
 # Per outcome from its book; per market (event) by adding up every live outcome of the event.
@@ -304,6 +304,10 @@ ndays = {}
 for m in near: ndays.setdefault(m["end_dt"].astimezone().date(), []).append(m)
 whole_day = lambda d: days.get(d, []) + ndays.get(d, [])  # listed + watching rows of one day: header and end-time column are judged on all of them, so a row promoted in place still fits
 
+def until(end):
+    mins = max(0, int((end - now).total_seconds() // 60))
+    return f"{mins}m" if mins < 60 else (f"{mins // 60}h" if mins < 2880 else f"{mins // 1440}d")
+
 def day_header(day, rows):
     times = {clock(r["end_dt"].astimezone()) for r in rows}
     first = min(r["end_dt"] for r in rows)
@@ -331,9 +335,9 @@ def ago(t):
 def row_html(m, mixed):
     ev = m["ev"]
     out = m["opt"] or (m["q"] if m["q"] != ev else "")
-    tail = f"<span class='out'> - {html.escape(out)}</span>" if out and out.lower() not in ev.lower() else ""
+    tail = f":<span class='out'> {html.escape(out)}</span>" if out and out.lower() not in ev.lower() else ""
     # show a per-row end time only when the day's markets end at different times
-    when = f"<span class='end'>ends {clock(m['end_dt'].astimezone())[:-1].replace(' ', '').lower()}</span> &nbsp;·&nbsp; " if mixed else ""  # end time, only when the day's markets end at different times
+    grp = f" data-g='{clock(m['end_dt'].astimezone())} · {until(m['end_dt'])}'" if mixed else ""  # label of this row's same-end-time group; only on days whose markets end at different times
     event_url = f"https://polymarket.us/event/{up.quote(m['eslug'])}"
     outcome_url = OUTCOME_URL.format(event=up.quote(m['eslug']), market=up.quote(m['slug']))
     has_m = m["ev_n"] > 1 and m["ev_oi"] is not None
@@ -345,7 +349,7 @@ def row_html(m, mixed):
         return f"<span class='{'warn' if slow else ''}'>({html.escape(txt)})</span>"
     o_turn = m["traded_qty"] / m["oi"] if m["oi"] else None  # outcome turnover: contracts ever traded in this outcome / contracts outstanding
     left = (f"<span class='{'warn' if m_warn else ''}'>M:{fmt_usd(m['ev_oi'])}</span> {mult(m.get('ev_turn'))} &nbsp;·&nbsp; " if has_m else "") + f"<span class='{'warn' if o_warn else ''}'>O:{fmt_usd(m['oi'])}</span> {mult(o_turn)}"
-    play = f"<span class='l'>{when}{left}</span><span class='r'>{ago(m['last_trade'])}</span>"  # time since this outcome's last trade, far right"
+    play = f"<span class='l'>{left}</span><span class='r'>{ago(m['last_trade'])}</span>"  # time since this outcome's last trade, far right"
     shown = [w for w in WINS if w <= m["cap_profit"] + 1e-6]
     pts = [(walk_ladder(m["ladder"], w)[0], w, f"c{c}") for c, w in enumerate(shown, 1)]
     stake, prof, _ = walk_ladder(m["ladder"], float("inf"))  # the whole book up to PRICE_CAP, small and gray
@@ -356,21 +360,27 @@ def row_html(m, mixed):
         ln += f"<div class='ln {cls}'><span class='pc'>{txt if txt != prev else ''}</span><span>{fmt_usd(st)}</span><span>{fmt_usd(wn)}</span></div>"
         prev = txt
     chip = {"n": "<span class='chip n'>NARROWS</span>", "d": "<span class='chip d'>BY DATE</span>"}.get(m.get("kind"), "")
-    return (f"<div class='rw' data-s='{html.escape(m['slug'])}' data-side='{m['side']}' data-f='{m.get('fee') or TAKER_FEE}'{' data-near=1' if m['near'] else ''} data-d='{m['end_dt'].astimezone().date().isoformat()}' data-c='{m['best_cost']:.6f}' data-e='{int(m['end_dt'].timestamp())}'><div class='row'><a class='title' href='{event_url}' target='_blank' rel='noopener noreferrer'><div><div>{html.escape(ev)}{tail} <span class='tg {m['side'].lower()}'>{m['side']}</span> <span class='cat'>{html.escape(m['tag'].upper())}</span>{chip}</div><div class='oi'>{play}</div></div></a>"
+    return (f"<div class='rw' data-s='{html.escape(m['slug'])}' data-side='{m['side']}' data-f='{m.get('fee') or TAKER_FEE}'{' data-near=1' if m['near'] else ''} data-d='{m['end_dt'].astimezone().date().isoformat()}' data-m='{int(m['end_dt'].timestamp()) // 60}'{grp} data-c='{m['best_cost']:.6f}' data-e='{int(m['end_dt'].timestamp())}'><div class='row'><a class='title' href='{event_url}' target='_blank' rel='noopener noreferrer'><div><div>{html.escape(ev)}{tail} <span class='tg {m['side'].lower()}'>{m['side']}</span> <span class='cat'>{html.escape(m['tag'].upper())}</span>{chip}</div><div class='oi'>{play}</div></div></a>"
             f"<a class='pick' href='{html.escape(outcome_url)}' target='_blank' rel='noopener noreferrer'>"
             f"<div class='b2'>"
             f"<div class=pl>{ln}</div></div></a></div></div>")
 
+def day_block(into, day, rows):
+    # day bar, then rows; on a day whose markets end at different times, a thin sub-bar before each same-end-time group
+    mixed = len({clock(r["end_dt"].astimezone()) for r in whole_day(day)}) > 1
+    into.append(f"<h2 data-d='{day.isoformat()}'>{day_header(day, whole_day(day))}</h2>")
+    last = None
+    for m in rows:
+        k = int(m["end_dt"].timestamp()) // 60
+        if mixed and k != last:
+            into.append(f"<h3 data-d='{day.isoformat()}' data-m='{k}'>{clock(m['end_dt'].astimezone())} · {until(m['end_dt'])}</h3>")
+            last = k
+        into.append(row_html(m, mixed))
+
 body = []
-for day, rows in days.items():
-    mixed = len({clock(r["end_dt"].astimezone()) for r in whole_day(day)}) > 1
-    body.append(f"<h2 data-d='{day.isoformat()}'>{day_header(day, whole_day(day))}</h2>")
-    body.extend(row_html(m, mixed) for m in rows)
+for day, rows in days.items(): day_block(body, day, rows)
 watch = []
-for day, rows in ndays.items():
-    mixed = len({clock(r["end_dt"].astimezone()) for r in whole_day(day)}) > 1
-    watch.append(f"<h2 data-d='{day.isoformat()}'>{day_header(day, whole_day(day))}</h2>")
-    watch.extend(row_html(m, mixed) for m in rows)
+for day, rows in ndays.items(): day_block(watch, day, rows)
 if not body:
     body = [f"<p>No markets matched ${MIN_PROFIT} of profit by {PRICE_CAP*100:.0f}c in 1-25% or 75-99% over {DAYS_AHEAD} days.</p>"]
 
@@ -401,7 +411,7 @@ p{padding:0 10px}
 .tg{display:inline-block;font-size:9px;font-weight:800;letter-spacing:.4px;padding:1px 5px;border-radius:4px;margin-left:3px;vertical-align:1px}
 .tg.yes{background:#172b4d;color:#93c5fd}
 .tg.no{background:#43161c;color:#fca5a5}
-.oi .end{color:#cbd5e1}
+h3{margin:0;height:18px;line-height:18px;padding:0 10px;background:#17233b;border-bottom:1px solid #26385a;font-size:10px;font-weight:700;letter-spacing:.04em;color:#8fb0dc}
 .b2{flex:none;display:flex;align-items:center;gap:10px;box-sizing:border-box;padding:3px 8px 3px 9px;border-radius:7px;background:#131a2a;font-weight:700}
 .pl{display:grid;grid-template-columns:40px 52px 44px;column-gap:8px;row-gap:1px;align-items:center}
 .ln{display:contents;font-size:13px;line-height:17px}
@@ -448,7 +458,8 @@ function paint(row,L){
 const $=id=>document.getElementById(id),wrap=document.querySelector('.wrap'),watch=$('watch');
 // a Watching row whose book refilled moves into the main list, in its own day and its scan-time return order, with the lime edge
 function place(row){
-  const d=row.dataset.d,c=+row.dataset.c,e=+row.dataset.e,top=()=>[...wrap.children].filter(x=>x.tagName==='H2'||x.classList.contains('rw'));
+  const d=row.dataset.d,m=+row.dataset.m,c=+row.dataset.c,e=+row.dataset.e,top=()=>[...wrap.children].filter(x=>['H2','H3'].includes(x.tagName)||x.classList.contains('rw'));
+  const stop=x=>!x||x.tagName==='H2'||x===watch;
   wrap.querySelectorAll(':scope>p').forEach(p=>p.remove());
   let h=top().find(x=>x.tagName==='H2'&&x.dataset.d===d);
   if(!h){
@@ -456,8 +467,18 @@ function place(row){
     h=document.createElement('h2');h.dataset.d=d;h.textContent=src?src.textContent:d;
     wrap.insertBefore(h,top().find(x=>x.tagName==='H2'&&x.dataset.d>d)||watch||null);
   }
-  let nx=h.nextElementSibling;
-  while(nx&&nx.tagName!=='H2'&&nx!==watch){
+  let start=h;
+  if(row.dataset.g){  // a day with different end times: the row belongs under its own same-end-time sub-bar
+    let g=top().find(x=>x.tagName==='H3'&&x.dataset.d===d&&+x.dataset.m===m);
+    if(!g){
+      g=document.createElement('h3');g.dataset.d=d;g.dataset.m=m;g.textContent=row.dataset.g;
+      let nx=h.nextElementSibling;while(!stop(nx)&&!(nx.tagName==='H3'&&+nx.dataset.m>m))nx=nx.nextElementSibling;
+      wrap.insertBefore(g,nx);
+    }
+    start=g;
+  }
+  let nx=start.nextElementSibling;
+  while(!stop(nx)&&nx.tagName!=='H3'){
     if(nx.classList.contains('rw')&&(+nx.dataset.c>c||(+nx.dataset.c===c&&+nx.dataset.e>e)))break;
     nx=nx.nextElementSibling;
   }
@@ -470,7 +491,8 @@ function apply(row,ok){
 }
 function tidy(){
   if(watch){const kids=[...watch.children].filter(e=>e.tagName!=='SUMMARY');
-    kids.forEach((e,i)=>{if(e.tagName==='H2'){const nx=kids[i+1];e.style.display=nx&&nx.classList.contains('rw')?'':'none'}});
+    kids.forEach((e,i)=>{if(e.tagName==='H3'){const nx=kids[i+1];e.style.display=nx&&nx.classList.contains('rw')?'':'none'}
+      else if(e.tagName==='H2'){let j=i+1,any=false;while(kids[j]&&kids[j].tagName!=='H2'){if(kids[j].classList.contains('rw')){any=true;break}j++}e.style.display=any?'':'none'}});
     const n=kids.filter(e=>e.classList.contains('rw')).length;$('wn').textContent=n;watch.style.display=n?'':'none'}
   const q=[...document.querySelectorAll('.rw[data-s]')].filter(r=>!(watch&&watch.contains(r))&&!r.classList.contains('dim')).length;
   $('cnt').textContent=q;$('cs').textContent=q===1?'':'s';

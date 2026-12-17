@@ -16,7 +16,7 @@ def serve(state):
         else: route.fulfill(status=404,body="")
     return handler
 def rows(pg):
-    return pg.evaluate("""()=>[...document.querySelectorAll('.rw[data-s]')].map(r=>({s:r.dataset.s,cls:r.className,hot:r.classList.contains('hot'),day:(()=>{let e=r;while(e&&e.tagName!=='H2')e=e.previousElementSibling;return e?e.textContent:''})(),inWatch:!!r.closest('#watch'),pl:[...r.querySelectorAll('.ln')].map(l=>[...l.querySelectorAll('span')].map(x=>x.textContent).join(',')).join(' / ')}))""")
+    return pg.evaluate("""()=>[...document.querySelectorAll('.rw[data-s]')].map(r=>({s:r.dataset.s,cls:r.className,hot:r.classList.contains('hot'),day:(()=>{let e=r,g='';while(e&&e.tagName!=='H2'){if(!g&&e.tagName==='H3')g=e.textContent;e=e.previousElementSibling}return (e?e.textContent:'')+(g?' / '+g:'')})(),inWatch:!!r.closest('#watch'),pl:[...r.querySelectorAll('.ln')].map(l=>[...l.querySelectorAll('span')].map(x=>x.textContent).join(',')).join(' / ')}))""")
 with sync_playwright() as p:
     br=p.chromium.launch()
     # 1) no JS: what Python rendered
