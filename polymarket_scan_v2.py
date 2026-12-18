@@ -438,7 +438,8 @@ function build(md,side,fee){
 function paint(row,L){
   const pl=row.querySelector('.pl');
   if(!L||!L.length){pl.innerHTML='';return false}
-  const [s50,p50]=walk(L,MIN),[sT,pT]=walk(L,Infinity);
+  const [s50,p50,n50]=walk(L,MIN),[sT,pT]=walk(L,Infinity);
+  if(p50>=MIN-1e-6&&n50>0)row.dataset.c=(s50/n50).toFixed(6);  // live $50-line cost per contract: the sort key (lower cost = higher return)
   const shown=WINS.filter(w=>w<=pT+1e-6);
   const pts=shown.map((w,i)=>[walk(L,w)[0],w,'c'+(i+1)]);
   if(!shown.length||pT-shown[shown.length-1]>=1)pts.push([sT,pT,'c4']);
@@ -447,7 +448,7 @@ function paint(row,L){
   return p50>=MIN-1e-6&&L[0][0]>=MINPX-1e-9;
 }
 const $=id=>document.getElementById(id),wrap=document.querySelector('.wrap'),watch=$('watch');
-// a Watching row whose book refilled moves into the main list, in its own day and its scan-time return order, with the lime edge
+// a Watching row whose book refilled moves into the main list, in its own day and its live return order, with the lime edge
 function place(row){
   const d=row.dataset.d,m=+row.dataset.m,c=+row.dataset.c,e=+row.dataset.e,top=()=>[...wrap.children].filter(x=>['H2','H3'].includes(x.tagName)||x.classList.contains('rw'));
   const stop=x=>!x||x.tagName==='H2'||x===watch;
@@ -474,6 +475,13 @@ function place(row){
     nx=nx.nextElementSibling;
   }
   wrap.insertBefore(row,nx);
+}
+// after each refresh, re-sort every same-end-time group in the main list by live $50-line return (dimmed rows last), as the scan does
+function resort(){
+  const kids=[...wrap.children];let seg=[];
+  const flush=()=>{if(seg.length>1){const s=[...seg].sort((a,b)=>(a.classList.contains('dim')-b.classList.contains('dim'))||(+a.dataset.c-+b.dataset.c)||(+a.dataset.e-+b.dataset.e));
+    if(s.some((r,i)=>r!==seg[i])){const after=seg[seg.length-1].nextSibling;s.forEach(r=>wrap.insertBefore(r,after))}}seg=[]};
+  for(const x of kids){if(x.classList&&x.classList.contains('rw'))seg.push(x);else flush()}flush();
 }
 function apply(row,ok){
   const near=row.hasAttribute('data-near'),hot=row.classList.contains('hot');
@@ -502,7 +510,7 @@ async function cycle(){
   if(busy)return;busy=true;fails=0;
   const rows=[...document.querySelectorAll('.rw[data-s]')];total=rows.length;let i=0;
   await Promise.all(Array.from({length:6},async()=>{while(i<rows.length)await one(rows[i++])}));
-  last=Date.now();busy=false;tidy();
+  last=Date.now();busy=false;resort();tidy();
 }
 function stamp(){
   const el=$('live');if(!el)return;
