@@ -340,12 +340,12 @@ def row_html(m):
     has_m = m["ev_n"] > 1 and m["ev_oi"] is not None
     m_warn = has_m and (m["ev_oi"] > 100_000 or m["ev_oi"] < 5_000)  # whole market too big or too small
     o_warn = m["oi"] < 1_000 or (not has_m and m["oi"] < 5_000)  # outcome nearly empty (a one-outcome market is its own whole market)
-    def mult(t):  # turnover multiple, in parentheses, yellow when under 10x (or unknown)
+    def mult(t, cls=""):  # turnover multiple, in parentheses, yellow when under 10x (or unknown); cls marks the one the live refresh rewrites
         slow = t is None or round(t) < 10
         txt = "n/a" if t is None else ("<1x" if t < 1 else f"{t:.0f}x")
-        return f"<span class='{'warn' if slow else ''}'>({html.escape(txt)})</span>"
+        return f"<span class='{cls}{' warn' if slow else ''}'>({html.escape(txt)})</span>"
     o_turn = m["traded_qty"] / m["oi"] if m["oi"] else None  # outcome turnover: contracts ever traded in this outcome / contracts outstanding
-    left = (f"<span class='{'warn' if m_warn else ''}'>M:{fmt_usd(m['ev_oi'])}</span> {mult(m.get('ev_turn'))} &nbsp;·&nbsp; " if has_m else "") + f"<span class='{'warn' if o_warn else ''}'>O:{fmt_usd(m['oi'])}</span> {mult(o_turn)}"
+    left = (f"<span class='mv{' warn' if m_warn else ''}'>M:{fmt_usd(m['ev_oi'])}</span> {mult(m.get('ev_turn'))} &nbsp;·&nbsp; " if has_m else "") + f"<span class='ov{' warn' if o_warn else ''}'>O:{fmt_usd(m['oi'])}</span> {mult(o_turn, 'ot')}"
     play = f"<span class='l'>{left}</span><span class='r'>{ago(m['last_trade'])}</span>"  # time since this outcome's last trade, far right"
     shown = [w for w in WINS if w <= m["cap_profit"] + 1e-6]
     pts = [(walk_ladder(m["ladder"], w)[0], w, f"c{c}") for c, w in enumerate(shown, 1)]
@@ -357,7 +357,7 @@ def row_html(m):
         ln += f"<div class='ln {cls}'><span class='pc'>{txt if txt != prev else ''}</span><span>{fmt_usd(st)}</span><span>{fmt_usd(wn)}</span></div>"
         prev = txt
     chip = {"n": "<span class='chip n'>NARROWS</span>", "d": "<span class='chip d'>BY DATE</span>"}.get(m.get("kind"), "")
-    return (f"<div class='rw' data-s='{html.escape(m['slug'])}' data-side='{m['side']}' data-f='{m.get('fee') or TAKER_FEE}'{' data-near=1' if m['near'] else ''} data-d='{m['grp_dt'].date().isoformat()}' data-m='{int(m['grp_dt'].timestamp()) // 60}'{grp} data-c='{m['best_cost']:.6f}' data-e='{int(m['end_dt'].timestamp())}'><div class='row'><a class='title' href='{event_url}' target='_blank' rel='noopener noreferrer'><div><div>{html.escape(ev)}{tail} <span class='tg {m['side'].lower()}'>{m['side']}</span> <span class='cat'>{html.escape(m['tag'].upper())}</span>{chip}</div><div class='oi'>{play}</div></div></a>"
+    return (f"<div class='rw' data-s='{html.escape(m['slug'])}' data-side='{m['side']}' data-f='{m.get('fee') or TAKER_FEE}'{' data-near=1' if m['near'] else ''} data-d='{m['grp_dt'].date().isoformat()}' data-m='{int(m['grp_dt'].timestamp()) // 60}'{grp} data-c='{m['best_cost']:.6f}' data-e='{int(m['end_dt'].timestamp())}' data-oi='{m['oi']:.2f}' data-mi='{m['ev_oi'] if has_m else ''}'><div class='row'><a class='title' href='{event_url}' target='_blank' rel='noopener noreferrer'><div><div>{html.escape(ev)}{tail} <span class='tg {m['side'].lower()}'>{m['side']}</span> <span class='cat'>{html.escape(m['tag'].upper())}</span>{chip}</div><div class='oi'>{play}</div></div></a>"
             f"<a class='pick' href='{html.escape(outcome_url)}' target='_blank' rel='noopener noreferrer'>"
             f"<div class='b2'>"
             f"<div class=pl>{ln}</div></div></a></div></div>")
@@ -488,6 +488,20 @@ function resort(){
     if(s.some((r,i)=>r!==seg[i])){const after=seg[seg.length-1].nextSibling;s.forEach(r=>wrap.insertBefore(r,after))}}seg=[]};
   for(const x of kids){if(x.classList&&x.classList.contains('rw'))seg.push(x);else flush()}flush();
 }
+// open interest, turnover and last-trade age come in the same book response (md.stats), so rewrite them live too; M moves by this outcome's change since the scan
+function stats(row,s){
+  if(!s||s.openInterest==null)return;
+  const oi=num(s.openInterest),hasM=row.dataset.mi!=='';
+  const ov=row.querySelector('.ov');
+  if(ov){ov.textContent='O:'+usd(oi);ov.classList.toggle('warn',oi<1000||(!hasM&&oi<5000))}
+  const ot=row.querySelector('.ot');
+  if(ot&&s.sharesTraded!=null){const t=oi?num(s.sharesTraded)/oi:null,slow=t===null||Math.round(t)<10;
+    ot.textContent='('+(t===null?'n/a':t<1?'<1x':Math.round(t)+'x')+')';ot.classList.toggle('warn',slow)}
+  const mv=row.querySelector('.mv');
+  if(mv&&hasM){const m=+row.dataset.mi+(oi-+row.dataset.oi);mv.textContent='M:'+usd(m);mv.classList.toggle('warn',m>100000||m<5000)}
+  const r=row.querySelector('.oi .r'),lt=Date.parse(s.lastTradeSetTime);
+  if(r&&!isNaN(lt)){const sec=Math.max(0,(Date.now()-lt)/1000);r.textContent=sec<3600?Math.floor(sec/60)+'m':sec<86400?Math.floor(sec/3600)+'h':Math.floor(sec/86400)+'d'}
+}
 function apply(row,ok){
   const near=row.hasAttribute('data-near'),hot=row.classList.contains('hot');
   if(near&&!hot){if(ok){row.classList.add('hot');row.classList.remove('dim');place(row)}}
@@ -509,6 +523,7 @@ async function one(row){
     if(!r.ok)throw 0;
     const j=await r.json(),md=j.marketData||j;
     apply(row,paint(row,build(md,row.dataset.side,parseFloat(row.dataset.f))));
+    stats(row,md.stats);
   }catch(e){fails++}finally{clearTimeout(t)}
 }
 async function cycle(){
