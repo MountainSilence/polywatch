@@ -382,7 +382,7 @@ if not body:
 
 css = """
 body{margin:0;background:#0b0f19;color:#f1f5f9;font-family:-apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums}
-.wrap{max-width:540px;margin:auto;padding-bottom:calc(280px + env(safe-area-inset-bottom))}
+.wrap{max-width:540px;margin:auto;padding-bottom:calc(140px + env(safe-area-inset-bottom))}
 header{display:flex;align-items:flex-end;gap:6px;padding:14px 10px 8px}
 h1{margin:0;font-size:18px}
 .stamp{flex:1;font-size:11px;color:#94a3b8;margin-left:2px}
@@ -418,7 +418,7 @@ h3{margin:0;height:18px;line-height:18px;padding:0 10px;background:#17233b;borde
 .livestamp.bad{color:#facc15}
 .rw.dim{opacity:.4}
 .rw.hot{box-shadow:inset 3px 0 0 #bef264}
-details#watch>summary{padding:24px 10px 12px;font-size:12px;color:#94a3b8;cursor:pointer}
+details#watch>summary{padding:48px 10px 12px;font-size:12px;color:#94a3b8;cursor:pointer}
 details#watch summary b{color:#f1f5f9}
 .ln.c1 span{color:#bef264}.ln.c2 span{color:#22c55e}.ln.c3 span{color:#14b8a6}.ln.c4 span{color:#64748b}.ln.c4{font-size:10px;line-height:13px}
 .ln.c4 span.pc{font-size:9px}
