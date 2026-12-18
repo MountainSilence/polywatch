@@ -239,8 +239,13 @@ print(f"One-sided drops: {dict(_c)} | with a price in band: {len(_in_band)} | of
 for k, e, o, rf, pr, oi in sorted(_pay, key=lambda x: -x[4])[:25]:
     print(f"  OS {k} | {e[:60]} | {(o or '')[:30]} | ref {rf:.2f} | pays ${pr:,.0f} | OI ${oi:,.0f}", flush=True)
 
-# days stay in date order; within a day, earliest end time (to the minute) first; within the same end time, highest return first (lower cost = higher return)
-results.sort(key=lambda x: (x["end_dt"].astimezone().date(), x["end_dt"].astimezone().replace(second=0, microsecond=0), x["best_cost"], x["end_dt"], -x["cap_profit"]))
+# group time: the end time to the minute, with :59 snapped forward a minute (8:59 PM Pacific = 11:59 PM Eastern belongs with 9:00 PM = midnight Eastern; 11:59 PM moves to the next day's 12:00 AM).
+# Used only for grouping, sorting and the sub-bar label; the real end time is kept on the row.
+for x in results:
+    g = x["end_dt"].astimezone().replace(second=0, microsecond=0)
+    x["grp_dt"] = g + timedelta(minutes=1) if g.minute == 59 else g
+# days stay in date order; within a day, earliest group time first; within the same group time, highest return first (lower cost = higher return)
+results.sort(key=lambda x: (x["grp_dt"].date(), x["grp_dt"], x["best_cost"], x["end_dt"], -x["cap_profit"]))
 print(f"Found {len(results)} markets within {DAYS_AHEAD} days. Book drops: {dict(book_drop)} | total {time.monotonic() - started:.0f}s", flush=True)
 # Money in play = open interest: contracts bought and still outstanding, $1 each (resting orders don't count).
 # Per outcome from its book; per market (event) by adding up every live outcome of the event.
@@ -299,9 +304,9 @@ clock = lambda d: d.strftime("%I:%M %p").lstrip("0")
 
 days = {}
 for m in results:
-    days.setdefault(m["end_dt"].astimezone().date(), []).append(m)
+    days.setdefault(m["grp_dt"].date(), []).append(m)
 ndays = {}
-for m in near: ndays.setdefault(m["end_dt"].astimezone().date(), []).append(m)
+for m in near: ndays.setdefault(m["grp_dt"].date(), []).append(m)
 whole_day = lambda d: days.get(d, []) + ndays.get(d, [])  # listed + watching rows of one day: header and end-time column are judged on all of them, so a row promoted in place still fits
 
 def until(end):
@@ -310,10 +315,10 @@ def until(end):
 
 def day_header(day, rows):
     # date only; the end times (and countdowns) live in the thin sub-bars under it
-    first = min(r["end_dt"] for r in rows)
+    first = min(r["grp_dt"] for r in rows)
     if day == now.astimezone().date():
-        return "TONIGHT" if first.astimezone().hour >= 17 else "TODAY"
-    return (first.astimezone().strftime("%a %b ") + str(day.day)).upper()
+        return "TONIGHT" if first.hour >= 17 else "TODAY"
+    return (first.strftime("%a %b ") + str(day.day)).upper()
 
 # Link for the Yes/No tag and numbers: the event page with one outcome picked. Change here if it lands wrong.
 OUTCOME_URL = "https://polymarket.us/event/{event}?marketSlug={market}"
@@ -329,7 +334,7 @@ def row_html(m):
     out = m["opt"] or (m["q"] if m["q"] != ev else "")
     tail = f":<span class='out'> {html.escape(out)}</span>" if out and out.lower() not in ev.lower() else ""
     # show a per-row end time only when the day's markets end at different times
-    grp = f" data-g='{clock(m['end_dt'].astimezone())} · {until(m['end_dt'])}'"  # label of this row's same-end-time group (its sub-bar)
+    grp = f" data-g='{clock(m['grp_dt'])} · {until(m['grp_dt'])}'"  # label of this row's same-end-time group (its sub-bar)
     event_url = f"https://polymarket.us/event/{up.quote(m['eslug'])}"
     outcome_url = OUTCOME_URL.format(event=up.quote(m['eslug']), market=up.quote(m['slug']))
     has_m = m["ev_n"] > 1 and m["ev_oi"] is not None
@@ -352,7 +357,7 @@ def row_html(m):
         ln += f"<div class='ln {cls}'><span class='pc'>{txt if txt != prev else ''}</span><span>{fmt_usd(st)}</span><span>{fmt_usd(wn)}</span></div>"
         prev = txt
     chip = {"n": "<span class='chip n'>NARROWS</span>", "d": "<span class='chip d'>BY DATE</span>"}.get(m.get("kind"), "")
-    return (f"<div class='rw' data-s='{html.escape(m['slug'])}' data-side='{m['side']}' data-f='{m.get('fee') or TAKER_FEE}'{' data-near=1' if m['near'] else ''} data-d='{m['end_dt'].astimezone().date().isoformat()}' data-m='{int(m['end_dt'].timestamp()) // 60}'{grp} data-c='{m['best_cost']:.6f}' data-e='{int(m['end_dt'].timestamp())}'><div class='row'><a class='title' href='{event_url}' target='_blank' rel='noopener noreferrer'><div><div>{html.escape(ev)}{tail} <span class='tg {m['side'].lower()}'>{m['side']}</span> <span class='cat'>{html.escape(m['tag'].upper())}</span>{chip}</div><div class='oi'>{play}</div></div></a>"
+    return (f"<div class='rw' data-s='{html.escape(m['slug'])}' data-side='{m['side']}' data-f='{m.get('fee') or TAKER_FEE}'{' data-near=1' if m['near'] else ''} data-d='{m['grp_dt'].date().isoformat()}' data-m='{int(m['grp_dt'].timestamp()) // 60}'{grp} data-c='{m['best_cost']:.6f}' data-e='{int(m['end_dt'].timestamp())}'><div class='row'><a class='title' href='{event_url}' target='_blank' rel='noopener noreferrer'><div><div>{html.escape(ev)}{tail} <span class='tg {m['side'].lower()}'>{m['side']}</span> <span class='cat'>{html.escape(m['tag'].upper())}</span>{chip}</div><div class='oi'>{play}</div></div></a>"
             f"<a class='pick' href='{html.escape(outcome_url)}' target='_blank' rel='noopener noreferrer'>"
             f"<div class='b2'>"
             f"<div class=pl>{ln}</div></div></a></div></div>")
@@ -362,9 +367,9 @@ def day_block(into, day, rows):
     into.append(f"<h2 data-d='{day.isoformat()}'>{day_header(day, whole_day(day))}</h2>")
     last = None
     for m in rows:
-        k = int(m["end_dt"].timestamp()) // 60
+        k = int(m["grp_dt"].timestamp()) // 60
         if k != last:
-            into.append(f"<h3 data-d='{day.isoformat()}' data-m='{k}'>{clock(m['end_dt'].astimezone())} · {until(m['end_dt'])}</h3>")
+            into.append(f"<h3 data-d='{day.isoformat()}' data-m='{k}'>{clock(m['grp_dt'])} · {until(m['grp_dt'])}</h3>")
             last = k
         into.append(row_html(m))
 
