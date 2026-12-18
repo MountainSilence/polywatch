@@ -534,7 +534,7 @@ live_js = "<script>" + LIVE_JS.replace("__BASE__", BASE).replace("__CAP__", str(
 reload_js = ("<script>const born=Date.now(),go=()=>location.replace(location.pathname+'?t='+Date.now());"
              "setInterval(go,120000);document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-born>60000)go()})</script>"
              if ON_GITHUB else "")
-page = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Polywatch · {clock(now.astimezone())}</title><style>{css}</style></head><body><div class='wrap'>"
+page = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><link rel='apple-touch-icon' href='apple-touch-icon.png'><link rel='icon' type='image/png' sizes='32x32' href='favicon-32.png'><meta name='apple-mobile-web-app-title' content='Polywatch'><title>Polywatch · {clock(now.astimezone())}</title><style>{css}</style></head><body><div class='wrap'>"
         f"<header><h1><span id='cnt'>{len(results)}</span> outcome<span id='cs'>{'' if len(results) == 1 else 's'}</span></h1><span class='stamp'>{clock(now.astimezone())}</span><span id='live' class='livestamp'></span></header>"
         f"{''.join(body)}"
         + (f"<details id='watch'><summary>Watching <b id='wn'>{len(near)}</b> · books too thin right now</summary>{''.join(watch)}</details>" if near else "")
