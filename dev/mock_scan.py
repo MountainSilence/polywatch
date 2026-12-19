@@ -20,15 +20,17 @@ ST={'m2':'1535.62','m3':'900000','m4':'150000'}
 OI={'m1':'3000','m2':'5044','m3':'20000','m4':'40000','m5':'9000'}
 LT={'m1':14,'m2':200,'m3':3000,'m4':5,'m5':60*30}
 h=lambda n:now+timedelta(hours=n)
+T55=h(55)  # shared end time: m4 (listed) and m8 (watching) form one same-end-time group
 EV=[ev(1,"US Diesel Prices on December 14th","Above $5.2450",.04,.07,h(7),1000,900),
     ev(2,"The Voice S30 Winner","Connor Closs",.11,.12,h(31),1338.65,900),
     ev(3,"Oracle Q2 FY2027 Remaining Performance Obligations (RPO)?","Above $717.5 Billion",.22,.23,h(31),2200,900),
-    ev(4,"Top Netflix Movie This Week","Movie A",.82,.83,h(55),3000,1400),
+    ev(4,"Top Netflix Movie This Week","Movie A",.82,.83,T55,3000,1400),
     ev(5,"Film C Critic Score","Above 70",.19,.20,h(53),2000,900)]
 
-OI.update({'m6':'4000','m7':'4000'})
+OI.update({'m6':'4000','m7':'4000','m8':'4000'})
 EV += [ev(6,"Near Miss Thin Book","Outcome X",.88,.90,h(40),100,100),   # in the price band but book too thin: goes to the Watching list
-       ev(7,"Done Outcome","Outcome Y",.97,.99,h(41),50000,100)]          # best price returns < 1%: dropped as "done"
+       ev(7,"Done Outcome","Outcome Y",.97,.99,h(41),50000,100),          # best price returns < 1%: dropped as "done"
+       ev(8,"Near Miss In A Listed Group","Outcome Z",.86,.88,T55,100,100)]  # same end time as m4: lands in m4's group drawer
 BOOKS["m4"]["marketData"]["offers"]=[{"px":amt(.83),"qty":"400"},{"px":amt(.97),"qty":"90000"}]
 BOOKS["m4"]["marketData"]["bids"]=[{"px":amt(.82),"qty":"3000"}]
 class R(io.BytesIO): headers={"Content-Encoding":"gzip"}

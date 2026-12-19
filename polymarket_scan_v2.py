@@ -357,28 +357,35 @@ def row_html(m):
         ln += f"<div class='ln {cls}'><span class='pc'>{txt if txt != prev else ''}</span><span>{fmt_usd(st)}</span><span>{fmt_usd(wn)}</span></div>"
         prev = txt
     chip = {"n": "<span class='chip n'>NARROWS</span>", "d": "<span class='chip d'>BY DATE</span>"}.get(m.get("kind"), "")
-    return (f"<div class='rw' data-s='{html.escape(m['slug'])}' data-side='{m['side']}' data-f='{m.get('fee') or TAKER_FEE}'{' data-near=1' if m['near'] else ''} data-d='{m['grp_dt'].date().isoformat()}' data-m='{int(m['grp_dt'].timestamp()) // 60}'{grp} data-c='{m['best_cost']:.6f}' data-e='{int(m['end_dt'].timestamp())}' data-oi='{m['oi']:.2f}' data-mi='{m['ev_oi'] if has_m else ''}'><div class='row'><a class='title' href='{event_url}' target='_blank' rel='noopener noreferrer'><div><div>{html.escape(ev)}{tail} <span class='tg {m['side'].lower()}'>{m['side']}</span> <span class='cat'>{html.escape(m['tag'].upper())}</span>{chip}</div><div class='oi'>{play}</div></div></a>"
+    return (f"<div class='rw' data-s='{html.escape(m['slug'])}' data-side='{m['side']}' data-f='{m.get('fee') or TAKER_FEE}'{' data-near=1' if m['near'] else ''} data-d='{m['grp_dt'].date().isoformat()}' data-m='{int(m['grp_dt'].timestamp()) // 60}'{grp} data-c='{m['best_cost']:.6f}' data-p='{m['cap_profit']:.2f}' data-e='{int(m['end_dt'].timestamp())}' data-oi='{m['oi']:.2f}' data-mi='{m['ev_oi'] if has_m else ''}'><div class='row'><a class='title' href='{event_url}' target='_blank' rel='noopener noreferrer'><div><div>{html.escape(ev)}{tail} <span class='tg {m['side'].lower()}'>{m['side']}</span> <span class='cat'>{html.escape(m['tag'].upper())}</span>{chip}</div><div class='oi'>{play}</div></div></a>"
             f"<a class='pick' href='{html.escape(outcome_url)}' target='_blank' rel='noopener noreferrer'>"
             f"<div class='b2'>"
             f"<div class=pl>{ln}</div></div></a></div></div>")
 
-def day_block(into, day, rows):
-    # day bar, then rows, with a thin sub-bar (end time and countdown) before each same-end-time group
+gkey = lambda m: int(m["grp_dt"].timestamp()) // 60
+
+def drawer(day, k, wrows):
+    # the group's Watching rows: a collapsed drawer at the bottom of the group, nearest-to-qualifying first; the bar shows how close the best one is
+    wrows = sorted(wrows, key=lambda m: -m["cap_profit"])
+    return (f"<details class='wd' data-d='{day.isoformat()}' data-m='{k}'><summary><span class='cv'></span><b class='wc'>{len(wrows)}</b> watching<span class='tt'> · books too thin</span>"
+            f"<span class='wb'>best {fmt_usd(wrows[0]['cap_profit'])} of {fmt_usd(MIN_PROFIT)}</span></summary>{''.join(row_html(m) for m in wrows)}</details>")
+
+def day_block(into, day):
+    # day bar; then per same-end-time group: a thin sub-bar (end time and countdown), the listed rows, and a Watching drawer if any row there is too thin right now
     into.append(f"<h2 data-d='{day.isoformat()}'>{day_header(day, whole_day(day))}</h2>")
-    last = None
-    for m in rows:
-        k = int(m["grp_dt"].timestamp()) // 60
-        if k != last:
-            into.append(f"<h3 data-d='{day.isoformat()}' data-m='{k}'>{clock(m['grp_dt'])} · {until(m['grp_dt'])}</h3>")
-            last = k
-        into.append(row_html(m))
+    lst, wat = {}, {}
+    for m in days.get(day, []): lst.setdefault(gkey(m), []).append(m)
+    for m in ndays.get(day, []): wat.setdefault(gkey(m), []).append(m)
+    for k in sorted(lst.keys() | wat.keys()):
+        any_m = (lst.get(k) or wat.get(k))[0]
+        into.append(f"<h3 data-d='{day.isoformat()}' data-m='{k}'>{clock(any_m['grp_dt'])} · {until(any_m['grp_dt'])}</h3>")
+        into.extend(row_html(m) for m in lst.get(k, []))
+        if k in wat: into.append(drawer(day, k, wat[k]))
 
 body = []
-for day, rows in days.items(): day_block(body, day, rows)
-watch = []
-for day, rows in ndays.items(): day_block(watch, day, rows)
-if not body:
-    body = [f"<p>No markets matched ${MIN_PROFIT} of profit by {PRICE_CAP*100:.0f}c in 1-25% or 75-99% over {DAYS_AHEAD} days.</p>"]
+for day in sorted(days.keys() | ndays.keys()): day_block(body, day)
+if not results:
+    body.insert(0, f"<p>No markets matched ${MIN_PROFIT} of profit by {PRICE_CAP*100:.0f}c in 1-25% or 75-99% over {DAYS_AHEAD} days.</p>")
 
 css = """
 body{margin:0;background:#0b0f19;color:#f1f5f9;font-family:-apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums}
@@ -418,8 +425,15 @@ h3{margin:0;height:18px;line-height:18px;padding:0 10px;background:#17233b;borde
 .livestamp.bad{color:#facc15}
 .rw.dim{opacity:.4}
 .rw.hot{box-shadow:inset 3px 0 0 #bef264}
-details#watch>summary{padding:48px 10px 12px;font-size:12px;color:#94a3b8;cursor:pointer}
-details#watch summary b{color:#f1f5f9}
+details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
+.wd>summary{list-style:none;display:flex;align-items:center;gap:5px;height:32px;padding:0 10px;font-size:11px;color:#8290a8;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.wd>summary::-webkit-details-marker{display:none}
+.wd .cv::before{content:'\\25B8';display:inline-block;width:10px}
+.wd[open] .cv::before{content:'\\25BE'}
+.wd[open] .tt{display:none}
+.wd b{color:#cbd5e1;font-weight:600}
+.wd .wb{margin-left:auto;color:#64748b}
+.wd .rw{border-left:2px dashed #334155;opacity:.7}
 .ln.c1 span{color:#bef264}.ln.c2 span{color:#22c55e}.ln.c3 span{color:#14b8a6}.ln.c4 span{color:#64748b}.ln.c4{font-size:10px;line-height:13px}
 .ln.c4 span.pc{font-size:9px}
 .pl>.ln:first-child.c4 span.pc{font-size:10px}
@@ -442,8 +456,9 @@ function build(md,side,fee){
 }
 function paint(row,L){
   const pl=row.querySelector('.pl');
-  if(!L||!L.length){pl.innerHTML='';return false}
+  if(!L||!L.length){pl.innerHTML='';row.dataset.p='0';return false}
   const [s50,p50,n50]=walk(L,MIN),[sT,pT]=walk(L,Infinity);
+  row.dataset.p=pT.toFixed(2);  // the most this book can pay: the drawer's "best $X of $50"
   if(p50>=MIN-1e-6&&n50>0)row.dataset.c=(s50/n50).toFixed(6);  // live $50-line cost per contract: the sort key (lower cost = higher return)
   const shown=WINS.filter(w=>w<=pT+1e-6);
   const pts=shown.map((w,i)=>[walk(L,w)[0],w,'c'+(i+1)]);
@@ -452,24 +467,27 @@ function paint(row,L){
   pl.innerHTML=pts.map(([st,wn,c])=>{const t=(wn/st*100).toFixed(1)+'%',h=`<div class='ln ${c}'><span class='pc'>${t===prev?'':t}</span><span>${usd(st)}</span><span>${usd(wn)}</span></div>`;prev=t;return h}).join('');
   return p50>=MIN-1e-6&&L[0][0]>=MINPX-1e-9;
 }
-const $=id=>document.getElementById(id),wrap=document.querySelector('.wrap'),watch=$('watch');
-// a Watching row whose book refilled moves into the main list, in its own day and its live return order, with the lime edge
+const $=id=>document.getElementById(id),wrap=document.querySelector('.wrap');
+// each group's Watching drawer remembers whether it was left open (the page reloads every 2 minutes); stale keys are dropped on the next toggle
+const OK='pw_open',gk=d=>d.dataset.d+'|'+d.dataset.m;
+try{const o=new Set(JSON.parse(localStorage.getItem(OK)||'[]'));document.querySelectorAll('.wd').forEach(d=>{if(o.has(gk(d)))d.open=true})}catch(e){}
+document.addEventListener('toggle',()=>{try{localStorage.setItem(OK,JSON.stringify([...document.querySelectorAll('.wd[open]')].map(gk)))}catch(e){}},true);
+// a Watching row whose book refilled moves out of its group's drawer into the listed rows of the same group, in its live return order, with the lime edge
 function place(row){
   const d=row.dataset.d,m=+row.dataset.m,c=+row.dataset.c,e=+row.dataset.e,top=()=>[...wrap.children].filter(x=>['H2','H3'].includes(x.tagName)||x.classList.contains('rw'));
-  const stop=x=>!x||x.tagName==='H2'||x===watch;
+  const endDay=x=>!x||x.tagName==='H2',stop=x=>endDay(x)||x.classList.contains('wd');  // a group's rows end at the next sub-bar, its drawer or the next day
   wrap.querySelectorAll(':scope>p').forEach(p=>p.remove());
   let h=top().find(x=>x.tagName==='H2'&&x.dataset.d===d);
   if(!h){
-    const src=watch&&[...watch.children].find(x=>x.tagName==='H2'&&x.dataset.d===d);
-    h=document.createElement('h2');h.dataset.d=d;h.textContent=src?src.textContent:d;
-    wrap.insertBefore(h,top().find(x=>x.tagName==='H2'&&x.dataset.d>d)||watch||null);
+    h=document.createElement('h2');h.dataset.d=d;h.textContent=d;
+    wrap.insertBefore(h,top().find(x=>x.tagName==='H2'&&x.dataset.d>d)||null);
   }
   let start=h;
   if(row.dataset.g){  // a day with different end times: the row belongs under its own same-end-time sub-bar
     let g=top().find(x=>x.tagName==='H3'&&x.dataset.d===d&&+x.dataset.m===m);
     if(!g){
       g=document.createElement('h3');g.dataset.d=d;g.dataset.m=m;g.textContent=row.dataset.g;
-      let nx=h.nextElementSibling;while(!stop(nx)&&!(nx.tagName==='H3'&&+nx.dataset.m>m))nx=nx.nextElementSibling;
+      let nx=h.nextElementSibling;while(!endDay(nx)&&!(nx.tagName==='H3'&&+nx.dataset.m>m))nx=nx.nextElementSibling;
       wrap.insertBefore(g,nx);
     }
     start=g;
@@ -508,11 +526,13 @@ function apply(row,ok){
   else row.classList.toggle('dim',!ok);
 }
 function tidy(){
-  if(watch){const kids=[...watch.children].filter(e=>e.tagName!=='SUMMARY');
-    kids.forEach((e,i)=>{if(e.tagName==='H3'){const nx=kids[i+1];e.style.display=nx&&nx.classList.contains('rw')?'':'none'}
-      else if(e.tagName==='H2'){let j=i+1,any=false;while(kids[j]&&kids[j].tagName!=='H2'){if(kids[j].classList.contains('rw')){any=true;break}j++}e.style.display=any?'':'none'}});
-    const n=kids.filter(e=>e.classList.contains('rw')).length;$('wn').textContent=n;watch.style.display=n?'':'none'}
-  const q=[...document.querySelectorAll('.rw[data-s]')].filter(r=>!(watch&&watch.contains(r))&&!r.classList.contains('dim')).length;
+  document.querySelectorAll('.wd').forEach(d=>{  // each drawer: count, best-of-$50 hint, nearest-to-qualifying first; hidden when empty
+    const cur=[...d.children].filter(e=>e.classList.contains('rw')),s=[...cur].sort((a,b)=>(+b.dataset.p||0)-(+a.dataset.p||0));
+    if(s.some((r,i)=>r!==cur[i]))s.forEach(r=>d.appendChild(r));
+    d.querySelector('.wc').textContent=cur.length;d.style.display=cur.length?'':'none';
+    d.querySelector('.wb').textContent='best '+usd(cur.length?+s[0].dataset.p||0:0)+' of '+usd(MIN);
+  });
+  const q=[...document.querySelectorAll('.rw[data-s]')].filter(r=>!r.closest('.wd')&&!r.classList.contains('dim')).length;
   $('cnt').textContent=q;$('cs').textContent=q===1?'':'s';
 }
 let last=0,busy=false,fails=0,total=0;
@@ -552,7 +572,6 @@ reload_js = ("<script>const born=Date.now(),go=()=>location.replace(location.pat
 page = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><link rel='apple-touch-icon' href='apple-touch-icon.png'><link rel='icon' type='image/png' sizes='32x32' href='favicon-32.png'><meta name='apple-mobile-web-app-title' content='Polywatch'><title>Polywatch · {clock(now.astimezone())}</title><style>{css}</style></head><body><div class='wrap'>"
         f"<header><h1><span id='cnt'>{len(results)}</span> outcome<span id='cs'>{'' if len(results) == 1 else 's'}</span></h1><span class='stamp'>{clock(now.astimezone())}</span><span id='live' class='livestamp'></span></header>"
         f"{''.join(body)}"
-        + (f"<details id='watch'><summary>Watching <b id='wn'>{len(near)}</b> · books too thin right now</summary>{''.join(watch)}</details>" if near else "")
         + f"</div>{live_js}{reload_js}</body></html>")
 
 with open(HTML_FILE, "w", encoding="utf-8") as f: f.write(page)

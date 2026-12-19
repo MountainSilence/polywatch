@@ -16,7 +16,7 @@ def serve(state):
         else: route.fulfill(status=404,body="")
     return handler
 def rows(pg):
-    return pg.evaluate("""()=>[...document.querySelectorAll('.rw[data-s]')].map(r=>({s:r.dataset.s,cls:r.className,hot:r.classList.contains('hot'),day:(()=>{let e=r,g='';while(e&&e.tagName!=='H2'){if(!g&&e.tagName==='H3')g=e.textContent;e=e.previousElementSibling}return (e?e.textContent:'')+(g?' / '+g:'')})(),inWatch:!!r.closest('#watch'),pl:[...r.querySelectorAll('.ln')].map(l=>[...l.querySelectorAll('span')].map(x=>x.textContent).join(',')).join(' / ')}))""")
+    return pg.evaluate("""()=>[...document.querySelectorAll('.rw[data-s]')].map(r=>({s:r.dataset.s,cls:r.className,hot:r.classList.contains('hot'),day:(()=>{let e=r,g='';while(e&&e.tagName!=='H2'){if(!g&&e.tagName==='H3')g=e.textContent;e=e.previousElementSibling}return (e?e.textContent:'')+(g?' / '+g:'')})(),inWatch:!!r.closest('.wd'),pl:[...r.querySelectorAll('.ln')].map(l=>[...l.querySelectorAll('span')].map(x=>x.textContent).join(',')).join(' / ')}))""")
 with sync_playwright() as p:
     br=p.chromium.launch()
     # 1) no JS: what Python rendered
@@ -27,8 +27,8 @@ with sync_playwright() as p:
         ctx=br.new_context(viewport={'width':430,'height':800},device_scale_factor=2); pg=ctx.new_page()
         pg.route("https://gateway.polymarket.us/**",serve(state))
         pg.goto('file://'+os.path.join(OUT,'watchlist.html')); pg.wait_for_function("document.getElementById('live').textContent.includes('ago')",timeout=15000)
-        if open_watch: pg.evaluate("document.getElementById('watch') && (document.getElementById('watch').open=true)")
-        r=rows(pg); head=pg.evaluate("[document.getElementById('cnt').textContent+' outcome'+document.getElementById('cs').textContent, document.getElementById('live').textContent, document.getElementById('wn')&&document.getElementById('wn').textContent]")
+        if open_watch: pg.evaluate("document.querySelectorAll('.wd').forEach(d=>d.open=true)")
+        r=rows(pg); head=pg.evaluate("[document.getElementById('cnt').textContent+' outcome'+document.getElementById('cs').textContent, document.getElementById('live').textContent, [...document.querySelectorAll('.wd')].map(d=>d.querySelector('.wc').textContent+' '+d.querySelector('.wb').textContent+(d.style.display?' hidden':'')).join(' | ')]")
         if shot: pg.screenshot(path=shot,full_page=True)
         ctx.close(); return r,head
     same,head=run(books)
