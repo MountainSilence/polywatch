@@ -436,6 +436,7 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .wd b{color:#cbd5e1;font-weight:600}
 .wd .wb{margin-left:auto;display:flex;align-items:center;gap:8px;padding-right:8px;color:#64748b}
 .wd .bl{font-size:10px;font-weight:600}
+.wd .wb .pl>.ln:first-child span{color:#a9b6ca!important}  /* best: line, % / stake / win all one color */
 .wd .rw{border-left:2px dashed #334155;opacity:.7}
 .ln.c1 span{color:#bef264}.ln.c2 span{color:#22c55e}.ln.c3 span{color:#14b8a6}.ln.c4 span{color:#64748b}.ln.c4{font-size:10px;line-height:13px}
 .ln.c4 span.pc{font-size:9px}
