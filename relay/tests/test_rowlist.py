@@ -189,6 +189,32 @@ class Memory(unittest.TestCase):
         clock.t += 101
         self.assertTrue(remembered <= set(s.subscribe_set()))
 
+    def test_the_log_counts_what_the_memory_does_when_it_expires(self):
+        clock = Clock()
+        s = make(clock, ttl=100.0)
+        first = s.screen(stream_books(), NOW)["counts"]
+        self.assertEqual(first["remembered_total"], len(s.memory))
+        self.assertFalse(first.get("retest_ttl") or first.get("retest_again") or first.get("retest_row"))
+        n = len(s.memory)
+        clock.t += 101
+        c = s.screen(stream_books(), NOW)["counts"]                  # same books: every remembered market is tested again and is still hopeless
+        self.assertEqual((c["retest_ttl"], c["retest_again"], c.get("retest_row", 0), c.get("remembered", 0)), (n, n, 0, 0))
+        self.assertEqual(s.screen(stream_books(), NOW)["counts"].get("retest_ttl", 0), 0)   # remembered again for another ttl: not counted twice
+        # one of them gets a qualifying book while remembered and expired: counted as a retest that became a row
+        slug = next(iter(s.memory)); clock.t += 101
+        books = stream_books(); books[slug] = stream_books()[SCAN_ROWS["rows"][0]["slug"]]
+        c = s.screen(books, NOW)["counts"]
+        self.assertEqual(c["retest_row"], 1)
+        self.assertEqual(c["retest_again"], n - 1)
+
+    def test_a_changed_quote_is_counted_as_its_own_kind_of_retest(self):
+        s = make(Clock())
+        s.screen(stream_books(), NOW)
+        slug = next(iter(s.memory))
+        s.raw[slug]["market"]["bestBidQuote"] = {"value": "0.5"}
+        c = s.screen(stream_books(), NOW)["counts"]
+        self.assertEqual((c["retest_quote"], c.get("retest_ttl", 0)), (1, 0))
+
     def test_a_changed_listing_quote_ends_the_memory(self):
         s = make()
         s.screen(stream_books(), NOW)

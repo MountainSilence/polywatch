@@ -108,6 +108,11 @@ class Screener:
             if it["end_dt"] <= now_dt:
                 c["expired"] += 1
                 continue
+            rec = self.memory.get(slug)
+            stale = None   # remembered once, but the memory no longer holds: it is tested again now (counts for the log)
+            if rec is not None and not self._remembered(it):
+                stale = "ttl" if self.clock() - rec[1] >= self.ttl else "quote"
+                c["retest_" + stale] += 1
             if self._remembered(it):
                 c["remembered"] += 1
                 why[slug] = "remembered: " + self.memory[slug][0]
@@ -130,11 +135,15 @@ class Screener:
             if row is not None:
                 results.append(row)
                 self.memory.pop(slug, None)
+                if stale:
+                    c["retest_row"] += 1   # it was remembered as hopeless and now is a row
                 continue
             reason = next((_label(it, k) for k in t.book_drop), None)
             why[slug] = "book: " + str(reason)
             if reason in HARD:
                 self.memory[slug] = (reason, clock_now, _qsig(self.raw[slug]["market"]))
+                if stale:
+                    c["retest_again"] += 1   # still hopeless: remembered for another ttl
         need, waiting = set(), set()  # need: all siblings asked for; waiting: those whose book has not arrived and is not given up on
 
         def oi_source(slugs):
