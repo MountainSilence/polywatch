@@ -1,0 +1,12 @@
+{
+ "name": "held-dot-C-second-line",
+ "description": "Held dot C: dot at the start of the second line (open interest line). marks: same = holding the side the row suggests (green); opp = opposite side (orange).",
+ "css": ".hd{display:inline-block;width:8px;height:8px;border-radius:50%;background:#22c55e;box-shadow:0 0 0 2.5px rgba(34,197,94,.28)}\n.hd.opp{background:#f59e0b;box-shadow:0 0 0 2.5px rgba(245,158,11,.28)}\n.hd.a{margin-left:7px;vertical-align:1px}\n.hd.b{position:absolute;left:2px;top:50%;margin-top:-4px;width:6px;height:6px;box-shadow:0 0 0 2px rgba(34,197,94,.28)}\n.hd.b.opp{box-shadow:0 0 0 2px rgba(245,158,11,.28)}\n.rw{position:relative}\n.hd.c{margin-right:6px;vertical-align:0}\n.hdr{display:inline-flex;align-items:center;gap:5px;font-size:10px;color:#64748b;white-space:nowrap}\n.hdr .hd{width:6px;height:6px;box-shadow:none}",
+ "js": "(marks)=>{\n const live=document.getElementById('live');\n const h=document.createElement('span'); h.className='hdr'; h.innerHTML='<span class=\"hd\"></span>held';\n live.parentNode.insertBefore(h, live);\n for(const [slug,kind] of Object.entries(marks)){\n   const r=document.querySelector('.rw[data-s=\"'+slug+'\"]'); if(!r) continue;\n   const d=document.createElement('span'); d.className='hd c'+(kind==='opp'?' opp':'');\n   r.querySelector('.oi .l').prepend(d);\n }\n}",
+ "marks": {
+  "m3": "same",
+  "m2": "opp",
+  "m4": "same"
+ },
+ "height": 650
+}

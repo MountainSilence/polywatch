@@ -9,5 +9,7 @@ The full handbook (working agreements, filter rules, design decisions, gotchas, 
 ```
 TZ=America/Los_Angeles python3 dev/mock_scan.py   # runs the real scan on mock data -> dev/out/watchlist.html
 python3 dev/browser_test.py                       # headless-browser check of the live-refresh JS (pip install playwright; playwright install chromium)
+python3 dev/mockup.py dev/mockups/*.json          # rendered phone-size mockups (430px, 2x) -> dev/out/mockups/*.png; --rows lists mock rows, --baseline renders the page as is
 ```
+Saved design variants live in `dev/mockups/` (JSON: css + js + marks); see the docstring in `dev/mockup.py`.
 Workflows: `scan.yml` (build + deploy, every ~5 min and on push), `timer.yml` (keeps scans re-triggering), `debug-book.yml` (prints one market's raw fields and book to the Actions log), `cors-check.yml` (one-off).
