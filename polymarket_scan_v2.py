@@ -468,7 +468,8 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .hv2 .dl{font-style:normal;font-size:10px;font-weight:700;line-height:11px;color:#64748b}
 .hv2 .dl.dn{color:#f59e0b}
 .hv2 .dl.up{color:#4ade80}
-.hv2 .iv{text-align:right;font-size:12px;font-weight:600;color:#94a3b8}
+.hv2 .iv{text-align:right;font-size:12px;font-weight:600;color:#94a3b8;display:flex;flex-direction:column;align-items:flex-end;line-height:1.15}
+.hv2 .iv small{font-size:10.5px;font-weight:600;color:#64748b}.hv2 .iv small.up{color:#22c55e}.hv2 .iv small.dn{color:#f59e0b}
 .hv2 .wn{display:flex;flex-direction:column;align-items:flex-end;font-size:12px;font-weight:700;color:#cbd5e1}
 .hv2 .sh{font-size:10px;line-height:11px;font-weight:700;color:#22c55e}
 .hv2 .ht{padding-top:7px;padding-bottom:7px;background:#111b2e;border-top:1px solid #26385a;border-bottom:1px solid #1e293b}
@@ -624,7 +625,7 @@ const nameEl=p=>{
 function heldRender(){
   document.querySelectorAll('.hp').forEach(x=>x.remove());
   const box=$('held');if(!box)return;
-  const L=pos?Object.entries(pos).map(([slug,p])=>({slug,side:p.side,title:p.title||slug,outcome:p.outcome||'',cost:+p.cost,win:(+p.qty)-(+p.cost),qty:+p.qty,odds:odds[slug]==null?null:Math.round(odds[slug]*100)})).filter(p=>(p.side==='YES'||p.side==='NO')&&p.win>0.005):[];  // win = profit if it settles our way: contracts x $1 minus what we paid
+  const L=pos?Object.entries(pos).map(([slug,p])=>({slug,side:p.side,title:p.title||slug,outcome:p.outcome||'',cost:+p.cost,win:(+p.qty)-(+p.cost),qty:+p.qty,odds:odds[slug]==null?null:Math.round(odds[slug]*100),val:Number.isFinite(+p.value)&&p.value!==null?+p.value:(odds[slug]==null?null:(+p.qty)*odds[slug])})).filter(p=>(p.side==='YES'||p.side==='NO')&&p.win>0.005):[];  // win = profit if it settles our way: contracts x $1 minus what we paid
   if(!L.length){box.replaceChildren();if(hstate==='bad')box.append(el('div','hoff','positions unavailable \u00b7 tap the title to relink'));return}
   const wt=L.reduce((a,p)=>a+p.win,0),ct=L.reduce((a,p)=>a+p.cost,0);L.forEach(p=>p.pct=p.win/wt*100);
   const pc=p=>p.pct<1?'<1%':Math.round(p.pct)+'%',risk=p=>p.odds!==null&&p.odds<MINPX*100;  // at risk: the side we hold has slipped below the scan's 75% window
@@ -640,6 +641,7 @@ function heldRender(){
   const cash=bal&&Number.isFinite(+bal.buyingPower)?+bal.buyingPower:null;  // cash available to invest (the account's buying power)
   if(cash!==null)sm.append(money(cash)+' cash',dot());
   sm.append(nrisk?el('span','rk','\u26a0 '+nrisk+' at risk'):el('span','ok','\u2713 none at risk'));
+  const iv=(cost,v)=>{const w=el('span','iv');w.append(el('span',null,money(cost)));if(v!==null)w.append(el('small',v>cost+1?'up':v<cost-1?'dn':'',money(v)));return w};  // amount in, with what it is worth now underneath
   const wn=(a,b)=>{const w=el('span','wn');w.append(el('span',null,a),el('span','sh',b));return w};  // win $ with its share of the total win underneath, small
   const list=el('div','hv2'),g=(cls,...kids)=>{const d=el('div','g '+cls);d.append(...kids);return d};
   list.append(g('hh2',el('span'),el('span',null,'ODDS'),el('span',null,'IN'),el('span',null,'WIN')));
@@ -648,9 +650,9 @@ function heldRender(){
     const od=el('span','od'+(risk(p)?' lo':'')),ent=Math.round(p.cost/p.qty*100);
     od.append(el('span',null,p.odds===null?'\u2013':p.odds+'%'));
     if(p.odds!==null){const d=p.odds-ent;od.append(el('em','dl'+(d<-1?' dn':d>1?' up':''),(d>0?'+':d<0?'\u2212':'\u00b1')+Math.abs(d)+'%'))}
-    list.append(g('hr'+(risk(p)?' risk':''),nameEl(p),od,el('span','iv',money(p.cost)),wn(money(p.win),pc(p))));
+    list.append(g('hr'+(risk(p)?' risk':''),nameEl(p),od,iv(p.cost,p.val),wn(money(p.win),pc(p))));
   }
-  list.append(g('ht',el('span','nm','Total \u00b7 '+L.length+' position'+(L.length===1?'':'s')),el('span','od',wodds===null?'\u2013':wodds+'%'),el('span','iv',money(ct)),wn(money(wt),'100%')));
+  list.append(g('ht',el('span','nm','Total \u00b7 '+L.length+' position'+(L.length===1?'':'s')),el('span','od',wodds===null?'\u2013':wodds+'%'),iv(ct,L.every(p=>p.val!==null)?L.reduce((a,p)=>a+p.val,0):null),wn(money(wt),'100%')));
   det.replaceChildren(sum,list);
 }
 const refreshHeld=async()=>{await pull();heldRender();if(pos){await pullOdds();heldRender()}};

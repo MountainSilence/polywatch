@@ -13,9 +13,10 @@ shot = sys.argv[sys.argv.index("--shot") + 1] if "--shot" in sys.argv else None
 
 def payload(age=0):
     import time
+    VAL = {"m4": 21.0, "m3": 5.0, "off-page": 480.0}  # API cashValue; m2 has none, so the page falls back to contracts x current odds
     P = {"m4": ("YES", 20, 4.3, "Top Netflix Movie This Week", "Movie A"), "m3": ("NO", 30, 10.0, "Oracle Q2 FY2027 Remaining Performance Obligations (RPO)?", "Above $717.5 Billion"),
          "m2": ("YES", 10, 2.0, "The Voice S30 Winner", "Connor Closs"), "off-page": ("YES", 500, 90.0, "Fed holds rates in January", "")}
-    return {"asOf": int(time.time()) - age, "balance": {"buyingPower": 1240.0, "currentBalance": 1300.0}, "positions": {k: {"side": s, "qty": q, "cost": c, "title": t, "outcome": o} for k, (s, q, c, t, o) in P.items()}}
+    return {"asOf": int(time.time()) - age, "balance": {"buyingPower": 1240.0, "currentBalance": 1300.0}, "positions": {k: dict({"side": s, "qty": q, "cost": c, "title": t, "outcome": o}, **({"value": VAL[k]} if k in VAL else {})) for k, (s, q, c, t, o) in P.items()}}
 
 
 def run(br, mode, token=TOKEN):
@@ -60,6 +61,10 @@ with sync_playwright() as p:
     check("delta format +X% / -X%", all(__import__("re").fullmatch(r"[+\u2212\u00b1]\d+%", r["dl"]) for r in rows[:-1]), rows)
     check("chip glued to the last word", all(r["glued"] for r in rows))
     check("share sits under win, right-aligned, no separate column", pg.evaluate("()=>{const r=[...document.querySelectorAll('.hv2 .hr')];return r.length>0&&r.every(x=>x.querySelector('.wn .sh'))&&getComputedStyle(r[0]).gridTemplateColumns.split(' ').length===4&&document.querySelectorAll('.hv2 .hh2 span').length===4&&getComputedStyle(r[0].querySelector('.wn')).alignItems.endsWith('-end')}"))
+    pv = pg.evaluate("()=>Object.fromEntries([...document.querySelectorAll('.hv2 .hr')].map(r=>[r.querySelector('.nm').textContent.slice(0,6),(r.querySelector('.iv small')||{}).textContent+'|'+((r.querySelector('.iv small')||{}).className)]))")
+    check("present value under IN: API value, green when up, amber when down", pv.get("Top Ne") == "$21|up" and pv.get("Oracle") == "$5|dn", pv)
+    check("present value falls back to contracts x odds when the API has none", pv.get("The Vo", "").startswith("$") and "undefined" not in pv.get("The Vo", ""), pv)
+    check("total row shows summed present value", pg.locator(".hv2 .ht .iv small").count() == 1 and pg.locator(".hv2 .ht .iv small").text_content().startswith("$"), pg.locator(".hv2 .ht").text_content())
     check("totals row with 100%", pg.locator(".hv2 .ht").text_content().endswith("100%") and "Total" in pg.locator(".hv2 .ht").text_content(), pg.locator(".hv2 .ht").text_content())
     check("shares sum to ~100", abs(sum(float(x) for x in pg.evaluate("()=>[...document.querySelectorAll('.hv2 .hr .sh')].map(e=>e.textContent.replace('<1%','0.5').replace('%',''))")) - 100) <= 3)
     pg.locator("details.hd2 summary").click(); pg.wait_for_timeout(200)
