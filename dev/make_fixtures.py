@@ -1,6 +1,6 @@
 """Build dev/fixtures/rows.json: sample public books with the per-row summary each must produce.
 
-The expected numbers come from the SCAN's own Python (walk_ladder / cost, read straight out of polymarket_scan_v2.py), with the ladder built the way
+The expected numbers come from the SCAN's own Python (walk_ladder / cost, imported from screen.py), with the ladder built the way
 check_book builds it. The relay's rowmath.py and the page's JavaScript summarize() must both reproduce them (dev/rows_parity_test.py runs the page's
 JS against this file; the relay's tests run rowmath.py against its copy at polywatch-relay/tests/fixtures/rows.json).
 
@@ -16,12 +16,10 @@ TIERS = [5, 10, 20, 50, 100, 200, 500, 1000]
 CAP = 0.99
 ND = 6
 
-# the scan's own constants and walk_ladder, without running the scan: everything above MIN_MARKET_OI is plain definitions
-src = open(os.path.join(ROOT, "polymarket_scan_v2.py"), encoding="utf-8").read()
-head = src[:src.index("MIN_MARKET_OI = ")]
-ns = {}
-exec(head, ns)
-walk_ladder, cost = ns["walk_ladder"], ns["cost"]
+# the scan's own walk_ladder and cost (screen.py has no side effects on import)
+sys.path.insert(0, ROOT)
+import screen
+walk_ladder, cost = screen.walk_ladder, screen.cost
 
 
 def num(v):
