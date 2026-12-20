@@ -890,6 +890,73 @@ class ShadowStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.state.shadow_books, {})
 
 
+class RowsServeTheRelaysOwnListTests(unittest.IsolatedAsyncioTestCase):
+    """/rows also serves the rows of the relay's own list (a row the scan's candidates.json lacks), with the side and fee that list chose."""
+    start = StreamBooksTests.start
+    asyncTearDown = StreamBooksTests.asyncTearDown
+    book = StreamBooksTests.book
+    PX = staticmethod(StreamBooksTests.PX)
+    books = StreamBooksTests.books
+    rows = StreamBooksTests.rows
+    push = StreamBooksTests.push
+
+    def own_list(self, *rows):
+        self.state.rowlist_doc = {"v": 1, "rows": [dict(slug=s, side=side, fee=fee) for s, side, fee in rows]}
+        relay._adopt_screen_rows(self.client.app)
+
+    async def test_a_row_only_the_relays_list_has_is_served_with_its_side_and_fee(self):
+        await self.start()
+        await self.books(["c1"])
+        self.state.shadow_keep = self.state.shadow_wanted = {"s1"}      # the screening streams it (it is not a scan candidate)
+        self.state.shadow_dirty = True
+        await self.push("c1", "0.88")
+        for _ in range(200):
+            if "s1" in self.state.shadow_books:
+                break
+            await asyncio.sleep(0.02)
+        self.assertNotIn("s1", self.state.books)
+        _, body = await self.rows(want=["c1"])
+        self.assertNotIn("s1", body["rows"])                            # before: no live numbers for it
+        self.own_list(("s1", "NO", 0.07))
+        self.assertIn("s1", self.state.books)                           # its book is there at once: a quiet market sends no second snapshot
+        _, body = await self.rows(want=["s1"])
+        self.assertEqual(body["rows"]["s1"]["m"], ["NO", 0.07])
+        self.assertEqual(body["rows"]["s1"]["s"]["L"]["p0"], 0.10)      # NO buys against the bids at 1 - bid
+        await self.push("s1", "0.80")                                   # and it follows the stream from then on
+        await self.rows(want=["s1"], until=lambda b: b["rows"]["s1"]["s"]["L"]["p0"] == 0.20)
+
+    async def test_a_row_of_the_relays_list_that_is_not_streamed_yet_gets_subscribed(self):
+        await self.start()
+        await self.books(["c1"])
+        self.own_list(("fresh", "YES", 0.1))
+        _, body = await self.rows(want=["fresh"])
+        self.assertEqual(body["rows"]["fresh"]["m"], ["YES", 0.1])
+        self.assertIn("fresh", {x for sub in self.subs for x in sub["marketSlugs"]})
+
+    async def test_the_relays_side_and_fee_come_before_the_scans(self):
+        await self.start()
+        _, body = await self.rows(want=["c1"])
+        self.assertEqual(body["rows"]["c1"]["m"], ["YES", 0.10])        # the scan's
+        self.own_list(("c1", "NO", 0.2))
+        _, body = await self.rows(want=["c1"], until=lambda b: b["rows"]["c1"].get("m") == ["NO", 0.2])
+        self.assertEqual(body["rows"]["c1"]["s"]["L"]["p0"], 0.10)
+
+    async def test_a_row_that_leaves_the_relays_list_stops_being_served(self):
+        await self.start()
+        await self.books(["c1"])
+        self.own_list(("fresh", "YES", 0.1))
+        await self.rows(want=["fresh"])
+        self.own_list()
+        await self.rows(want=["c1"], until=lambda b: "fresh" not in b["rows"])
+
+    async def test_unreadable_rows_in_the_list_are_ignored(self):
+        await self.start()
+        self.state.rowlist_doc = {"rows": [{"slug": "a"}, {"slug": "b", "side": "MAYBE", "fee": 0.1}, {"slug": "c", "side": "YES", "fee": 7}, "junk", {"slug": "ok", "side": "YES", "fee": 0.1}]}
+        relay._adopt_screen_rows(self.client.app)
+        self.assertEqual(self.state.screen_slugs, ["ok"])
+        self.assertEqual(self.state.screen_meta, {"ok": ("YES", 0.1)})
+
+
 class ShadowLoopTests(unittest.IsolatedAsyncioTestCase):
     """The whole shadow loop with SCREEN_SHADOW=1: events from a fake gateway, books from the fake stream, a row list comes out and is compared with the scan's."""
     start = StreamBooksTests.start

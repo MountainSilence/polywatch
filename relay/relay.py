@@ -195,6 +195,8 @@ class State:
         self.cand_ends = {}          # slug -> epoch end time the scan published for each candidate (accurate; beats a market-record lookup)
         self.cand_at = None          # monotonic time of the last successful candidate read
         self.cand_meta = {}          # slug -> (side, fee) the scan chose for each candidate: what the row summaries need to read a book
+        self.screen_slugs = []       # slugs of the relay's own row list (the last complete pass): /rows serves these too, so a row only the relay's list has still gets live numbers
+        self.screen_meta = {}        # slug -> (side, fee) from that list; read before the scan's meta
         self.rows_cache = {}         # slug -> (book text it was computed from, meta, summary): a summary is recomputed only when its book changes
         self.rows_log = None         # row-summary counts, to log only on change
         self.books = {}              # slug -> (epoch fetched, JSON text of the public book); public data
@@ -665,7 +667,33 @@ async def refresh_books(app, only=None):
 
 def _wanted(app):
     cfg, state = app["cfg"], app["state"]
-    return list(dict.fromkeys(state.cand + list(state.positions)))[: cfg.books_max]
+    return list(dict.fromkeys(state.cand + list(state.positions) + state.screen_slugs))[: cfg.books_max]
+
+
+def _meta(state, slug):
+    """(side, fee) a row's book is read with: the relay's own list first, else the scan's."""
+    return state.screen_meta.get(slug) or state.cand_meta.get(slug)
+
+
+def _adopt_screen_rows(app):
+    """The relay's own row list decides what /rows serves too (besides the scan's candidates and held markets): remember its slugs and their side and fee, and give a market already streamed for the screening its book at once (a quiet market sends no second snapshot)."""
+    state = app["state"]
+    doc = state.rowlist_doc
+    rows_ = doc.get("rows") if isinstance(doc, dict) else None
+    slugs, meta = [], {}
+    for r in rows_ or []:
+        try:
+            slug, side, fee = r["slug"], r["side"], float(r["fee"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if side in ("YES", "NO") and 0 <= fee <= 1:
+            slugs.append(slug)
+            meta[slug] = (side, fee)
+    state.screen_slugs, state.screen_meta = slugs, meta
+    state.wanted = set(_wanted(app))
+    for k in slugs:
+        if k in state.wanted and k not in state.books and k in state.subscribed and k in state.shadow_books:
+            state.books[k] = (time.time(), json.dumps({"marketData": state.shadow_books[k]}, separators=(",", ":")))
 
 
 async def _subscribe_new(app, ws):
@@ -924,6 +952,7 @@ async def shadow_loop(app):
             state.shadow_doc = out["doc"]
             if out["ready"] and out["doc"] is not None:
                 state.rowlist_doc, state.rowlist_at = out["doc"], time.monotonic()
+                _adopt_screen_rows(app)
             c = out["counts"]
             line = ("shadow screen: candidates=%d subscribe=%d keep=%d books=%d checked=%d remembered=%d pending=%d nobook=%d expired=%d rows=%d watching=%d siblings_pending=%d sib_ok=%d sib_nobook=%d sib_nooi=%d m_unknown=%d mem=%d retest_ttl=%d retest_quote=%d retest_row=%d retest_again=%d ready=%d"
                     % (len(sc.candidates), len(state.shadow_wanted), len(state.shadow_keep), len(state.shadow_books), c.get("checked", 0), c.get("remembered", 0),
@@ -1220,7 +1249,7 @@ def row_summaries(app):
     live = state.stream_state == "ok"
     out, bad = {}, 0
     for slug, (at, text) in list(state.books.items()):
-        meta = state.cand_meta.get(slug)
+        meta = _meta(state, slug)
         hit = state.rows_cache.get(slug)
         if hit is not None and hit[0] is text and hit[1] == meta:
             summ = hit[2]
@@ -1237,7 +1266,7 @@ def row_summaries(app):
         out[slug] = (int(now if live and slug in state.subscribed else at), summ)
     for k in [k for k in state.rows_cache if k not in state.books]:
         del state.rows_cache[k]
-    note = "rows: served=%d unreadable=%d with_meta=%d" % (len(out), bad, sum(1 for k in out if k in state.cand_meta))
+    note = "rows: served=%d unreadable=%d with_meta=%d" % (len(out), bad, sum(1 for k in out if _meta(state, k)))
     if note != state.rows_log:
         state.rows_log = note
         log.info(note)
@@ -1253,7 +1282,7 @@ async def rows(request):
     _demand(state)
     summ = row_summaries(request.app)
     body = {"asOf": int(time.time()), "staleAfter": int(cfg.book_stale_seconds), "scope": scope, "tiers": cfg.tiers,
-            "rows": {k: ({"at": at, "s": s, "m": list(state.cand_meta[k])} if k in state.cand_meta else {"at": at, "s": s})
+            "rows": {k: ({"at": at, "s": s, "m": list(_meta(state, k))} if _meta(state, k) else {"at": at, "s": s})
                      for k, (at, s) in summ.items()}}
     resp = web.Response(text=json.dumps(body, separators=(",", ":")), content_type="application/json", headers={"Cache-Control": "no-store"})
     resp.enable_compression()
