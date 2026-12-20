@@ -667,8 +667,8 @@ function heldRender(){
   const wn=(a,b)=>{const w=el('span','wn');w.append(el('span',null,a),el('span','sh',b));return w};  // win $ with its share of the total win underneath, small
   const list=el('div','hv2'),g=(cls,...kids)=>{const d=el('div','g '+cls);d.append(...kids);return d};
   list.append(g('hh2',el('span'),el('span',null,'ODDS'),el('span',null,'IN'),el('span',null,'WIN')));
-  const dk=p=>{if(!p.end)return Infinity;const d=new Date(p.end*1000);return d.getFullYear()*10000+d.getMonth()*100+d.getDate()};  // the calendar day it ends, on this device
-  L.sort((a,b)=>dk(a)-dk(b)||a.cost-b.cost||a.end-b.end);  // soonest-ending day first; within a day the least money in first; no end time last
+  const gk=p=>{if(!p.end)return Infinity;return Math.floor(p.end/60)+(new Date(p.end*1000).getMinutes()===59?1:0)};  // end time to the minute, :59 snapped forward a minute: the same "group time" the rows use
+  L.sort((a,b)=>gk(a)-gk(b)||a.win-b.win||a.cost-b.cost);  // soonest end first; if the same time, the least money to win first; no end time last
   for(const p of L){
     const od=el('span','od'+(risk(p)?' lo':'')),ent=Math.round(p.cost/p.qty*100);
     od.append(el('span',null,p.odds===null?'\u2013':p.odds+'%'));
@@ -722,8 +722,9 @@ page = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport'
         + f"</div>{live_js}{reload_js}</body></html>")
 
 with open(HTML_FILE, "w", encoding="utf-8") as f: f.write(page)
-# the relay reads this (public, slugs only) to know which books to keep fresh: every row on the page, watching ones included
+# the relay reads this (public: slugs and end times only) to know which books to keep fresh: every row on the page, watching ones included
 with open(os.path.join(os.path.dirname(os.path.abspath(HTML_FILE)), "candidates.json"), "w", encoding="utf-8") as f:
-    json.dump({"generated": int(time.time()), "slugs": [m["slug"] for m in results + near]}, f, separators=(",", ":"))
+    json.dump({"generated": int(time.time()), "slugs": [m["slug"] for m in results + near],
+               "ends": {m["slug"]: int(m["end_dt"].timestamp()) for m in results + near}}, f, separators=(",", ":"))  # ends: when each market ends (epoch s), the same time the rows carry as data-e
 if not ON_GITHUB:
     subprocess.run(["view", os.path.abspath(HTML_FILE)], check=False)
