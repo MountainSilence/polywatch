@@ -481,7 +481,7 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 RELAY_URL = os.environ.get("RELAY_URL", "https://polywatch-relay-production.up.railway.app")  # public address; the bearer token lives only on Rob's phone
 LIVE_JS = r"""
 (()=>{
-const BASE='__BASE__',CAP=__CAP__,MIN=__MIN__,WINS=__WINS__,MINPX=0.75,EVERY=30000;
+const BASE='__BASE__',CAP=__CAP__,MIN=__MIN__,WINS=__WINS__,MINPX=0.75,RISKPX=0.70,EVERY=30000;
 const num=v=>{if(v&&typeof v==='object')v=v.value;v=parseFloat(v);return isNaN(v)?0:v};
 const pxv=v=>{const p=num(v);return p>0&&p<1?p:null};
 const cost=(p,f)=>p+f*p*(1-p);
@@ -628,7 +628,7 @@ function heldRender(){
   const L=pos?Object.entries(pos).map(([slug,p])=>({slug,side:p.side,title:p.title||slug,outcome:p.outcome||'',cost:+p.cost,win:(+p.qty)-(+p.cost),qty:+p.qty,odds:odds[slug]==null?null:Math.round(odds[slug]*100),val:Number.isFinite(+p.value)&&p.value!==null?+p.value:(odds[slug]==null?null:(+p.qty)*odds[slug])})).filter(p=>(p.side==='YES'||p.side==='NO')&&p.win>0.005):[];  // win = profit if it settles our way: contracts x $1 minus what we paid
   if(!L.length){box.replaceChildren();if(hstate==='bad')box.append(el('div','hoff','positions unavailable \u00b7 tap the title to relink'));return}
   const wt=L.reduce((a,p)=>a+p.win,0),ct=L.reduce((a,p)=>a+p.cost,0);L.forEach(p=>p.pct=p.win/wt*100);
-  const pc=p=>p.pct<1?'<1%':Math.round(p.pct)+'%',risk=p=>p.odds!==null&&p.odds<MINPX*100;  // at risk: the side we hold has slipped below the scan's 75% window
+  const pc=p=>p.pct<1?'<1%':Math.round(p.pct)+'%',risk=p=>p.odds!==null&&p.odds<RISKPX*100;  // at risk: the side we hold has slipped below 70% (Rob's call; the scan's own window is still 75%)
   const rows={};document.querySelectorAll('.rw[data-s]').forEach(r=>rows[r.dataset.s]=r);
   for(const p of L){const r=rows[p.slug],l=r&&r.querySelector('.oi .l');if(l)l.prepend(el('span','hp'+(p.side!==r.dataset.side?' opp':''),pc(p)))}
   const known=L.filter(p=>p.odds!==null),kc=known.reduce((a,p)=>a+p.cost,0),wodds=kc?Math.round(known.reduce((a,p)=>a+p.cost*p.odds,0)/kc):null;

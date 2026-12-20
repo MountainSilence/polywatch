@@ -58,6 +58,7 @@ with sync_playwright() as p:
     check("4 list rows, off-page one included", len(rows) == 4 and any("Fed holds rates in January" in r["name"] for r in rows), rows)
     check("unknown odds shown as a dash and sorted last", rows[-1]["od"] == "\u2013" and all(r["od"].endswith("%") for r in rows[:-1]), rows)
     ods = [int(r["od"][:-1]) for r in rows[:-1]]; check("riskiest first", ods == sorted(ods), ods)
+    check("at risk means held odds below 70%", pg.evaluate("()=>[...document.querySelectorAll('.hv2 .hr')].every(r=>{const o=parseInt(r.querySelector('.od span').textContent);return isNaN(o)||r.classList.contains('risk')===(o<70)})"))
     check("delta format +X% / -X%", all(__import__("re").fullmatch(r"[+\u2212\u00b1]\d+%", r["dl"]) for r in rows[:-1]), rows)
     check("chip glued to the last word", all(r["glued"] for r in rows))
     check("share sits under win, right-aligned, no separate column", pg.evaluate("()=>{const r=[...document.querySelectorAll('.hv2 .hr')];return r.length>0&&r.every(x=>x.querySelector('.wn .sh'))&&getComputedStyle(r[0]).gridTemplateColumns.split(' ').length===4&&document.querySelectorAll('.hv2 .hh2 span').length===4&&getComputedStyle(r[0].querySelector('.wn')).alignItems.endsWith('-end')}"))
