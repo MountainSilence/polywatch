@@ -864,6 +864,17 @@ class ShadowStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("s1", body["books"])
         self.assertFalse(self.state.shadow_dirty)
 
+    async def test_a_market_already_streamed_for_the_served_books_is_copied_to_the_shadow(self):
+        # live 2026-12-20: such a market is not subscribed again and a quiet one never sends another book, so the shadow never had it
+        await self.start()
+        await self.books(["c1", "c2"])
+        self.assertIn("c1", self.state.books)
+        self.assertNotIn("c1", self.state.shadow_books)
+        self.state.shadow_keep = {"c1", "zz"}
+        relay._seed_shadow_from_served(self.state)
+        self.assertEqual(set(self.state.shadow_books), {"c1"})
+        self.assertEqual(self.state.shadow_books["c1"]["marketSlug"], "c1")
+
     async def test_shadow_books_are_dropped_when_the_stream_stops(self):
         await self.start()
         await self.books(["c1"])

@@ -871,6 +871,16 @@ async def book_loop(app):
 
 # ---- shadow screening: the relay screens its own stream books with screen.py and compares the result with the scan's rows.json. Logs counts only; serves nothing yet.
 
+def _seed_shadow_from_served(state):
+    """A market the relay already streams for the served books is not subscribed a second time, so its one snapshot went to the served books only and a quiet market never sends another: copy it over to the shadow's books (found live 2026-12-20: 8 of the scan's 11 missing rows were such markets)."""
+    for k in state.shadow_keep:
+        if k not in state.shadow_books and k in state.books and k in state.subscribed:
+            try:
+                state.shadow_books[k] = json.loads(state.books[k][1])["marketData"]
+            except (ValueError, KeyError, TypeError):
+                pass
+
+
 def _shadow_sets(app):
     """After a screening pass: which markets to subscribe and which stream books to keep."""
     cfg, state, sc = app["cfg"], app["state"], app["state"].screener
@@ -878,6 +888,7 @@ def _shadow_sets(app):
     state.shadow_keep = {it["slug"] for it in sc.candidates} | sc.need
     for k in [k for k in state.shadow_books if k not in state.shadow_keep]:
         del state.shadow_books[k]
+    _seed_shadow_from_served(state)
     if any(x not in state.subscribed for x in state.shadow_wanted):
         state.shadow_dirty = True
 
