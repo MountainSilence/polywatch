@@ -594,14 +594,33 @@ async function pull(){
 }
 const el=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e};
 const money=n=>'$'+Math.round(n).toLocaleString('en-US'),kfmt=n=>n>=1000?'$'+(n/1000).toFixed(1)+'K':money(n);
-// current odds of the side we hold (0..1), from the market's book: mid price, or the last trade when the spread is over 10c (same rule as the scan); null when unknown
-const odds={};
-async function oddsOne(slug,side){
+// books: one call to the relay returns every candidate's and held market's public book (kept fresh there); a book that is missing or older than staleAfter is fetched directly, as before
+let rb=null,rbAsOf=0,rbStale=90;
+async function pullBooks(){
+  const t=tok();rb=null;if(!t)return;
+  const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),10000);
+  try{
+    const r=await fetch(RELAY+'/books',{headers:{Authorization:'Bearer '+t},cache:'no-store',signal:ctl.signal});
+    if(!r.ok)throw 0;
+    const j=await r.json();
+    if(j&&j.books&&typeof j.books==='object'){rb=j.books;rbAsOf=+j.asOf||0;rbStale=+j.staleAfter||90}
+  }catch(e){rb=null}finally{clearTimeout(to)}
+}
+async function getBook(slug){
+  const c=rb&&rb[slug];
+  if(c&&c.d&&rbAsOf-c.at<=rbStale)return {md:c.d.marketData||c.d,via:'r'};
   const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),8000);
   try{
     const r=await fetch(BASE+'/markets/'+encodeURIComponent(slug)+'/book',{cache:'no-store',signal:ctl.signal});
     if(!r.ok)throw 0;
-    const j=await r.json(),md=j.marketData||j;
+    const j=await r.json();return {md:j.marketData||j,via:'d'};
+  }finally{clearTimeout(to)}
+}
+// current odds of the side we hold (0..1), from the market's book: mid price, or the last trade when the spread is over 10c (same rule as the scan); null when unknown
+const odds={};
+async function oddsOne(slug,side){
+  try{
+    const {md}=await getBook(slug);
     if(md.state&&md.state!=='MARKET_STATE_OPEN'){odds[slug]=null;return}
     const lv=a=>(a||[]).map(x=>pxv(x.px)).filter(Boolean),b=lv(md.bids),o=lv(md.offers),lp=pxv(md.stats&&md.stats.lastTradePx);
     const bb=b.length?Math.max(...b):null,ba=o.length?Math.min(...o):null;
@@ -609,7 +628,7 @@ async function oddsOne(slug,side){
     if(bb!==null&&ba!==null)y=(ba-bb>0.10&&lp!==null&&bb<=lp&&lp<=ba)?lp:(bb+ba)/2;
     else y=lp!==null?lp:(bb!==null?bb:ba);
     odds[slug]=y===null?null:(side==='YES'?y:1-y);
-  }catch(e){}finally{clearTimeout(to)}
+  }catch(e){}
 }
 async function pullOdds(){
   const L=pos?Object.entries(pos):[];let i=0;
@@ -661,18 +680,17 @@ const h1=document.querySelector('h1');
 if(h1)h1.addEventListener('click',()=>{const v=prompt('Relay token (leave blank to unlink)','');if(v===null)return;
   try{v.trim()?localStorage.setItem(TK,v.trim()):localStorage.removeItem(TK)}catch(e){}refreshHeld()});
 let last=0,busy=false,fails=0,total=0;
+let nrel=0,ndir=0;  // this cycle: rows served from the relay's books vs fetched directly
 async function one(row){
-  const ctl=new AbortController(),t=setTimeout(()=>ctl.abort(),8000);
   try{
-    const r=await fetch(BASE+'/markets/'+encodeURIComponent(row.dataset.s)+'/book',{cache:'no-store',signal:ctl.signal});
-    if(!r.ok)throw 0;
-    const j=await r.json(),md=j.marketData||j;
+    const {md,via}=await getBook(row.dataset.s);
     apply(row,paint(row,build(md,row.dataset.side,parseFloat(row.dataset.f))));
     stats(row,md.stats);
-  }catch(e){fails++}finally{clearTimeout(t)}
+    via==='r'?nrel++:ndir++;
+  }catch(e){fails++}
 }
 async function cycle(){
-  if(busy)return;busy=true;fails=0;refreshHeld();
+  if(busy)return;busy=true;fails=0;nrel=0;ndir=0;await pullBooks();refreshHeld();
   const rows=[...document.querySelectorAll('.rw[data-s]')];total=rows.length;let i=0;
   await Promise.all(Array.from({length:6},async()=>{while(i<rows.length)await one(rows[i++])}));
   last=Date.now();busy=false;resort();tidy();
@@ -680,7 +698,7 @@ async function cycle(){
 function stamp(){
   const el=$('live');if(!el)return;
   if(!last){el.textContent='live · loading';return}
-  el.textContent='live · '+Math.round((Date.now()-last)/1000)+'s ago'+(fails?' · '+fails+' failed':'');
+  el.textContent='live · '+Math.round((Date.now()-last)/1000)+'s ago'+(nrel?(ndir?' · relay+direct':' · relay'):'')+(fails?' · '+fails+' failed':'');
   el.className='livestamp'+(fails>total*0.2?' bad':'');
 }
 setInterval(stamp,1000);
@@ -700,5 +718,8 @@ page = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport'
         + f"</div>{live_js}{reload_js}</body></html>")
 
 with open(HTML_FILE, "w", encoding="utf-8") as f: f.write(page)
+# the relay reads this (public, slugs only) to know which books to keep fresh: every row on the page, watching ones included
+with open(os.path.join(os.path.dirname(os.path.abspath(HTML_FILE)), "candidates.json"), "w", encoding="utf-8") as f:
+    json.dump({"generated": int(time.time()), "slugs": [m["slug"] for m in results + near]}, f, separators=(",", ":"))
 if not ON_GITHUB:
     subprocess.run(["view", os.path.abspath(HTML_FILE)], check=False)

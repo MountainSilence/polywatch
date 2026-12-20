@@ -25,12 +25,20 @@ def run(br, mode, token=TOKEN):
         req = route.request
         h = {"access-control-allow-origin": "*", "access-control-allow-headers": "authorization"}
         if req.method == "OPTIONS": return route.fulfill(status=204, headers=h)
+        if req.url.split("?")[0].endswith("/books"):
+            seen.setdefault("books_auth", req.headers.get("authorization"))
+            if mode not in ("books", "books-stale", "books-partial"): return route.fulfill(status=404, headers=h, body="")  # an older relay without /books
+            import time
+            at = int(time.time()) - (1000 if mode == "books-stale" else 0)
+            b = {k: {"at": at, "d": v} for k, v in dict(BOOKS, **{"off-page": BOOKS["m1"]}).items() if not (mode == "books-partial" and k == "m2")}  # the relay also carries held markets that are not on the page
+            return route.fulfill(status=200, headers=h, content_type="application/json", body=json.dumps({"asOf": int(time.time()), "staleAfter": 90, "books": b}))
         seen["auth"] = req.headers.get("authorization")
         if mode == "503": return route.fulfill(status=503, headers=h, content_type="application/json", body='{"error":"stale"}')
         route.fulfill(status=200, headers=h, content_type="application/json", body=json.dumps(payload(900 if mode == "old" else 0)))
     def book(route):
         u = route.request.url
         slug = u.split("/")[-2]
+        seen.setdefault("gw", []).append(slug)
         if slug not in BOOKS: return route.fulfill(status=404, headers={"access-control-allow-origin": "*"}, body="")
         route.fulfill(status=200, content_type="application/json", headers={"access-control-allow-origin": "*"}, body=json.dumps(BOOKS[slug]))
     ctx = br.new_context(viewport={"width": 430, "height": 900}, device_scale_factor=2)
@@ -72,6 +80,21 @@ with sync_playwright() as p:
     check("open state remembered", pg.evaluate("localStorage.getItem('pw_held_open')") == "1")
     if shot: pg.screenshot(path=shot, clip={"x": 0, "y": 0, "width": 430, "height": 760})
     check("no page errors", not errs, errs); ctx.close()
+    # --- books via the relay ---
+    box = lambda pg: pg.evaluate("()=>[...document.querySelectorAll('.rw[data-s]')].map(r=>r.dataset.s+'|'+(r.querySelector('.pl')||{}).textContent).sort().join('~')")
+    ctx, pg, seen, errs = run(br, "ok"); direct_state = box(pg); n_direct = len(seen["gw"]); live_direct = pg.locator("#live").inner_text()
+    check("old relay without /books: page falls back to direct fetches and says nothing about the relay", n_direct > 5 and "relay" not in live_direct, (n_direct, live_direct)); ctx.close()
+    ctx, pg, seen, errs = run(br, "books")
+    check("relay books: bearer sent to /books", seen.get("books_auth") == "Bearer " + TOKEN)
+    check("relay books: no gateway book requests at all", not seen.get("gw"), seen.get("gw"))
+    check("relay books: header says relay", "relay" in pg.locator("#live").inner_text() and "direct" not in pg.locator("#live").inner_text(), pg.locator("#live").inner_text())
+    check("relay books: rows and held list identical to direct fetching", box(pg) == direct_state and pg.locator(".hv2 .hr").count() == 4, (box(pg), direct_state))
+    check("relay books: no page errors", not errs, errs); ctx.close()
+    ctx, pg, seen, errs = run(br, "books-stale")
+    check("stale relay books are ignored: every book fetched directly", len(seen.get("gw", [])) >= n_direct - 1 and "relay" not in pg.locator("#live").inner_text(), (len(seen.get("gw", [])), n_direct)); ctx.close()
+    ctx, pg, seen, errs = run(br, "books-partial")
+    check("one book missing from the relay: only that one is fetched directly", set(seen.get("gw", [])) == {"m2"} and "relay+direct" in pg.locator("#live").inner_text(), (seen.get("gw"), pg.locator("#live").inner_text())); ctx.close()
+    ctx, pg, seen, errs = run(br, "books", token=""); check("no token: /books never called", "books_auth" not in seen and len(seen.get("gw", [])) > 5); ctx.close()
     for mode in ("503", "old"):
         ctx, pg, seen, errs = run(br, mode); check(f"relay {mode}: everything hidden", pg.locator(".hp").count() == 0 and pg.locator("details.hd2").count() == 0 and "unavailable" in pg.locator("#held").inner_text(), pg.locator("#held").inner_text()); ctx.close()
     br.close()
