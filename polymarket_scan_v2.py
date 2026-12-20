@@ -425,6 +425,14 @@ h3{margin:0;height:18px;line-height:18px;padding:0 10px;background:#17233b;borde
 .pl>.ln:first-child span.pc{color:#fff!important;font-size:11.5px;font-weight:700}
 .livestamp{font-size:10px;color:#64748b;white-space:nowrap}
 .livestamp.bad{color:#facc15}
+.fltap{font:inherit;font-size:10px;color:#93c5fd;background:none;border:0;border-bottom:1px dotted #93c5fd;padding:0 0 1px;margin:0;white-space:nowrap;cursor:pointer}
+.flsheet{background:#0f1626;border-bottom:1px solid #26385a;padding:8px 10px 10px}
+.flsheet .t{font-size:10px;font-weight:700;letter-spacing:.06em;color:#64748b;margin:0 0 6px}
+.flsheet .r{display:flex;gap:6px}
+.flsheet .c{flex:1;text-align:center;border:1px solid #26385a;border-radius:8px;padding:6px 0 5px;color:#cbd5e1;background:#17233b;font:inherit;cursor:pointer}
+.flsheet .c b{display:block;font-size:15px;font-weight:700}
+.flsheet .c i{display:block;font-style:normal;font-size:9px;color:#64748b;margin-top:2px}
+.flsheet .c.on{border-color:#bef264;background:#1c2b1a}.flsheet .c.on b{color:#bef264}
 .rw.dim{opacity:.4}
 .rw.hot{box-shadow:inset 3px 0 0 #bef264}
 details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
@@ -486,12 +494,15 @@ RELAY_URL = os.environ.get("RELAY_URL", "https://polywatch-relay-production.up.r
 LIVE_JS = r"""
 (()=>{
 const BASE='__BASE__',CAP=__CAP__,MINPX=0.75,RISKPX=0.70,SLOW=30000,FAST=5000;
-// the view: ?floor=N picks the first of three consecutive win sizes out of 5, 10, 20, 50, 100, 200, 500, 1000 (floor 5: $5/$10/$20; 20: $20/$50/$100; default 50: $50/$100/$200). A row is listed when its book can pay the floor.
-// Only floors that leave three lines are accepted (5, 10, 20, 50, 100, 200). Saved on this device so the home-screen icon keeps it.
+// the view: a floor picks three consecutive win sizes out of 5, 10, 20, 50, 100, 200, 500, 1000 (floor 5: $5/$10/$20; 20: $20/$50/$100; default 50: $50/$100/$200). A row is listed when its book can pay the floor.
+// Only floors that leave three lines exist (5, 10, 20, 50, 100, 200). The header's "$N floor" button picks one; ?floor=N does the same, and any number snaps to the nearest size (below 5 -> 5, above 200 -> 200, in between by ratio, ties go up).
+// Saved on this device so the home-screen icon keeps it.
 const ALL=[5,10,20,50,100,200,500,1000],FK='pw_floor',DEFLOOR=__MIN__;
 const tiersFor=f=>{const i=ALL.indexOf(+f);return i>=0&&i+3<=ALL.length?ALL.slice(i,i+3):null};
+const FV=ALL.filter(tiersFor);
+const snap=t=>{const x=Number(String(t==null?'':t).trim().replace(/^\$/,''));if(!(x>0)||!isFinite(x))return null;if(x<=FV[0])return FV[0];if(x>=FV[FV.length-1])return FV[FV.length-1];let b=null,bd=0;for(const v of FV){const d=Math.abs(Math.log(x/v));if(b===null||d<bd-1e-9||(d<=bd+1e-9&&v>b)){b=v;bd=d}}return b};
 let FL=DEFLOOR;
-try{const q=new URLSearchParams(location.search).get('floor');if(q&&tiersFor(q)){FL=+q;localStorage.setItem(FK,q)}else{const v=localStorage.getItem(FK);if(v&&tiersFor(v))FL=+v}}catch(e){}
+try{const q=new URLSearchParams(location.search).get('floor'),n=snap(q);if(n){FL=n;localStorage.setItem(FK,String(n))}else{const v=snap(localStorage.getItem(FK));if(v)FL=v}}catch(e){}
 const WINS=tiersFor(FL)||__WINS__,MIN=WINS[0];
 let every=SLOW;
 const num=v=>{if(v&&typeof v==='object')v=v.value;v=parseFloat(v);return isNaN(v)?0:v};
@@ -736,9 +747,19 @@ async function cycle(){
 function stamp(){
   const el=$('live');if(!el)return;
   if(!last){el.textContent='live · loading';return}
-  el.textContent='live · '+Math.round((Date.now()-last)/1000)+'s ago'+(nrel?(ndir?' · relay+direct':' · relay'):'')+(fails?' · '+fails+' failed':'')+(FL!==DEFLOOR?' · $'+FL+' floor':'');
+  el.textContent='live · '+Math.round((Date.now()-last)/1000)+'s ago'+(nrel?(ndir?' · relay+direct':' · relay'):'')+(fails?' · '+fails+' failed':'');
   el.className='livestamp'+(fails>total*0.2?' bad':'');
 }
+// the floor button (right of the live stamp) opens a row of the six sizes; picking one saves it on this device and reloads the page in that view
+{const hd=document.querySelector('header'),fb=document.createElement('button'),fz=n=>n>=1000?(n/1000)+'K':''+n;
+ fb.id='flb';fb.type='button';fb.className='fltap';fb.textContent='$'+FL+' floor ▾';hd.appendChild(fb);
+ fb.onclick=()=>{const old=$('flsheet');if(old){old.remove();return}
+  const d=document.createElement('div');d.id='flsheet';d.className='flsheet';
+  d.innerHTML="<div class='t'>SHOW ROWS THAT CAN PAY AT LEAST</div><div class='r'>"+FV.map(f=>"<button type='button' class='c"+(f===FL?" on":"")+"' data-f='"+f+"'><b>$"+f+"</b><i>"+tiersFor(f).map(fz).join('·')+"</i></button>").join('')+"</div>";
+  d.onclick=e=>{const c=e.target.closest('.c');if(!c)return;const f=+c.dataset.f;
+   try{localStorage.setItem(FK,String(f))}catch(x){}
+   const q=new URLSearchParams(location.search);q.delete('floor');q.set('t',Date.now());location.replace(location.pathname+'?'+q)};
+  hd.after(d)}}
 setInterval(stamp,1000);
 setInterval(()=>{if(!document.hidden&&!busy&&Date.now()-last>=every)cycle()},1000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-last>every)cycle()});

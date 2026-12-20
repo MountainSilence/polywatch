@@ -2,7 +2,7 @@
 Relay responses are faked with Playwright routes. Verifies: no token -> nothing shown; token -> bar, list, inline %; shares sum to ~100;
 opposite side is orange; stale/failing relay hides everything; the token is sent as a bearer header only to the relay.
 Usage: python3 dev/held_test.py [--shot PATH]"""
-import json, os, re, sys
+import urllib.parse, json, os, re, sys
 from playwright.sync_api import sync_playwright
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import make_fixtures as mf   # expect(): the row summary the relay serves, built from the scan's own Python
@@ -169,28 +169,41 @@ with sync_playwright() as p:
     listed = lambda pg: pg.evaluate("()=>[...document.querySelectorAll('.rw[data-s]')].filter(r=>!r.closest('.wd')&&!r.classList.contains('dim')).map(r=>r.dataset.s).sort()")
     ctx, pg, seen, errs = run(br, "books"); l50, rows50 = lines(pg), listed(pg)
     check("floor 50 (default): the lines are $50 / $100 / $200", {w for c, w in l50 if c in ("c1", "c2", "c3")} <= {"$50", "$100", "$200"} and ("c1", "$50") in l50, l50[:6])
-    check("floor 50: no floor note in the header", "floor" not in pg.locator("#live").inner_text()); ctx.close()
+    fbt = lambda pg: pg.locator("#flb").inner_text()
+    check("floor 50 (default): the header button reads $50 floor", fbt(pg) == "$50 floor ▾", fbt(pg)); ctx.close()
     ctx, pg, seen, errs = run(br, "books", query="?floor=10"); l10, rows10 = lines(pg), listed(pg)
     check("floor 10: the lines are $10 / $20 / $50", {w for c, w in l10 if c in ("c1", "c2", "c3")} <= {"$10", "$20", "$50"} and ("c1", "$10") in l10, l10[:6])
-    check("floor 10: header says so", "$10 floor" in pg.locator("#live").inner_text(), pg.locator("#live").inner_text())
+    check("floor 10: header button says so", fbt(pg) == "$10 floor ▾", fbt(pg))
     check("floor 10: every row listed at 50 is still listed, and rows paying $10-$49 join them", set(rows50) <= set(rows10), (rows50, rows10))
     ctx.close()
     ctx, pg, seen, errs = run(br, "books", query="?floor=10", https=True); pg.goto(SITE); pg.wait_for_function("document.getElementById('live').textContent.includes('ago')", timeout=15000); pg.wait_for_timeout(800)
-    check("floor 10 is remembered on this device (no parameter next time)", "$10 floor" in pg.locator("#live").inner_text() and ("c1", "$10") in lines(pg), (pg.locator("#live").inner_text(), lines(pg)[:4]))
+    check("floor 10 is remembered on this device (no parameter next time)", fbt(pg) == "$10 floor ▾" and ("c1", "$10") in lines(pg), (fbt(pg), lines(pg)[:4]))
     pg.goto(SITE + "?floor=50"); pg.wait_for_function("document.getElementById('live').textContent.includes('ago')", timeout=15000); pg.wait_for_timeout(800)
-    check("?floor=50 switches back to the default view", "floor" not in pg.locator("#live").inner_text() and ("c1", "$50") in lines(pg)); ctx.close()
-    ctx, pg, seen, errs = run(br, "books", query="?floor=25")
-    check("an unknown floor is ignored (stays 50)", "floor" not in pg.locator("#live").inner_text() and ("c1", "$50") in lines(pg)); ctx.close()
+    check("?floor=50 switches back to the default view", fbt(pg) == "$50 floor ▾" and ("c1", "$50") in lines(pg)); ctx.close()
     ctx, pg, seen, errs = run(br, "ok", query="?floor=10")
-    check("floor 10 also works without the relay (direct fetching)", ("c1", "$10") in lines(pg) and "$10 floor" in pg.locator("#live").inner_text()); ctx.close()
+    check("floor 10 also works without the relay (direct fetching)", ("c1", "$10") in lines(pg) and fbt(pg) == "$10 floor ▾"); ctx.close()
     for fl, want in ((5, ("$5", "$10", "$20")), (20, ("$20", "$50", "$100")), (100, ("$100", "$200", "$500")), (200, ("$200", "$500", "$1.0K"))):
         ctx, pg, seen, errs = run(br, "books", query=f"?floor={fl}"); ls = lines(pg)
-        check(f"floor {fl}: the lines are {' / '.join(want)} (three consecutive sizes), header says so", {w for c, w in ls if c in ("c1", "c2", "c3")} <= set(want) and ("c1", want[0]) in ls and f"${fl} floor" in pg.locator("#live").inner_text(), (ls[:6], pg.locator("#live").inner_text())); ctx.close()
+        check(f"floor {fl}: the lines are {' / '.join(want)} (three consecutive sizes), header says so", {w for c, w in ls if c in ("c1", "c2", "c3")} <= set(want) and ("c1", want[0]) in ls and fbt(pg) == f"${fl} floor ▾", (ls[:6], fbt(pg))); ctx.close()
     ctx, pg, seen, errs = run(br, "ok", query="?floor=5")
     check("floor 5 also works without the relay (direct fetching)", ("c1", "$5") in lines(pg)); ctx.close()
-    for bad in ("500", "1000", "25", "0"):
-        ctx, pg, seen, errs = run(br, "books", query=f"?floor={bad}")
-        check(f"floor {bad} is ignored (needs three lines; stays 50)", "floor" not in pg.locator("#live").inner_text() and ("c1", "$50") in lines(pg)); ctx.close()
+    # any number snaps to the nearest size (by ratio; below 5 -> 5, above 200 -> 200, ties go up); junk is ignored
+    snaps = {"3": 5, "0.5": 5, "5": 5, "7": 5, "8": 10, "14": 10, "15": 20, "25": 20, "30": 20, "35": 50, "70": 50, "75": 100, "150": 200, "300": 200, "500": 200, "1000": 200, "99999": 200, "$20": 20, "20.4": 20,
+             "0": 50, "-5": 50, "abc": 50, "": 50, "20abc": 50}
+    for q, want in snaps.items():
+        ctx, pg, seen, errs = run(br, "books", query="?floor=" + urllib.parse.quote(q)); ls = lines(pg)
+        check(f"floor={q!r} {'snaps to' if q not in ('0', '-5', 'abc', '', '20abc') else 'is ignored, stays'} ${want}", fbt(pg) == f"${want} floor ▾" and ("c1", f"${want}") in ls and not errs, (fbt(pg), errs)); ctx.close()
+    # the picker: tap the button, six chips, the current one is highlighted; picking one saves it and reloads in that view
+    ctx, pg, seen, errs = run(br, "books", query="?floor=20", https=True)
+    pg.locator("#flb").click(); chips = pg.evaluate("()=>[...document.querySelectorAll('#flsheet .c')].map(c=>[c.querySelector('b').textContent,c.querySelector('i').textContent,c.classList.contains('on')])")
+    check("picker: six chips with their sizes, $20 highlighted", chips == [["$5", "5·10·20", False], ["$10", "10·20·50", False], ["$20", "20·50·100", True], ["$50", "50·100·200", False], ["$100", "100·200·500", False], ["$200", "200·500·1K", False]], chips)
+    pg.locator("#flb").click(); check("picker: tapping the button again closes it", pg.locator("#flsheet").count() == 0)
+    pg.locator("#flb").click(); pg.locator("#flsheet .c[data-f='100']").click()
+    pg.wait_for_function("document.getElementById('flb') && document.getElementById('flb').textContent.startsWith('$100')", timeout=15000)
+    pg.wait_for_function("document.getElementById('live').textContent.includes('ago')", timeout=15000); pg.wait_for_timeout(800)
+    check("picker: choosing $100 reloads in that view (lines $100 / $200 / $500), the old ?floor=20 is gone from the address", ("c1", "$100") in lines(pg) and "floor=" not in pg.url, (pg.url, lines(pg)[:4]))
+    pg.goto(SITE); pg.wait_for_function("document.getElementById('live').textContent.includes('ago')", timeout=15000)
+    check("picker: the choice is remembered on this device", fbt(pg) == "$100 floor ▾", fbt(pg)); check("picker: no page errors", not errs, errs); ctx.close()
     # --- a public token: rows only, positions are never requested ---
     ctx, pg, seen, errs = run(br, "books-public")
     check("public token: rows come from the relay, /positions is never requested, nothing about positions is shown", "auth" not in seen and not seen.get("gw") and pg.locator("details.hd2").count() == 0 and pg.locator(".hp").count() == 0 and "unavailable" not in pg.locator("#held").inner_text(), (seen.get("auth"), pg.locator("#held").inner_text()))
