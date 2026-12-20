@@ -441,7 +441,28 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .ln.c1 span{color:#bef264}.ln.c2 span{color:#22c55e}.ln.c3 span{color:#14b8a6}.ln.c4 span{color:#64748b}.ln.c4{font-size:10px;line-height:13px}
 .ln.c4 span.pc{font-size:9px}
 .pl>.ln:first-child.c4 span.pc{font-size:10px}
+.hoff{padding:5px 10px;font-size:11px;color:#facc15;background:#0d1320;border-bottom:1px solid #1e293b}
+.hp{color:#22c55e;font-weight:700;font-size:10.5px;margin-right:7px}
+.hp.opp{color:#f59e0b}
+.hd2{border-bottom:1px solid #1e293b;background:#0d1320}
+.hd2>summary{list-style:none;display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;font-size:11px;color:#8290a8;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.hd2>summary::-webkit-details-marker{display:none}
+.hd2 .cv::before{content:'\\25B8';display:inline-block;width:10px;color:#86efac}
+.hd2[open] .cv::before{content:'\\25BE'}
+.hd2 b{color:#86efac;font-weight:700}
+.hd2 .seg{flex:1;display:flex;height:8px;border-radius:4px;overflow:hidden;gap:1px}
+.hd2 .seg i{display:block;height:100%}
+.hd2 .tt{color:#bbf7d0;font-weight:700;white-space:nowrap;margin-left:auto}
+.hd2[open] .seg{display:none}
+.hs{background:#0d1320}
+.hs .pr{position:relative;display:grid;grid-template-columns:1fr auto 44px 62px;align-items:center;column-gap:8px;min-height:28px;padding:3px 10px;border-bottom:1px solid #162033}
+.hs .pr .nm{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#e2e8f0}
+.hs .pr .tg{margin-left:0}
+.hs .pr .pc{text-align:right;font-size:12px;font-weight:700;color:#22c55e}
+.hs .pr .wn{text-align:right;font-size:12px;font-weight:700;color:#cbd5e1}
+.hs .pr .bar{position:absolute;left:10px;bottom:0;height:2px;background:#22c55e;opacity:.55;border-radius:1px}
 """
+RELAY_URL = os.environ.get("RELAY_URL", "https://polywatch-relay-production.up.railway.app")  # public address; the bearer token lives only on Rob's phone
 LIVE_JS = r"""
 (()=>{
 const BASE='__BASE__',CAP=__CAP__,MIN=__MIN__,WINS=__WINS__,MINPX=0.75,EVERY=30000;
@@ -540,6 +561,49 @@ function tidy(){
   const q=[...document.querySelectorAll('.rw[data-s]')].filter(r=>!r.closest('.wd')&&!r.classList.contains('dim')).length;
   $('cnt').textContent=q;$('cs').textContent=q===1?'':'s';
 }
+// ---- held positions (private): fetched from the token-protected relay with a bearer token kept only in this phone's localStorage ----
+const RELAY='__RELAY__',TK='pw_tok',HO='pw_held_open';
+let pos=null,hstate='off';  // pos: slug -> {side, qty, cost, name}; null = hide every marker (no token, relay stale, or failing)
+const tok=()=>{try{return localStorage.getItem(TK)||''}catch(e){return ''}};
+async function pull(){
+  const t=tok();if(!t){pos=null;hstate='off';return}
+  const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),8000);
+  try{
+    const r=await fetch(RELAY+'/positions',{headers:{Authorization:'Bearer '+t},cache:'no-store',signal:ctl.signal});
+    if(!r.ok)throw 0;
+    const j=await r.json();
+    if(!j||!j.positions||typeof j.positions!=='object'||Date.now()/1000-j.asOf>600)throw 0;
+    pos=j.positions;hstate='ok';
+  }catch(e){pos=null;hstate='bad'}finally{clearTimeout(to)}
+}
+const el=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e};
+const money=n=>'$'+Math.round(n).toLocaleString('en-US');
+function heldRender(){
+  document.querySelectorAll('.hp').forEach(x=>x.remove());
+  const box=$('held');if(!box)return;
+  const L=pos?Object.entries(pos).map(([slug,p])=>({slug,side:p.side,name:p.name||slug,win:(+p.qty)-(+p.cost)})).filter(p=>(p.side==='YES'||p.side==='NO')&&p.win>0.005):[];  // win = profit if it settles our way: contracts x $1 minus what we paid
+  if(!L.length){box.replaceChildren();if(hstate==='bad')box.append(el('div','hoff','positions unavailable \u00b7 tap the title to relink'));return}
+  L.sort((a,b)=>b.win-a.win);
+  const tot=L.reduce((a,p)=>a+p.win,0);L.forEach(p=>p.pct=p.win/tot*100);
+  const pc=p=>p.pct<1?'<1%':Math.round(p.pct)+'%';
+  const rows={};document.querySelectorAll('.rw[data-s]').forEach(r=>rows[r.dataset.s]=r);
+  for(const p of L){const r=rows[p.slug],l=r&&r.querySelector('.oi .l');if(l)l.prepend(el('span','hp'+(p.side!==r.dataset.side?' opp':''),pc(p)))}
+  let det=box.querySelector('details.hd2');
+  if(!det){det=el('details','hd2');try{det.open=localStorage.getItem(HO)==='1'}catch(e){}
+    det.addEventListener('toggle',()=>{try{localStorage.setItem(HO,det.open?'1':'0')}catch(e){}});box.replaceChildren(det)}
+  const sum=el('summary');sum.append(el('span','cv'),el('b',null,L.length+' held'));
+  const seg=el('span','seg');L.forEach((p,i)=>{const f=L.length>1?i/(L.length-1):0,c=el('i');c.style.width=p.pct+'%';c.style.background='hsl('+(142+30*f)+',65%,'+(72-34*f)+'%)';seg.append(c)});
+  sum.append(seg,el('span','tt','win '+money(tot)));
+  const list=el('div','hs');
+  for(const p of L){const r=el('div','pr');r.append(el('span','nm',p.name),el('span','tg '+p.side.toLowerCase(),p.side),el('span','pc',pc(p)),el('span','wn',money(p.win)));
+    const b=el('span','bar');b.style.width='calc((100% - 20px) * '+(p.pct/100)+')';r.append(b);list.append(r)}
+  det.replaceChildren(sum,list);
+}
+const refreshHeld=()=>pull().then(heldRender);
+// tap the title to paste or clear the relay token (typed on the phone only; blank clears it)
+const h1=document.querySelector('h1');
+if(h1)h1.addEventListener('click',()=>{const v=prompt('Relay token (leave blank to unlink)','');if(v===null)return;
+  try{v.trim()?localStorage.setItem(TK,v.trim()):localStorage.removeItem(TK)}catch(e){}refreshHeld()});
 let last=0,busy=false,fails=0,total=0;
 async function one(row){
   const ctl=new AbortController(),t=setTimeout(()=>ctl.abort(),8000);
@@ -552,7 +616,7 @@ async function one(row){
   }catch(e){fails++}finally{clearTimeout(t)}
 }
 async function cycle(){
-  if(busy)return;busy=true;fails=0;
+  if(busy)return;busy=true;fails=0;refreshHeld();
   const rows=[...document.querySelectorAll('.rw[data-s]')];total=rows.length;let i=0;
   await Promise.all(Array.from({length:6},async()=>{while(i<rows.length)await one(rows[i++])}));
   last=Date.now();busy=false;resort();tidy();
@@ -569,13 +633,13 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now(
 cycle();
 })();
 """
-live_js = "<script>" + LIVE_JS.replace("__BASE__", BASE).replace("__CAP__", str(PRICE_CAP)).replace("__MIN__", str(MIN_PROFIT)).replace("__WINS__", json.dumps(list(WINS))) + "</script>"
+live_js = "<script>" + LIVE_JS.replace("__RELAY__", RELAY_URL).replace("__BASE__", BASE).replace("__CAP__", str(PRICE_CAP)).replace("__MIN__", str(MIN_PROFIT)).replace("__WINS__", json.dumps(list(WINS))) + "</script>"
 # reload every 2 minutes, and on returning to the tab; the timestamp in the URL dodges the cached copy
 reload_js = ("<script>const born=Date.now(),go=()=>location.replace(location.pathname+'?t='+Date.now());"
              "setInterval(go,120000);document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-born>60000)go()})</script>"
              if ON_GITHUB else "")
 page = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><link rel='apple-touch-icon' href='apple-touch-icon.png'><link rel='icon' type='image/png' sizes='32x32' href='favicon-32.png'><meta name='apple-mobile-web-app-title' content='Polywatch'><title>Polywatch · {clock(now.astimezone())}</title><style>{css}</style></head><body><div class='wrap'>"
-        f"<header><h1><span id='cnt'>{len(results)}</span> outcome<span id='cs'>{'' if len(results) == 1 else 's'}</span></h1><span class='stamp'>{clock(now.astimezone())}</span><span id='live' class='livestamp'></span></header>"
+        f"<header><h1><span id='cnt'>{len(results)}</span> outcome<span id='cs'>{'' if len(results) == 1 else 's'}</span></h1><span class='stamp'>{clock(now.astimezone())}</span><span id='live' class='livestamp'></span></header><div id='held'></div>"
         f"{''.join(body)}"
         + f"</div>{live_js}{reload_js}</body></html>")
 
