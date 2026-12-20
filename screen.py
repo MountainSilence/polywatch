@@ -342,6 +342,38 @@ def row_json(m, raw):
             "s": row_summary(raw[m["slug"]]["book"], m["side"], fee)}
 
 # ---- a whole run, in the scan's order
+def _diag_rec(it, md, market, t, r):
+    """DIAG only: one candidate's listing quotes against what its book did (to see which books the listing could have spared)."""
+    qb, qa = num(market.get("bestBidQuote")), num(market.get("bestAskQuote"))
+    qstate = "both" if (qb and qa) else "none"
+    label = next(iter(t.book_drop), "kept").replace(f"[{it['cls']}] ", "") if it.get("cls") else next(iter(t.book_drop), "kept")
+    rec = {"cls": it.get("cls") or "core", "qstate": qstate, "label": label, "kept": r is not None, "ev": it["ev"][:50], "pred_done": None, "dmid": None, "pred_buy": None}
+    if qstate == "both":
+        side_yes = (qa + qb) / 2 >= 0.5
+        pb = qa if side_yes else 1 - qb
+        fee = it.get("fee") or TAKER_FEE
+        rec["pred_buy"] = pb
+        rec["pred_done"] = pb > PRICE_CAP + 1e-9 or (1 - cost(pb, fee)) / cost(pb, fee) < DONE_RETURN
+        bids, asks = sorted(parse_levels(md.get("bids")), reverse=True), sorted(parse_levels(md.get("offers")))
+        if bids and asks: rec["dmid"] = abs((bids[0][0] + asks[0][0]) / 2 - (qa + qb) / 2)
+    return rec
+
+def _diag_print(drec):
+    n = len(drec)
+    print(f"DIAGQ books fetched {n} | kept (rows + watching) {sum(r['kept'] for r in drec)}", flush=True)
+    c = Counter((r["cls"], r["qstate"], r["label"]) for r in drec)
+    for k, v in sorted(c.items(), key=lambda x: (x[0][0], x[0][1], -x[1])): print(f"DIAGQ   {k[0]:5} quotes={k[1]:4} -> {k[2]}: {v}", flush=True)
+    for cl in ("core", "short", "all"):
+        rs = [r for r in drec if cl == "all" or r["cls"] == cl]
+        none = [r for r in rs if r["qstate"] == "none"]
+        pdn = [r for r in rs if r["pred_done"]]
+        both_ok = [r for r in rs if r["qstate"] == "both" and r["dmid"] is not None]
+        print(f"DIAGQ {cl}: books {len(rs)} | rule A (drop listings with no quotes) would save {len(none)}, loses kept rows: {sum(r['kept'] for r in none)} | rule B (drop if listing buy price is done) would save {len(pdn)}, loses kept rows: {sum(r['kept'] for r in pdn)}, of which actually done at the book: {sum(r['label'].startswith('done') for r in pdn)} | A+B saves {len({id(r) for r in none + pdn})} | listing mid vs book mid: >2c apart {sum(r['dmid'] > 0.02 for r in both_ok)} of {len(both_ok)}, >5c {sum(r['dmid'] > 0.05 for r in both_ok)}", flush=True)
+        dn = [r for r in rs if r["label"].startswith("done")]
+        print(f"DIAGQ {cl}: actually done {len(dn)} | listing said done {sum(bool(r['pred_done']) for r in dn)} | listing had no quotes {sum(r['qstate'] == 'none' for r in dn)}", flush=True)
+    for r in [r for r in drec if r["kept"] and (r["qstate"] == "none" or r["pred_done"])][:15]:
+        print(f"DIAGQ   would-be loss | {r['cls']} | {r['ev']} | quotes={r['qstate']} pred_done={r['pred_done']} buy={r['pred_buy']} | book: {r['label']}", flush=True)
+
 def run(get_json=get_json, cfg=None):
     """Fetch, screen and rank. Prints its progress to stdout. Returns a namespace: cfg, events, candidates, raw (market + book by slug), tally, results (qualifying rows, in page order), near (Watching rows), started."""
     cfg = cfg or Config()
@@ -353,11 +385,17 @@ def run(get_json=get_json, cfg=None):
     shortlist = candidates  # check every one; a cap would silently cut markets off
     print(f"Candidates: {len(candidates)} | dropped: {dict(drop)}", flush=True)
     tally = Tally()
+    diag, drec = bool(os.environ.get("DIAG")), []
     def check(it):
         try:
             resp = get_json(f"{BASE}/markets/{up.quote(it['slug'])}/book", timeout=8)
             md = resp.get("marketData") or resp
             raw[it["slug"]]["book"] = md
+            if diag:  # DIAG only: check with a private tally so the drop reason can be tied to this candidate
+                t = Tally(); r = check_book(it, md, raw[it["slug"]]["market"], t)
+                tally.book_drop.update(t.book_drop); tally.onesided.extend(t.onesided)
+                drec.append(_diag_rec(it, md, raw[it["slug"]]["market"], t, r))
+                return r
             return check_book(it, md, raw[it["slug"]]["market"], tally)
         except Exception as e:
             tally.book_drop[f"ERROR {type(e).__name__} {getattr(e, 'code', '')}".strip()] += 1
@@ -390,6 +428,7 @@ def run(get_json=get_json, cfg=None):
     near = [r for r in results if r["near"]]  # Watching list: in the price band, books too thin for the minimum right now
     results = [r for r in results if not r["near"]]
     print(f"Watching {len(near)} outcomes whose books are too thin right now; {len(results)} qualify", flush=True)
+    if diag: _diag_print(drec)
     if os.environ.get("DIAG"):  # diag-include workflow only
         print(f"DIAG include={sorted(cfg.include)} | candidates by class: {dict(Counter(c['cls'] or 'core' for c in candidates))}", flush=True)
         for cl in ("core", "short"):
