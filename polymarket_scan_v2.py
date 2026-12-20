@@ -455,7 +455,7 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .hd2 .sm .rk{color:#f59e0b}
 .hd2 .sm .ok{color:#4ade80}
 .hv2{background:#0d1320}
-.hv2 .g{display:grid;grid-template-columns:1fr 34px 50px 46px 34px;column-gap:6px;align-items:center;padding:0 10px}
+.hv2 .g{display:grid;grid-template-columns:1fr 34px 50px 46px;column-gap:6px;align-items:center;padding:0 10px}
 .hv2 .hh2{height:20px;font-size:9px;font-weight:700;letter-spacing:.05em;color:#64748b;border-bottom:1px solid #162033}
 .hv2 .hh2 span{text-align:right}
 .hv2 .hr{padding-top:6px;padding-bottom:6px;border-bottom:1px solid #162033}
@@ -469,8 +469,8 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .hv2 .dl.dn{color:#f59e0b}
 .hv2 .dl.up{color:#4ade80}
 .hv2 .iv{text-align:right;font-size:12px;font-weight:600;color:#94a3b8}
-.hv2 .wn{text-align:right;font-size:12px;font-weight:700;color:#cbd5e1}
-.hv2 .sh{text-align:right;font-size:10px;font-weight:700;color:#22c55e}
+.hv2 .wn{display:flex;flex-direction:column;align-items:flex-end;font-size:12px;font-weight:700;color:#cbd5e1}
+.hv2 .sh{font-size:10px;line-height:11px;font-weight:700;color:#22c55e}
 .hv2 .ht{padding-top:7px;padding-bottom:7px;background:#111b2e;border-top:1px solid #26385a;border-bottom:1px solid #1e293b}
 .hv2 .ht .nm{font-size:12px;color:#cbd5e1}
 .hv2 .ht .od{color:#8290a8}
@@ -638,16 +638,17 @@ function heldRender(){
   const sum=el('summary'),sm=el('span','sm');sum.append(el('span','cv'),el('b',null,L.length+' held'),sm);
   const dot=()=>el('s',null,'\u00b7');
   sm.append(kfmt(ct)+' in',dot(),'win '+money(wt),dot(),nrisk?el('span','rk','\u26a0 '+nrisk+' at risk'):el('span','ok','\u2713 none at risk'));
+  const wn=(a,b)=>{const w=el('span','wn');w.append(el('span',null,a),el('span','sh',b));return w};  // win $ with its share of the total win underneath, small
   const list=el('div','hv2'),g=(cls,...kids)=>{const d=el('div','g '+cls);d.append(...kids);return d};
-  list.append(g('hh2',el('span'),el('span',null,'ODDS'),el('span',null,'IN'),el('span',null,'WIN'),el('span',null,'SHARE')));
+  list.append(g('hh2',el('span'),el('span',null,'ODDS'),el('span',null,'IN'),el('span',null,'WIN')));
   L.sort((a,b)=>(a.odds===null)-(b.odds===null)||a.odds-b.odds||b.win-a.win);  // riskiest first, unknown odds last
   for(const p of L){
     const od=el('span','od'+(risk(p)?' lo':'')),ent=Math.round(p.cost/p.qty*100);
     od.append(el('span',null,p.odds===null?'\u2013':p.odds+'%'));
     if(p.odds!==null){const d=p.odds-ent;od.append(el('em','dl'+(d<-1?' dn':d>1?' up':''),(d>0?'+':d<0?'\u2212':'\u00b1')+Math.abs(d)+'%'))}
-    list.append(g('hr'+(risk(p)?' risk':''),nameEl(p),od,el('span','iv',money(p.cost)),el('span','wn',money(p.win)),el('span','sh',pc(p))));
+    list.append(g('hr'+(risk(p)?' risk':''),nameEl(p),od,el('span','iv',money(p.cost)),wn(money(p.win),pc(p))));
   }
-  list.append(g('ht',el('span','nm','Total \u00b7 '+L.length+' position'+(L.length===1?'':'s')),el('span','od',wodds===null?'\u2013':wodds+'%'),el('span','iv',money(ct)),el('span','wn',money(wt)),el('span','sh','100%')));
+  list.append(g('ht',el('span','nm','Total \u00b7 '+L.length+' position'+(L.length===1?'':'s')),el('span','od',wodds===null?'\u2013':wodds+'%'),el('span','iv',money(ct)),wn(money(wt),'100%')));
   det.replaceChildren(sum,list);
 }
 const refreshHeld=async()=>{await pull();heldRender();if(pos){await pullOdds();heldRender()}};
