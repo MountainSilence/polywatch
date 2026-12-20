@@ -59,7 +59,7 @@ with sync_playwright() as p:
     ods = [int(r["od"][:-1]) for r in rows[:-1]]; check("riskiest first", ods == sorted(ods), ods)
     check("delta format +X% / -X%", all(__import__("re").fullmatch(r"[+\u2212\u00b1]\d+%", r["dl"]) for r in rows[:-1]), rows)
     check("chip glued to the last word", all(r["glued"] for r in rows))
-    check("share column left-justified", pg.evaluate("()=>[...document.querySelectorAll('.hv2 .sh'),document.querySelector('.hv2 .hh2 span:last-child')].every(e=>getComputedStyle(e).textAlign==='left')"))
+    check("share column right-justified", pg.evaluate("()=>[...document.querySelectorAll('.hv2 .sh'),document.querySelector('.hv2 .hh2 span:last-child')].every(e=>getComputedStyle(e).textAlign==='right')"))
     check("totals row with 100%", pg.locator(".hv2 .ht").text_content().endswith("100%") and "Total" in pg.locator(".hv2 .ht").text_content(), pg.locator(".hv2 .ht").text_content())
     check("shares sum to ~100", abs(sum(float(x) for x in pg.evaluate("()=>[...document.querySelectorAll('.hv2 .hr .sh')].map(e=>e.textContent.replace('<1%','0.5').replace('%',''))")) - 100) <= 3)
     pg.locator("details.hd2 summary").click(); pg.wait_for_timeout(200)

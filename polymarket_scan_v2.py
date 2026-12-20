@@ -458,7 +458,6 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .hv2 .g{display:grid;grid-template-columns:1fr 34px 50px 46px 34px;column-gap:6px;align-items:center;padding:0 10px}
 .hv2 .hh2{height:20px;font-size:9px;font-weight:700;letter-spacing:.05em;color:#64748b;border-bottom:1px solid #162033}
 .hv2 .hh2 span{text-align:right}
-.hv2 .hh2 span:last-child,.hv2 .sh{text-align:left;padding-left:4px}
 .hv2 .hr{padding-top:6px;padding-bottom:6px;border-bottom:1px solid #162033}
 .hv2 .hr.risk{box-shadow:inset 3px 0 0 #f59e0b}
 .hv2 .nm{font-size:13.5px;line-height:17px;font-weight:600;overflow-wrap:anywhere}
@@ -471,7 +470,7 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .hv2 .dl.up{color:#4ade80}
 .hv2 .iv{text-align:right;font-size:12px;font-weight:600;color:#94a3b8}
 .hv2 .wn{text-align:right;font-size:12px;font-weight:700;color:#cbd5e1}
-.hv2 .sh{font-size:10px;font-weight:700;color:#22c55e}
+.hv2 .sh{text-align:right;font-size:10px;font-weight:700;color:#22c55e}
 .hv2 .ht{padding-top:7px;padding-bottom:7px;background:#111b2e;border-top:1px solid #26385a;border-bottom:1px solid #1e293b}
 .hv2 .ht .nm{font-size:12px;color:#cbd5e1}
 .hv2 .ht .od{color:#8290a8}
