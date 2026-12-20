@@ -49,7 +49,7 @@ class Screener:
         self.events, self.cfg, self.candidates, self.raw, self.drop = [], None, [], {}, {}
         self.events_at = None            # clock() of the last successful events fetch
         self.memory = {}                 # slug -> (reason, clock() when seen, listing quote when seen)
-        self.need = set()                # sibling slugs whose open interest the last screen() wanted but had no book for
+        self.need = set()                # every sibling slug whose open interest the last screen() asked for (held while it is used, with or without its book yet)
         self.since = {}                  # slug -> clock() when it first became wanted (a book missing for longer than book_wait is given up on)
         self.last = {}                   # the last screen()'s counts
 
@@ -78,7 +78,7 @@ class Screener:
         return True
 
     def subscribe_set(self):
-        """Slugs whose books the relay should hold: candidates that are not remembered as hopeless, plus the siblings the last screen() needed."""
+        """Slugs whose books the relay should hold: candidates that are not remembered as hopeless, plus every sibling the last screen() used (a sibling's book must stay subscribed and kept after it arrives, or its open interest is lost again)."""
         out = [it["slug"] for it in self.candidates if not self._remembered(it)]
         out += sorted(self.need - set(out))
         now = self.clock()
@@ -124,15 +124,16 @@ class Screener:
             reason = next((_label(it, k) for k in t.book_drop), None)
             if reason in HARD:
                 self.memory[slug] = (reason, clock_now, _qsig(self.raw[slug]["market"]))
-        need = set()
+        need, waiting = set(), set()  # need: all siblings asked for; waiting: those whose book has not arrived and is not given up on
 
         def oi_source(slugs):
             out = {}
             for s in slugs:
                 md = books.get(s)
+                need.add(s)
                 if md is None:
                     if clock_now - self.since.setdefault(s, clock_now) < self.book_wait:
-                        need.add(s)
+                        waiting.add(s)
                     else:
                         c["sib_nobook"] += 1  # given up on: counts as a failed lookup
                     out[s] = (None, None)
@@ -147,9 +148,9 @@ class Screener:
         stamp = now_dt.timestamp()
         doc = {"v": 1, "generated": int(stamp), "asof": stamp, "rows": [screen.row_json(m, self.raw) for m in rows + near]}
         c["m_unknown"] = sum(1 for r in rows + near if r["ev_n"] > 1 and r["ev_oi"] is None)  # rows kept only because a sibling lookup failed
-        c.update({"rows": len(rows), "watching": len(near), "siblings_pending": len(need), "remembered_total": len(self.memory)})
+        c.update({"rows": len(rows), "watching": len(near), "siblings_pending": len(waiting), "remembered_total": len(self.memory)})
         self.last = dict(c)
-        return {"doc": doc, "ready": not (c["pending"] or need), "counts": dict(c)}
+        return {"doc": doc, "ready": not (c["pending"] or waiting), "counts": dict(c)}
 
 
 def _close(a, b, tol):

@@ -130,6 +130,19 @@ class Readiness(unittest.TestCase):
         clock.t += 31
         self.assertTrue(s.screen(books, NOW)["ready"])
 
+    def test_siblings_that_have_books_stay_subscribed(self):
+        # the first live run lost them: a sibling was kept only while its book was missing, so its book was dropped as soon as it arrived and the market's open interest was unknown again
+        s = make(Clock())
+        s.subscribe_set()
+        books = stream_books()
+        siblings = {m["slug"] for e in EVENTS for m in e.get("markets", [])} - {it["slug"] for it in s.candidates}
+        have = sorted(siblings & set(books))
+        self.assertTrue(have)
+        out = s.screen(books, NOW)
+        self.assertTrue(out["ready"])
+        self.assertTrue(set(have) & set(s.subscribe_set()), "siblings used for M must stay in the set the relay holds")
+        self.assertEqual(out["counts"].get("siblings_pending", 0), 0)
+
 
 class Memory(unittest.TestCase):
     def test_hard_drops_are_remembered_and_rows_never(self):
