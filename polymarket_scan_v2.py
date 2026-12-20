@@ -486,9 +486,9 @@ RELAY_URL = os.environ.get("RELAY_URL", "https://polywatch-relay-production.up.r
 LIVE_JS = r"""
 (()=>{
 const BASE='__BASE__',CAP=__CAP__,MINPX=0.75,RISKPX=0.70,SLOW=30000,FAST=5000;
-// the view: ?floor=N picks the first of three consecutive win sizes out of 5, 10, 20, 50, 100, 200 (floor 5: $5/$10/$20; 20: $20/$50/$100; default 50: $50/$100/$200). A row is listed when its book can pay the floor.
-// Only floors that leave three lines are accepted (5, 10, 20, 50). Saved on this device so the home-screen icon keeps it.
-const ALL=[5,10,20,50,100,200],FK='pw_floor',DEFLOOR=__MIN__;
+// the view: ?floor=N picks the first of three consecutive win sizes out of 5, 10, 20, 50, 100, 200, 500, 1000 (floor 5: $5/$10/$20; 20: $20/$50/$100; default 50: $50/$100/$200). A row is listed when its book can pay the floor.
+// Only floors that leave three lines are accepted (5, 10, 20, 50, 100, 200). Saved on this device so the home-screen icon keeps it.
+const ALL=[5,10,20,50,100,200,500,1000],FK='pw_floor',DEFLOOR=__MIN__;
 const tiersFor=f=>{const i=ALL.indexOf(+f);return i>=0&&i+3<=ALL.length?ALL.slice(i,i+3):null};
 let FL=DEFLOOR;
 try{const q=new URLSearchParams(location.search).get('floor');if(q&&tiersFor(q)){FL=+q;localStorage.setItem(FK,q)}else{const v=localStorage.getItem(FK);if(v&&tiersFor(v))FL=+v}}catch(e){}

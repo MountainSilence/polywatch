@@ -9,6 +9,7 @@ import make_fixtures as mf   # expect(): the row summary the relay serves, built
 
 HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.path.join(HERE, "out")
 PAGE = os.path.join(OUT, "watchlist.html"); BOOKS = json.load(open(os.path.join(OUT, "books.json")))
+SITE = "https://mountainsilence.github.io/polywatch/"
 RELAY = "https://polywatch-relay-production.up.railway.app"; TOKEN = "t" * 30
 shot = sys.argv[sys.argv.index("--shot") + 1] if "--shot" in sys.argv else None
 
@@ -42,7 +43,7 @@ def payload(age=0, extra=False):
     return {"asOf": now - age, "balance": {"buyingPower": 1240.0, "currentBalance": 1300.0}, "positions": {k: dict({"side": s, "qty": q, "cost": c, "title": t, "outcome": o}, **({"value": VAL[k]} if k in VAL else {}), **({"end": END[k]} if k in END else {})) for k, (s, q, c, t, o) in P.items()}}
 
 
-def run(br, mode, token=TOKEN, query=""):
+def run(br, mode, token=TOKEN, query="", https=False):
     seen = {}
     def relay(route):
         req = route.request
@@ -68,7 +69,11 @@ def run(br, mode, token=TOKEN, query=""):
     if token: ctx.add_init_script("try{localStorage.setItem('pw_tok','%s')}catch(e){}" % token)
     pg = ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.route(RELAY + "/**", relay); pg.route("https://gateway.polymarket.us/**", book)
-    pg.goto("file://" + PAGE + query)
+    if https:  # the real origin: localStorage persists across loads there (file:// pages get fresh storage per navigation in headless Chromium)
+        pg.route(SITE + "**", lambda r: r.fulfill(status=200, content_type="text/html", body=open(PAGE, encoding="utf-8").read()))
+        pg.goto(SITE + query)
+    else:
+        pg.goto("file://" + PAGE + query)
     pg.wait_for_function("document.getElementById('live').textContent.includes('ago')", timeout=15000); pg.wait_for_timeout(600)
     return ctx, pg, seen, errs
 
@@ -170,18 +175,20 @@ with sync_playwright() as p:
     check("floor 10: header says so", "$10 floor" in pg.locator("#live").inner_text(), pg.locator("#live").inner_text())
     check("floor 10: every row listed at 50 is still listed, and rows paying $10-$49 join them", set(rows50) <= set(rows10), (rows50, rows10))
     ctx.close()
-    ctx, pg, seen, errs = run(br, "books", query="?floor=10"); pg.goto("file://" + PAGE); pg.wait_for_function("document.getElementById('live').textContent.includes('ago')"); pg.wait_for_timeout(300)
-    check("floor 10 is remembered on this device (no parameter next time)", "$10 floor" in pg.locator("#live").inner_text() and ("c1", "$10") in lines(pg)); ctx.close()
+    ctx, pg, seen, errs = run(br, "books", query="?floor=10", https=True); pg.goto(SITE); pg.wait_for_function("document.getElementById('live').textContent.includes('ago')", timeout=15000); pg.wait_for_timeout(800)
+    check("floor 10 is remembered on this device (no parameter next time)", "$10 floor" in pg.locator("#live").inner_text() and ("c1", "$10") in lines(pg), (pg.locator("#live").inner_text(), lines(pg)[:4]))
+    pg.goto(SITE + "?floor=50"); pg.wait_for_function("document.getElementById('live').textContent.includes('ago')", timeout=15000); pg.wait_for_timeout(800)
+    check("?floor=50 switches back to the default view", "floor" not in pg.locator("#live").inner_text() and ("c1", "$50") in lines(pg)); ctx.close()
     ctx, pg, seen, errs = run(br, "books", query="?floor=25")
     check("an unknown floor is ignored (stays 50)", "floor" not in pg.locator("#live").inner_text() and ("c1", "$50") in lines(pg)); ctx.close()
     ctx, pg, seen, errs = run(br, "ok", query="?floor=10")
     check("floor 10 also works without the relay (direct fetching)", ("c1", "$10") in lines(pg) and "$10 floor" in pg.locator("#live").inner_text()); ctx.close()
-    for fl, want in ((5, ("$5", "$10", "$20")), (20, ("$20", "$50", "$100"))):
+    for fl, want in ((5, ("$5", "$10", "$20")), (20, ("$20", "$50", "$100")), (100, ("$100", "$200", "$500")), (200, ("$200", "$500", "$1.0K"))):
         ctx, pg, seen, errs = run(br, "books", query=f"?floor={fl}"); ls = lines(pg)
         check(f"floor {fl}: the lines are {' / '.join(want)} (three consecutive sizes), header says so", {w for c, w in ls if c in ("c1", "c2", "c3")} <= set(want) and ("c1", want[0]) in ls and f"${fl} floor" in pg.locator("#live").inner_text(), (ls[:6], pg.locator("#live").inner_text())); ctx.close()
     ctx, pg, seen, errs = run(br, "ok", query="?floor=5")
     check("floor 5 also works without the relay (direct fetching)", ("c1", "$5") in lines(pg)); ctx.close()
-    for bad in ("100", "200", "25", "0"):
+    for bad in ("500", "1000", "25", "0"):
         ctx, pg, seen, errs = run(br, "books", query=f"?floor={bad}")
         check(f"floor {bad} is ignored (needs three lines; stays 50)", "floor" not in pg.locator("#live").inner_text() and ("c1", "$50") in lines(pg)); ctx.close()
     # --- a public token: rows only, positions are never requested ---
