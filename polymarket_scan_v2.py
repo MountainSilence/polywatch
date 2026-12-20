@@ -468,6 +468,8 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .hv2 .hh2 span{text-align:right}
 .hv2 .hr{padding-top:6px;padding-bottom:6px;border-bottom:1px solid #162033}
 .hv2 .hr.risk{box-shadow:inset 3px 0 0 #f59e0b}
+.hv2 a.g{color:inherit;text-decoration:none;-webkit-tap-highlight-color:rgba(148,163,184,.18)}
+.hv2 a.hr:active,.hv2 a.ht:active{background:#17233b}
 .hv2 .nm{font-size:13.5px;line-height:17px;font-weight:600;overflow-wrap:anywhere}
 .hv2 .nm .tg{font-size:8px;padding:0 4px;margin-left:4px;vertical-align:1px}
 .hv2 .nw{white-space:nowrap}
@@ -685,7 +687,7 @@ const nameEl=p=>{
 function heldRender(){
   document.querySelectorAll('.hp').forEach(x=>x.remove());
   const box=$('held');if(!box)return;
-  const L=pos?Object.entries(pos).map(([slug,p])=>({slug,side:p.side,title:p.title||slug,outcome:p.outcome||'',cost:+p.cost,win:(+p.qty)-(+p.cost),qty:+p.qty,odds:odds[slug]==null?null:Math.round(odds[slug]*100),val:Number.isFinite(+p.value)&&p.value!==null?+p.value:(odds[slug]==null?null:(+p.qty)*odds[slug])})).filter(p=>(p.side==='YES'||p.side==='NO')&&p.win>0.005):[];  // win = profit if it settles our way: contracts x $1 minus what we paid
+  const L=pos?Object.entries(pos).map(([slug,p])=>({slug,side:p.side,title:p.title||slug,outcome:p.outcome||'',cost:+p.cost,win:(+p.qty)-(+p.cost),qty:+p.qty,event:typeof p.event==='string'?p.event:'',odds:odds[slug]==null?null:Math.round(odds[slug]*100),val:Number.isFinite(+p.value)&&p.value!==null?+p.value:(odds[slug]==null?null:(+p.qty)*odds[slug])})).filter(p=>(p.side==='YES'||p.side==='NO')&&p.win>0.005):[];  // win = profit if it settles our way: contracts x $1 minus what we paid
   if(!L.length){box.replaceChildren();if(hstate==='bad')box.append(el('div','hoff','positions unavailable \u00b7 tap the title to relink'));return}
   const wt=L.reduce((a,p)=>a+p.win,0),ct=L.reduce((a,p)=>a+p.cost,0);L.forEach(p=>p.pct=p.win/wt*100);
   const pc=p=>p.pct<1?'<1%':Math.round(p.pct)+'%',risk=p=>p.odds!==null&&p.odds<RISKPX*100;  // at risk: the side we hold has slipped below 70% (Rob's call; the scan's own window is still 75%)
@@ -705,6 +707,8 @@ function heldRender(){
   const iv=(cost,v)=>{const w=el('span','iv');w.append(el('span',null,money(cost)));if(v!==null)w.append(el('small',v>cost+1?'up':v<cost-1?'dn':'',money(v)));return w};  // amount in, with what it is worth now underneath
   const wn=(a,b)=>{const w=el('span','wn');w.append(el('span',null,a),el('span','sh',b));return w};  // win $ with its share of the total win underneath, small
   const list=el('div','hv2'),g=(cls,...kids)=>{const d=el('div','g '+cls);d.append(...kids);return d};
+  const ga=(cls,href,...kids)=>{if(!href)return g(cls,...kids);const d=el('a','g '+cls);d.href=href;d.target='_blank';d.rel='noopener noreferrer';d.append(...kids);return d};  // a whole row as a link (opens in a new tab, like the rows below)
+  const mkt=p=>{if(p.event)return 'https://polymarket.us/event/'+encodeURIComponent(p.event)+'?marketSlug='+encodeURIComponent(p.slug);const a=document.querySelector(`.rw[data-s="${CSS.escape(p.slug)}"] a.pick`);return a?a.href:null};  // the market's page: from the event slug the relay sends, else the link of the same row below
   list.append(g('hh2',el('span'),el('span',null,'ODDS'),el('span',null,'IN'),el('span',null,'WIN')));
   const gk=p=>{if(!p.end)return Infinity;return Math.floor(p.end/60)+(new Date(p.end*1000).getMinutes()===59?1:0)};  // end time to the minute, :59 snapped forward a minute: the same "group time" the rows use
   L.sort((a,b)=>gk(a)-gk(b)||a.win-b.win||a.cost-b.cost);  // soonest end first; if the same time, the least money to win first; no end time last
@@ -717,9 +721,9 @@ function heldRender(){
     const od=el('span','od'+(risk(p)?' lo':'')),ent=Math.round(p.cost/p.qty*100);
     od.append(el('span',null,p.odds===null?'\u2013':p.odds+'%'));
     if(p.odds!==null){const d=p.odds-ent;od.append(el('em','dl'+(d<-1?' dn':d>1?' up':''),(d>0?'+':d<0?'\u2212':'\u00b1')+Math.abs(d)+'%'))}
-    list.append(g('hr'+(risk(p)?' risk':''),nameEl(p),od,iv(p.cost,p.val),wn(money(p.win),pc(p))));
+    list.append(ga('hr'+(risk(p)?' risk':''),mkt(p),nameEl(p),od,iv(p.cost,p.val),wn(money(p.win),pc(p))));
   }
-  list.append(g('ht',el('span','nm','Total \u00b7 '+L.length+' position'+(L.length===1?'':'s')),el('span','od',wodds===null?'\u2013':wodds+'%'),iv(ct,L.every(p=>p.val!==null)?L.reduce((a,p)=>a+p.val,0):null),wn(money(wt),'100%')));
+  list.append(ga('ht','https://polymarket.us/portfolio',el('span','nm','Total \u00b7 '+L.length+' position'+(L.length===1?'':'s')),el('span','od',wodds===null?'\u2013':wodds+'%'),iv(ct,L.every(p=>p.val!==null)?L.reduce((a,p)=>a+p.val,0):null),wn(money(wt),'100%')));
   det.replaceChildren(sum,list);
 }
 const refreshHeld=async()=>{await pull();heldRender();if(pos){await pullOdds();heldRender()}};

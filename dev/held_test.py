@@ -35,12 +35,13 @@ def payload(age=0, extra=False):
     VAL = {"m4": 21.0, "m3": 5.0, "off-page": 480.0}  # API cashValue; m2 has none, so the page falls back to contracts x current odds
     P = {"m4": ("YES", 20, 4.3, "Top Netflix Movie This Week", "Movie A"), "m3": ("NO", 30, 10.0, "Oracle Q2 FY2027 Remaining Performance Obligations (RPO)?", "Above $717.5 Billion"),
          "m2": ("YES", 10, 2.0, "The Voice S30 Winner", "Connor Closs"), "off-page": ("YES", 500, 90.0, "Fed holds rates in January", "")}
+    EV = {"off-page": "fed-event", "m4": "ev m4"}  # the event slug the relay sends: m4 and off-page have one; m3 and m2 don't (m3/m2 are on the page, so their row's own link is used)
     now = int(time.time()); END = {"off-page": now + 5400}  # the relay's end time (epoch s); on-page rows use the scan's own, so the relay's is ignored there
     if extra:  # two off-page positions that end on the same (local) day, far after everything on the page: the less money in goes first
         base = int(time.mktime(time.localtime(now + 60 * 86400)[:3] + (12, 0, 0, 0, 0, -1)))
         P.update({"off-a": ("YES", 60, 50.0, "Alpha market", ""), "off-b": ("YES", 20, 8.0, "Beta market", ""), "off-c": ("YES", 400, 10.0, "Gamma market", "")})
         END.update({"off-a": base, "off-b": base, "off-c": base - 3600})  # a and b end at the same time: the one that wins less goes first (a wins $10 on $50 in, b wins $12 on $8 in); c ends an hour earlier but wins the most, and still goes first
-    return {"asOf": now - age, "balance": {"buyingPower": 1240.0, "currentBalance": 1300.0}, "positions": {k: dict({"side": s, "qty": q, "cost": c, "title": t, "outcome": o}, **({"value": VAL[k]} if k in VAL else {}), **({"end": END[k]} if k in END else {})) for k, (s, q, c, t, o) in P.items()}}
+    return {"asOf": now - age, "balance": {"buyingPower": 1240.0, "currentBalance": 1300.0}, "positions": {k: dict({"side": s, "qty": q, "cost": c, "title": t, "outcome": o}, **({"value": VAL[k]} if k in VAL else {}), **({"end": END[k]} if k in END else {}), **({"event": EV[k]} if k in EV else {})) for k, (s, q, c, t, o) in P.items()}}
 
 
 def run(br, mode, token=TOKEN, query="", https=False):
@@ -123,6 +124,13 @@ with sync_playwright() as p:
     rows = pg.evaluate("()=>[...document.querySelectorAll('.hv2 .hr')].map(r=>({od:r.querySelector('.od span').textContent,dl:(r.querySelector('.dl')||{}).textContent||'',name:r.querySelector('.nm').textContent,glued:[...r.querySelectorAll('.nm .tg')].every(t=>t.parentElement.classList.contains('nw')),sh:r.querySelector('.sh').textContent}))")
     check("4 list rows, off-page one included", len(rows) == 4 and any("Fed holds rates in January" in r["name"] for r in rows), rows)
     check("unknown odds shown as a dash", sum(r["od"] == "\u2013" for r in rows) == 1 and all(r["od"].endswith("%") or r["od"] == "\u2013" for r in rows), rows)
+    hrefs = pg.evaluate("()=>Object.fromEntries([...document.querySelectorAll('.hv2 .hr')].map(r=>[r.querySelector('.nm').textContent.slice(0,6),[r.tagName,r.getAttribute('href'),r.target,r.rel]]))")
+    byname = {k: v for k, v in hrefs.items()}
+    check("every position row is a link opening in a new tab", all(v[0] == "A" and v[1] and v[2] == "_blank" and "noopener" in v[3] for v in byname.values()) and len(byname) == 4, byname)
+    check("a position with an event slug links to that event and market", byname["Fed ho"][1] == "https://polymarket.us/event/fed-event?marketSlug=off-page" and byname["Top Ne"][1] == "https://polymarket.us/event/ev%20m4?marketSlug=m4", byname)
+    check("a position without one uses the link of the same row on the page", byname["The Vo"][1] == pg.evaluate("()=>document.querySelector('.rw[data-s=\"m2\"] a.pick').href") and byname["Oracle"][1] == pg.evaluate("()=>document.querySelector('.rw[data-s=\"m3\"] a.pick').href"), byname)
+    tot = pg.evaluate("()=>{const t=document.querySelector('.hv2 .ht');return [t.tagName,t.getAttribute('href'),t.target,t.rel]}")
+    check("the Total row is one link to the portfolio page", tot[0] == "A" and tot[1] == "https://polymarket.us/portfolio" and tot[2] == "_blank" and "noopener" in tot[3], tot)
     order_check(pg, "default order")
     check("at risk means held odds below 70%", pg.evaluate("()=>[...document.querySelectorAll('.hv2 .hr')].every(r=>{const o=parseInt(r.querySelector('.od span').textContent);return isNaN(o)||r.classList.contains('risk')===(o<70)})"))
     check("delta format +X% / -X%", all(__import__("re").fullmatch(r"[+\u2212\u00b1]\d+%", r["dl"]) for r in rows if r["od"] != "\u2013"), rows)
