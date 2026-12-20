@@ -3,7 +3,7 @@
 Polymarket US watchlist: `polymarket_scan_v2.py` calls `screen.py` (which markets are candidates and how each row's numbers are worked out; no page, no files, so the relay can share it later), then writes one static HTML page, `rows.json` and `candidates.json` that GitHub Actions publishes to GitHub Pages
 (https://mountainsilence.github.io/polywatch/). The page also refreshes the order books itself in the browser every 30 seconds.
 
-The private relay service (Railway; holds the Polymarket key, serves positions and per-row numbers) is in `relay/`; see `relay/README.md`.
+The private relay service (Railway; holds the Polymarket key, serves positions and per-row numbers) is in `relay/`; see `relay/README.md` (the old separate repo `polywatch-relay` is archived; its history ends where this folder starts).
 
 The full handbook (working agreements, filter rules, design decisions, gotchas, open items) lives in the claude.ai Project "Polymarket" as `polywatch-handbook.md`. Read that first.
 
