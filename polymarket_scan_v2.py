@@ -537,7 +537,7 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 RELAY_URL = os.environ.get("RELAY_URL", "https://polywatch-relay-production.up.railway.app")  # public address; the bearer token lives only on Rob's phone
 LIVE_JS = r"""
 (()=>{
-const BASE='__BASE__',CAP=__CAP__,MINPX=0.75,RISKPX=0.70,SLOW=30000,FAST=5000;
+const BASE='__BASE__',CAP=__CAP__,MINPX=0.75,RISKPX=0.70,SLOW=30000,FAST=5000,DIRECT=25000;
 // the view: a floor picks three consecutive win sizes out of 5, 10, 20, 50, 100, 200, 500, 1000 (floor 5: $5/$10/$20; 20: $20/$50/$100; default 50: $50/$100/$200). A row is listed when its book can pay the floor.
 // Only floors that leave three lines exist (5, 10, 20, 50, 100, 200). The header's "$N floor" button picks one; ?floor=N does the same, and any number snaps to the nearest size (below 5 -> 5, above 200 -> 200, in between by ratio, ties go up).
 // Saved on this device so the home-screen icon keeps it.
@@ -707,9 +707,11 @@ async function pullRows(){
     if(j&&j.rows&&typeof j.rows==='object'){rr=j.rows;rrAsOf=+j.asOf||0;rrStale=+j.staleAfter||90;rrScope=j.scope||''}
   }catch(e){rr=null}finally{clearTimeout(to)}
 }
-async function getSum(slug,side,fee){
+const dlast={};  // when this page last fetched a book directly, per row (key: slug) and per held market (slug|h)
+async function getSum(slug,side,fee,throttle){
   const c=rr&&rr[slug];
   if(c&&c.s&&rrAsOf-c.at<=rrStale&&(!side||(c.m&&c.m[0]===side&&Math.abs(c.m[1]-fee)<1e-9)))return {S:c.s,via:'r'};
+  if(throttle){const k=side?slug:slug+'|h';if(Date.now()-(dlast[k]||0)<DIRECT)return {S:null,via:'s'};dlast[k]=Date.now()}  // not served by the relay: fetch it directly at most about every 25 s (the gateway caches a book for 30 s), whatever the cycle rate; until then the row keeps what it shows
   const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),8000);
   try{
     const r=await fetch(BASE+'/markets/'+encodeURIComponent(slug)+'/book',{cache:'no-store',signal:ctl.signal});
@@ -721,7 +723,8 @@ async function getSum(slug,side,fee){
 const odds={};
 async function oddsOne(slug,side){
   try{
-    const {S}=await getSum(slug);
+    const {S}=await getSum(slug,null,null,true);
+    if(!S)return;
     odds[slug]=S.p==null?null:(side==='YES'?S.p:1-S.p);
   }catch(e){}
 }
@@ -788,10 +791,11 @@ const h1=document.querySelector('h1');
 if(h1)h1.addEventListener('click',()=>{const v=prompt('Relay token (leave blank to unlink)','');if(v===null)return;
   try{v.trim()?localStorage.setItem(TK,v.trim()):localStorage.removeItem(TK)}catch(e){}refreshHeld()});
 let last=0,busy=false,fails=0,total=0;
-let nrel=0,ndir=0;  // this cycle: rows served from the relay's books vs fetched directly
+let nrel=0,ndir=0;  // this cycle: rows served from the relay's books vs rows the relay did not serve (fetched directly, or kept as they were until their next direct fetch is due)
 async function one(row){
   try{
-    const {S,via}=await getSum(row.dataset.s,row.dataset.side,parseFloat(row.dataset.f));
+    const {S,via}=await getSum(row.dataset.s,row.dataset.side,parseFloat(row.dataset.f),true);
+    if(!S){ndir++;return}
     apply(row,paint(row,S));
     stats(row,S.st);
     via==='r'?nrel++:ndir++;
@@ -802,7 +806,7 @@ async function cycle(){
   const rows=[...document.querySelectorAll('.rw[data-s]')];total=rows.length;let i=0;
   await Promise.all(Array.from({length:6},async()=>{while(i<rows.length)await one(rows[i++])}));
   last=Date.now();busy=false;resort();tidy();
-  every=nrel>0&&ndir<=5?FAST:SLOW;  // the relay's summaries are cheap to ask for: about every 5 s; direct fetching stays at 30 s
+  every=rr?FAST:SLOW;  // while the relay answers, ask it every 5 s (cheap); rows it does not serve are fetched directly on their own slower schedule (DIRECT), so a few of them no longer slow every row down; with no relay at all everything is direct, every 30 s
 }
 function stamp(){
   const el=$('live');if(!el)return;
