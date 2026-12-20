@@ -133,16 +133,20 @@ class Screener:
                 if md is None:
                     if clock_now - self.since.setdefault(s, clock_now) < self.book_wait:
                         need.add(s)
+                    else:
+                        c["sib_nobook"] += 1  # given up on: counts as a failed lookup
                     out[s] = (None, None)
                 else:
                     st = md.get("stats") or {}
                     out[s] = (screen.num(st.get("openInterest")), screen.num(st.get("sharesTraded")))
+                    c["sib_ok" if out[s][0] is not None else "sib_nooi"] += 1  # a book with no usable open interest
             return out
 
         rows, near, _ = screen.finish(results, self.events, self.cfg, tally, oi_source, time.monotonic(), self.candidates, (), say=_quiet)
         self.need = need
         stamp = now_dt.timestamp()
         doc = {"v": 1, "generated": int(stamp), "asof": stamp, "rows": [screen.row_json(m, self.raw) for m in rows + near]}
+        c["m_unknown"] = sum(1 for r in rows + near if r["ev_n"] > 1 and r["ev_oi"] is None)  # rows kept only because a sibling lookup failed
         c.update({"rows": len(rows), "watching": len(near), "siblings_pending": len(need), "remembered_total": len(self.memory)})
         self.last = dict(c)
         return {"doc": doc, "ready": not (c["pending"] or need), "counts": dict(c)}

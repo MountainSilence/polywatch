@@ -909,11 +909,12 @@ async def shadow_loop(app):
             _shadow_sets(app)
             state.shadow_doc = out["doc"]
             c = out["counts"]
-            line = ("shadow screen: candidates=%d subscribe=%d keep=%d books=%d checked=%d remembered=%d pending=%d nobook=%d expired=%d rows=%d watching=%d siblings_pending=%d ready=%d"
+            line = ("shadow screen: candidates=%d subscribe=%d keep=%d books=%d checked=%d remembered=%d pending=%d nobook=%d expired=%d rows=%d watching=%d siblings_pending=%d sib_ok=%d sib_nobook=%d sib_nooi=%d m_unknown=%d ready=%d"
                     % (len(sc.candidates), len(state.shadow_wanted), len(state.shadow_keep), len(state.shadow_books), c.get("checked", 0), c.get("remembered", 0),
-                       c.get("pending", 0), c.get("nobook", 0), c.get("expired", 0), c.get("rows", 0), c.get("watching", 0), c.get("siblings_pending", 0), int(out["ready"])))
+                       c.get("pending", 0), c.get("nobook", 0), c.get("expired", 0), c.get("rows", 0), c.get("watching", 0), c.get("siblings_pending", 0),
+                       c.get("sib_ok", 0), c.get("sib_nobook", 0), c.get("sib_nooi", 0), c.get("m_unknown", 0), int(out["ready"])))
             now = time.monotonic()
-            key = (out["ready"], c.get("rows", 0), c.get("watching", 0))
+            key = (out["ready"], c.get("rows", 0), c.get("watching", 0), c.get("m_unknown", 0))
             if key != state.shadow_log or now - state.shadow_log_at >= 60:
                 state.shadow_log, state.shadow_log_at = key, now
                 log.info("%s took=%.2fs", line, now - t0)
