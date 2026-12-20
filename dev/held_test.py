@@ -11,12 +11,16 @@ RELAY = "https://polywatch-relay-production.up.railway.app"; TOKEN = "t" * 30
 shot = sys.argv[sys.argv.index("--shot") + 1] if "--shot" in sys.argv else None
 
 
-def payload(age=0):
+def payload(age=0, extra=False):
     import time
     VAL = {"m4": 21.0, "m3": 5.0, "off-page": 480.0}  # API cashValue; m2 has none, so the page falls back to contracts x current odds
     P = {"m4": ("YES", 20, 4.3, "Top Netflix Movie This Week", "Movie A"), "m3": ("NO", 30, 10.0, "Oracle Q2 FY2027 Remaining Performance Obligations (RPO)?", "Above $717.5 Billion"),
          "m2": ("YES", 10, 2.0, "The Voice S30 Winner", "Connor Closs"), "off-page": ("YES", 500, 90.0, "Fed holds rates in January", "")}
-    return {"asOf": int(time.time()) - age, "balance": {"buyingPower": 1240.0, "currentBalance": 1300.0}, "positions": {k: dict({"side": s, "qty": q, "cost": c, "title": t, "outcome": o}, **({"value": VAL[k]} if k in VAL else {})) for k, (s, q, c, t, o) in P.items()}}
+    now = int(time.time()); END = {"off-page": now + 5400}  # the relay's end time (epoch s); on-page rows use the scan's own, so the relay's is ignored there
+    if extra:  # two off-page positions that end on the same (local) day, far after everything on the page: the less money in goes first
+        base = int(time.mktime(time.localtime(now + 60 * 86400)[:3] + (12, 0, 0, 0, 0, -1)))
+        P.update({"off-a": ("YES", 60, 50.0, "Alpha market", ""), "off-b": ("YES", 20, 8.0, "Beta market", "")}); END.update({"off-a": base, "off-b": base + 600})
+    return {"asOf": now - age, "balance": {"buyingPower": 1240.0, "currentBalance": 1300.0}, "positions": {k: dict({"side": s, "qty": q, "cost": c, "title": t, "outcome": o}, **({"value": VAL[k]} if k in VAL else {}), **({"end": END[k]} if k in END else {})) for k, (s, q, c, t, o) in P.items()}}
 
 
 def run(br, mode, token=TOKEN):
@@ -34,7 +38,7 @@ def run(br, mode, token=TOKEN):
             return route.fulfill(status=200, headers=h, content_type="application/json", body=json.dumps({"asOf": int(time.time()), "staleAfter": 90, "books": b}))
         seen["auth"] = req.headers.get("authorization")
         if mode == "503": return route.fulfill(status=503, headers=h, content_type="application/json", body='{"error":"stale"}')
-        route.fulfill(status=200, headers=h, content_type="application/json", body=json.dumps(payload(900 if mode == "old" else 0)))
+        route.fulfill(status=200, headers=h, content_type="application/json", body=json.dumps(payload(900 if mode == "old" else 0, mode == "sort")))
     def book(route):
         u = route.request.url
         slug = u.split("/")[-2]
@@ -50,6 +54,23 @@ def run(br, mode, token=TOKEN):
     return ctx, pg, seen, errs
 
 
+import re, time
+COST = {"m4": 4.3, "m3": 10.0, "m2": 2.0, "off-page": 90.0, "off-a": 50.0, "off-b": 8.0}
+NAMES = {"Top Ne": "m4", "Oracle": "m3", "The Vo": "m2", "Fed ho": "off-page", "Alpha ": "off-a", "Beta m": "off-b"}
+OFF_END = {"off-page": int(time.time()) + 5400}  # relay end times of the off-page positions, as the fake relay sends them (the sort scenario adds two)
+def lab(e):
+    s = e - time.time(); return "ended" if s <= 0 else "<1h" if s < 3600 else f"{round(s / 3600)}h" if s < 48 * 3600 else f"{round(s / 86400)}d"
+def order_check(pg, what):
+    """The held list is ordered by the day each position ends (soonest first), then least money in; each name ends with its time left."""
+    rows = pg.evaluate("()=>[...document.querySelectorAll('.hv2 .hr')].map(r=>({name:r.querySelector('.nm').textContent,tl:(r.querySelector('.nm .tl')||{}).textContent||'',tlnext:!!r.querySelector('.nm .nw .tg + .tl')}))")
+    page_e = pg.evaluate("()=>Object.fromEntries([...document.querySelectorAll('.rw[data-s]')].map(r=>[r.dataset.s,+r.dataset.e]))")
+    got = [next(v for k, v in NAMES.items() if r["name"].startswith(k)) for r in rows]
+    end = {k: page_e.get(k) or OFF_END.get(k) for k in got}
+    day = lambda e: time.strftime("%Y-%m-%d", time.localtime(e))
+    want = sorted(got, key=lambda k: (day(end[k]), COST[k], end[k]))
+    check(f"{what}: sorted by end day, then least money in (risk no longer first)", got == want, (got, want))
+    check(f"{what}: time left sits right after the chip and matches the end time", all(r["tlnext"] and r["tl"] == lab(end[k]) for r, k in zip(rows, got)), [(r["tl"], lab(end[k])) for r, k in zip(rows, got)])
+
 ok = True
 def check(name, cond, extra=""):
     global ok; ok &= bool(cond); print(("PASS " if cond else "FAIL ") + name, extra if not cond else "")
@@ -64,10 +85,10 @@ with sync_playwright() as p:
     check("opposite-side row is orange (m3: held NO)", pg.evaluate("()=>{const r=document.querySelector('.rw[data-s=\"m3\"]'),h=r.querySelector('.hp');return h.classList.contains('opp')===(r.dataset.side!=='NO')}"))
     rows = pg.evaluate("()=>[...document.querySelectorAll('.hv2 .hr')].map(r=>({od:r.querySelector('.od span').textContent,dl:(r.querySelector('.dl')||{}).textContent||'',name:r.querySelector('.nm').textContent,glued:[...r.querySelectorAll('.nm .tg')].every(t=>t.parentElement.classList.contains('nw')),sh:r.querySelector('.sh').textContent}))")
     check("4 list rows, off-page one included", len(rows) == 4 and any("Fed holds rates in January" in r["name"] for r in rows), rows)
-    check("unknown odds shown as a dash and sorted last", rows[-1]["od"] == "\u2013" and all(r["od"].endswith("%") for r in rows[:-1]), rows)
-    ods = [int(r["od"][:-1]) for r in rows[:-1]]; check("riskiest first", ods == sorted(ods), ods)
+    check("unknown odds shown as a dash", sum(r["od"] == "\u2013" for r in rows) == 1 and all(r["od"].endswith("%") or r["od"] == "\u2013" for r in rows), rows)
+    order_check(pg, "default order")
     check("at risk means held odds below 70%", pg.evaluate("()=>[...document.querySelectorAll('.hv2 .hr')].every(r=>{const o=parseInt(r.querySelector('.od span').textContent);return isNaN(o)||r.classList.contains('risk')===(o<70)})"))
-    check("delta format +X% / -X%", all(__import__("re").fullmatch(r"[+\u2212\u00b1]\d+%", r["dl"]) for r in rows[:-1]), rows)
+    check("delta format +X% / -X%", all(__import__("re").fullmatch(r"[+\u2212\u00b1]\d+%", r["dl"]) for r in rows if r["od"] != "\u2013"), rows)
     check("chip glued to the last word", all(r["glued"] for r in rows))
     check("share sits under win, right-aligned, no separate column", pg.evaluate("()=>{const r=[...document.querySelectorAll('.hv2 .hr')];return r.length>0&&r.every(x=>x.querySelector('.wn .sh'))&&getComputedStyle(r[0]).gridTemplateColumns.split(' ').length===4&&document.querySelectorAll('.hv2 .hh2 span').length===4&&getComputedStyle(r[0].querySelector('.wn')).alignItems.endsWith('-end')}"))
     pv = pg.evaluate("()=>Object.fromEntries([...document.querySelectorAll('.hv2 .hr')].map(r=>[r.querySelector('.nm').textContent.slice(0,6),(r.querySelector('.iv small')||{}).textContent+'|'+((r.querySelector('.iv small')||{}).className)]))")
@@ -80,6 +101,15 @@ with sync_playwright() as p:
     check("open state remembered", pg.evaluate("localStorage.getItem('pw_held_open')") == "1")
     if shot: pg.screenshot(path=shot, clip={"x": 0, "y": 0, "width": 430, "height": 760})
     check("no page errors", not errs, errs); ctx.close()
+    # --- sort: same-day positions order by least money in; positions without an end time sort last ---
+    import time as _t
+    _now = int(_t.time()); _base = int(_t.mktime(_t.localtime(_now + 60 * 86400)[:3] + (12, 0, 0, 0, 0, -1)))
+    OFF_END.update({"off-page": _now + 5400, "off-a": _base, "off-b": _base + 600})
+    ctx, pg, seen, errs = run(br, "sort")
+    order_check(pg, "same-day tie-break")
+    names = pg.evaluate("()=>[...document.querySelectorAll('.hv2 .hr .nm')].map(n=>n.textContent)")
+    check("same day: Beta (\u0024" "8 in) comes before Alpha ($50 in)", next(i for i, n in enumerate(names) if n.startswith("Beta")) < next(i for i, n in enumerate(names) if n.startswith("Alpha")), names)
+    check("sort scenario: no page errors", not errs, errs); ctx.close()
     # --- books via the relay ---
     box = lambda pg: pg.evaluate("()=>[...document.querySelectorAll('.rw[data-s]')].map(r=>r.dataset.s+'|'+(r.querySelector('.pl')||{}).textContent).sort().join('~')")
     ctx, pg, seen, errs = run(br, "ok"); direct_state = box(pg); n_direct = len(seen["gw"]); live_direct = pg.locator("#live").inner_text()

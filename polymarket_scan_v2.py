@@ -463,6 +463,7 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .hv2 .nm{font-size:13.5px;line-height:17px;font-weight:600;overflow-wrap:anywhere}
 .hv2 .nm .tg{font-size:8px;padding:0 4px;margin-left:4px;vertical-align:1px}
 .hv2 .nw{white-space:nowrap}
+.hv2 .nm .tl{font-size:10px;font-weight:700;color:#64748b;margin-left:4px;vertical-align:1px}
 .hv2 .od{display:flex;flex-direction:column;align-items:flex-end;font-size:12px;font-weight:700;color:#e2e8f0}
 .hv2 .od.lo{color:#f59e0b}
 .hv2 .dl{font-style:normal;font-size:10px;font-weight:700;line-height:11px;color:#64748b}
@@ -634,9 +635,10 @@ async function pullOdds(){
   const L=pos?Object.entries(pos):[];let i=0;
   await Promise.all(Array.from({length:6},async()=>{while(i<L.length){const [s,p]=L[i++];await oddsOne(s,p.side)}}));
 }
+const left=e=>{const s=e-Date.now()/1000;return s<=0?'ended':s<3600?'<1h':s<48*3600?Math.round(s/3600)+'h':Math.round(s/86400)+'d'};  // time to the end, abbreviated: <1h, 5h, 3d
 const nameEl=p=>{
   const d=el('div','nm'),chip=el('span','tg '+p.side.toLowerCase(),p.side);
-  const tail=t=>{const i=t.lastIndexOf(' '),w=el('span','nw');w.append(t.slice(i+1),chip);return [t.slice(0,i+1),w]};  // the chip stays glued to the last word
+  const tail=t=>{const i=t.lastIndexOf(' '),w=el('span','nw');w.append(t.slice(i+1),chip);if(p.end)w.append(el('span','tl',left(p.end)));return [t.slice(0,i+1),w]};  // the chip (and the time left after it) stay glued to the last word
   if(p.outcome){d.append(p.title+': ');const o=el('span','out'),[a,w]=tail(p.outcome);o.append(a,w);d.append(o)}
   else{const [a,w]=tail(p.title);d.append(a,w)}
   return d;
@@ -649,6 +651,7 @@ function heldRender(){
   const wt=L.reduce((a,p)=>a+p.win,0),ct=L.reduce((a,p)=>a+p.cost,0);L.forEach(p=>p.pct=p.win/wt*100);
   const pc=p=>p.pct<1?'<1%':Math.round(p.pct)+'%',risk=p=>p.odds!==null&&p.odds<RISKPX*100;  // at risk: the side we hold has slipped below 70% (Rob's call; the scan's own window is still 75%)
   const rows={};document.querySelectorAll('.rw[data-s]').forEach(r=>rows[r.dataset.s]=r);
+  for(const p of L){const r=rows[p.slug],e=r?+r.dataset.e:0;p.end=e>0?e:(+pos[p.slug].end>0?+pos[p.slug].end:null)}  // the scan's own end time when the row is on the page, else the relay's
   for(const p of L){const r=rows[p.slug],l=r&&r.querySelector('.oi .l');if(l)l.prepend(el('span','hp'+(p.side!==r.dataset.side?' opp':''),pc(p)))}
   const known=L.filter(p=>p.odds!==null),kc=known.reduce((a,p)=>a+p.cost,0),wodds=kc?Math.round(known.reduce((a,p)=>a+p.cost*p.odds,0)/kc):null;
   const nrisk=L.filter(risk).length;
@@ -664,7 +667,8 @@ function heldRender(){
   const wn=(a,b)=>{const w=el('span','wn');w.append(el('span',null,a),el('span','sh',b));return w};  // win $ with its share of the total win underneath, small
   const list=el('div','hv2'),g=(cls,...kids)=>{const d=el('div','g '+cls);d.append(...kids);return d};
   list.append(g('hh2',el('span'),el('span',null,'ODDS'),el('span',null,'IN'),el('span',null,'WIN')));
-  L.sort((a,b)=>(a.odds===null)-(b.odds===null)||a.odds-b.odds||b.win-a.win);  // riskiest first, unknown odds last
+  const dk=p=>{if(!p.end)return Infinity;const d=new Date(p.end*1000);return d.getFullYear()*10000+d.getMonth()*100+d.getDate()};  // the calendar day it ends, on this device
+  L.sort((a,b)=>dk(a)-dk(b)||a.cost-b.cost||a.end-b.end);  // soonest-ending day first; within a day the least money in first; no end time last
   for(const p of L){
     const od=el('span','od'+(risk(p)?' lo':'')),ent=Math.round(p.cost/p.qty*100);
     od.append(el('span',null,p.odds===null?'\u2013':p.odds+'%'));
