@@ -85,6 +85,7 @@ def fake(req, timeout=0):
     return R(gzip.compress(json.dumps(d).encode()))
 ur.urlopen = fake; subprocess.run = lambda *a, **k: None
 json.dump(BOOKS, open(os.path.join(OUT, "books.json"), "w"))
+json.dump(EV, open(os.path.join(OUT, "events.json"), "w"))  # the events the mock serves (relay/tests/test_rowlist.py feeds them to the relay's screener)
 os.chdir(OUT)
 runpy.run_path(os.path.join(ROOT, "polymarket_scan_v2.py"))
 print("wrote", os.path.join(OUT, "watchlist.html"))

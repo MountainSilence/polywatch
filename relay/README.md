@@ -45,6 +45,7 @@ live order books. Today it only does REST polling.
 | `BOOK_WORKERS` / `BOOKS_MAX` | no | Defaults 6 / 600 |
 | `WS_BOOKS` | no | Default on; `0` forces REST polling only |
 | `WS_BACKOFF_SECONDS` / `RECONCILE_SECONDS` | no | Defaults 2 / 300 |
+| `SCREEN_SHADOW` | no | Default off. `1` starts the shadow screening (`rowlist.py`): while a page is asking, the relay fetches the events pages itself (`EVENTS_SECONDS`, 300), subscribes to the candidates' books (plus the siblings it needs for the market open interest; at most `SCREEN_MAX`, 900), runs `screen.py` on them every `SCREEN_SECONDS` (20) and compares its row list with the scan's `rows.json` (`ROWS_URL`, every `COMPARE_SECONDS`, 60). It serves nothing yet; it logs counts only (`shadow events:`, `shadow screen:`, `shadow compare:`). A hard drop (done, never traded, one-sided) is remembered for `SCREEN_TTL_SECONDS` (1200) |
 | `REST_GAP_SECONDS` | no | Default 0.25: minimum spacing between the relay's own REST book requests (the gateway throttles bursts of about 10 with a 429). A 429 stops the pass and pauses REST book requests (fallback polling, reconcile) for 30 s |
 | `RECONCILE_SAMPLE` | no | Default 20: books compared per reconcile, rotating through all of them over time |
 | `STREAM_STATS_SECONDS` | no | Default 60: how often `stream stats:` is logged (first one 10 s after connecting) |

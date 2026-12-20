@@ -25,6 +25,10 @@ from aiohttp import ClientSession, ClientTimeout, WSMsgType, WSServerHandshakeEr
 
 from signer import load_private_key, sign_headers
 import rowmath
+try:                      # the relay's own screening (shadow stage); the relay runs without it if the import fails
+    import rowlist
+except Exception as _e:   # noqa
+    rowlist, _ROWLIST_ERROR = None, type(_e).__name__
 
 log = logging.getLogger("relay")
 
@@ -156,6 +160,13 @@ class Config:
         self.stats_seconds = float(env.get("STREAM_STATS_SECONDS", "60"))    # how often the stream's counts are logged
         self.ws_probe_delay = float(env.get("WS_PROBE_DELAY", "30"))
         self.ws_probe_seconds = float(env.get("WS_PROBE_SECONDS", "90"))
+        self.screen_shadow = env.get("SCREEN_SHADOW", "0").strip() == "1"   # shadow run of the relay's own screening (off by default; logs counts only, serves nothing)
+        self.rows_url = env.get("ROWS_URL", "https://mountainsilence.github.io/polywatch/rows.json").strip()   # the scan's row list, to compare with
+        self.events_seconds = float(env.get("EVENTS_SECONDS", "300"))      # shadow: how often the events pages are fetched (while a page is asking)
+        self.screen_seconds = float(env.get("SCREEN_SECONDS", "20"))       # shadow: how often the stream books are screened
+        self.compare_seconds = float(env.get("COMPARE_SECONDS", "60"))     # shadow: how often the scan's row list is fetched and compared
+        self.screen_max = int(env.get("SCREEN_MAX", "900"))                # shadow: most extra markets subscribed (candidates not remembered as hopeless, plus siblings)
+        self.screen_ttl = float(env.get("SCREEN_TTL_SECONDS", "1200"))     # shadow: how long a hard drop (done, never traded, one-sided) is remembered
         self.port = int(env.get("PORT", "8080"))
 
 
@@ -205,6 +216,15 @@ class State:
         self.stream_seen = set()     # slugs the stream has delivered a book for since connecting
         self.stats_next = 0.0
         self.stream_kinds = set()    # non-book message kinds seen (field names only), to log each once
+        self.screener = None         # rowlist.Screener while the shadow run is on
+        self.shadow_books = {}       # slug -> marketData dict from the stream, for the shadow screening only (the served books above are untouched)
+        self.shadow_wanted = set()   # shadow: slugs to subscribe
+        self.shadow_keep = set()     # shadow: slugs whose stream books are kept (candidates + needed siblings)
+        self.shadow_dirty = False    # shadow: new slugs to subscribe soon
+        self.shadow_doc = None       # the relay's own row list (rows.json format), not served yet
+        self.shadow_log = None       # last shadow summary, to log only on change
+        self.shadow_log_at = 0.0
+        self.shadow_cmp_at = 0.0
 
 
 def _title_outcome(meta):
@@ -653,6 +673,9 @@ async def _subscribe_new(app, ws):
     for k in [k for k in state.books if k not in state.wanted]:
         del state.books[k]                 # dropped candidates stay subscribed (no unsubscribe) but are no longer kept or served
     new = [x for x in wanted if x not in state.subscribed]
+    seen = set(new)
+    new += [x for x in sorted(state.shadow_wanted) if x not in state.subscribed and x not in seen]   # the shadow screening's markets (nothing when it is off)
+    state.shadow_dirty = False
     for i in range(0, len(new), 100):
         chunk = new[i:i + 100]
         state.sub_counter += 1
@@ -671,6 +694,8 @@ def _on_stream_message(app, data):
     md = msg.get("marketData") if isinstance(msg, dict) else None
     if isinstance(md, dict):
         slug = md.get("marketSlug")
+        if slug in state.shadow_keep and slug in state.subscribed:
+            state.shadow_books[slug] = md
         if slug in state.subscribed and slug in state.wanted:
             # every message is a complete book (verified by the probe), so the stored book is simply replaced
             state.books[slug] = (time.time(), json.dumps({"marketData": md}, separators=(",", ":")))
@@ -689,9 +714,10 @@ def _stream_stats(app, force=False):
     if not force and now < state.stats_next:
         return
     state.stats_next = now + cfg.stats_seconds
-    log.info("stream stats: msgs=%d (+%d) distinct=%d subscribed=%d books=%d wanted=%d cap=%d",
+    log.info("stream stats: msgs=%d (+%d) distinct=%d subscribed=%d books=%d wanted=%d cap=%d%s",
              state.stream_msgs, state.stream_msgs - state.stream_msgs_prev, len(state.stream_seen),
-             len(state.subscribed), len(state.books), len(state.wanted), cfg.books_max)
+             len(state.subscribed), len(state.books), len(state.wanted), cfg.books_max,
+             (" shadow_books=%d shadow_wanted=%d" % (len(state.shadow_books), len(state.shadow_wanted))) if state.screener is not None else "")
     state.stream_msgs_prev = state.stream_msgs
 
 
@@ -700,6 +726,7 @@ async def stream_run(app):
     cfg, state, key = app["cfg"], app["state"], app["key"]
     url = cfg.api_base.replace("https://", "wss://", 1).replace("http://", "ws://", 1) + "/v1/ws/markets"
     state.stream_state, state.subscribed = "starting", set()
+    state.shadow_books.clear()
     try:
         async with ClientSession(timeout=ClientTimeout(total=None, sock_connect=15)) as ws_session, \
                 ws_session.ws_connect(url, headers=sign_headers(cfg.key_id, key, "GET", "/v1/ws/markets"), heartbeat=20) as ws:
@@ -719,6 +746,8 @@ async def stream_run(app):
                 if msg.type == WSMsgType.TEXT:
                     _on_stream_message(app, msg.data)
                     _stream_stats(app)
+                    if state.shadow_dirty:
+                        await _subscribe_new(app, ws)
                 elif msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.CLOSED, WSMsgType.ERROR):
                     log.warning("stream: closed by server (code %s)", ws.close_code)
                     break
@@ -732,6 +761,7 @@ async def stream_run(app):
         state.stream_failures += 1
         state.stream_backoff_until = time.monotonic() + min(cfg.ws_backoff * 2 ** (state.stream_failures - 1), 60.0)
         state.stream_state, state.subscribed = "backoff", set()
+        state.shadow_books.clear()
 
 
 def ensure_stream(app):
@@ -753,6 +783,7 @@ async def stop_stream(app):
             pass
     state.stream_task, state.stream_state = None, "off"
     state.subscribed, state.stream_failures, state.stream_backoff_until = set(), 0, 0.0
+    state.shadow_books.clear()
 
 
 async def reconcile(app):
@@ -836,6 +867,75 @@ async def book_loop(app):
         except Exception as e:
             log.warning("books pass failed: %s", type(e).__name__)
         await asyncio.sleep(backoff or max(0.05, cfg.book_seconds - (time.monotonic() - started)))
+
+
+# ---- shadow screening: the relay screens its own stream books with screen.py and compares the result with the scan's rows.json. Logs counts only; serves nothing yet.
+
+def _shadow_sets(app):
+    """After a screening pass: which markets to subscribe and which stream books to keep."""
+    cfg, state, sc = app["cfg"], app["state"], app["state"].screener
+    state.shadow_wanted = set(sc.subscribe_set()[: cfg.screen_max])
+    state.shadow_keep = {it["slug"] for it in sc.candidates} | sc.need
+    for k in [k for k in state.shadow_books if k not in state.shadow_keep]:
+        del state.shadow_books[k]
+    if any(x not in state.subscribed for x in state.shadow_wanted):
+        state.shadow_dirty = True
+
+
+async def shadow_loop(app):
+    cfg, state, session = app["cfg"], app["state"], app["session"]
+    loop = asyncio.get_running_loop()
+    sc = state.screener = rowlist.Screener(rowlist.screen.get_json, ttl=cfg.screen_ttl)
+    while True:
+        await asyncio.sleep(cfg.screen_seconds)
+        active = state.demand_at is not None and time.monotonic() - state.demand_at <= cfg.demand_seconds
+        if not active or state.stream_state != "ok":
+            continue
+        try:
+            if sc.events_at is None or sc.clock() - sc.events_at >= cfg.events_seconds:
+                t0 = time.monotonic()
+                try:
+                    info = await loop.run_in_executor(None, sc.refresh_events)
+                    log.info("shadow events: events=%d candidates=%d remembered=%d took=%.1fs", info["events"], info["candidates"], info["remembered"], time.monotonic() - t0)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    log.warning("shadow events failed: %s %s", type(e).__name__, getattr(e, "code", ""))
+                    if sc.cfg is None:
+                        continue
+                _shadow_sets(app)
+            t0 = time.monotonic()
+            out = await loop.run_in_executor(None, sc.screen, dict(state.shadow_books))
+            _shadow_sets(app)
+            state.shadow_doc = out["doc"]
+            c = out["counts"]
+            line = ("shadow screen: candidates=%d subscribe=%d keep=%d books=%d checked=%d remembered=%d pending=%d nobook=%d expired=%d rows=%d watching=%d siblings_pending=%d ready=%d"
+                    % (len(sc.candidates), len(state.shadow_wanted), len(state.shadow_keep), len(state.shadow_books), c.get("checked", 0), c.get("remembered", 0),
+                       c.get("pending", 0), c.get("nobook", 0), c.get("expired", 0), c.get("rows", 0), c.get("watching", 0), c.get("siblings_pending", 0), int(out["ready"])))
+            now = time.monotonic()
+            key = (out["ready"], c.get("rows", 0), c.get("watching", 0))
+            if key != state.shadow_log or now - state.shadow_log_at >= 60:
+                state.shadow_log, state.shadow_log_at = key, now
+                log.info("%s took=%.2fs", line, now - t0)
+            if out["ready"] and out["doc"] is not None and now - state.shadow_cmp_at >= cfg.compare_seconds:
+                state.shadow_cmp_at = now
+                try:
+                    async with session.get(cfg.rows_url, headers={"Cache-Control": "no-cache"}) as r:
+                        if r.status != 200:
+                            raise UpstreamError(r.status)
+                        scan = json.loads(await r.text())
+                    cmp = rowlist.compare(out["doc"], scan)
+                    log.info("shadow compare: relay=%d scan=%d both=%d relay_only=%d scan_only=%d fixed_diff=%s floor50_disagree=%d scan_age=%ds",
+                             cmp["relay"], cmp["scan"], cmp["both"], cmp["relay_only"], cmp["scan_only"], cmp["fixed_diff"], cmp["floor50_disagree"],
+                             max(0, int(time.time() - (scan.get("asof") or 0))))
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    log.warning("shadow compare failed: %s", type(e).__name__)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log.warning("shadow pass failed: %s", type(e).__name__)
 
 
 # ---- markets WebSocket probe: learn the stream's message shapes. Read-only; logs counts, timings, field names and types only ----
@@ -1188,13 +1288,19 @@ async def on_startup(app):
         log.error("PM_SECRET could not be loaded: %s", e)
         return
     app["poller"] = asyncio.create_task(poll_loop(app))
+    if cfg.screen_shadow:
+        if rowlist is None:
+            log.error("SCREEN_SHADOW is on but rowlist could not be imported (%s); the shadow run is off", _ROWLIST_ERROR)
+        else:
+            app["shadow"] = asyncio.create_task(shadow_loop(app))
+            log.info("shadow screening is on")
     if cfg.ws_probe:
         app["wsprobe"] = asyncio.create_task(ws_probe(app))
 
 
 async def on_cleanup(app):
     await stop_stream(app)
-    for name in ("poller", "booker", "wsprobe"):
+    for name in ("poller", "booker", "wsprobe", "shadow"):
         task = app.get(name)
         if task:
             task.cancel()

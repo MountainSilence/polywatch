@@ -4,5 +4,5 @@ ENV PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY relay/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY relay/signer.py relay/rowmath.py relay/relay.py ./
+COPY screen.py relay/signer.py relay/rowmath.py relay/rowlist.py relay/relay.py ./
 CMD ["python", "relay.py"]

@@ -837,6 +837,104 @@ class StreamBooksTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotRegex(line, r"\b%s\b" % slug)
 
 
+class ShadowStreamTests(unittest.IsolatedAsyncioTestCase):
+    """The shadow screening's hooks in the stream: its markets are subscribed and their books kept apart from the served books."""
+    start = StreamBooksTests.start
+    asyncTearDown = StreamBooksTests.asyncTearDown
+    book = StreamBooksTests.book
+    PX = staticmethod(StreamBooksTests.PX)
+    books = StreamBooksTests.books
+    push = StreamBooksTests.push
+
+    async def test_shadow_markets_are_subscribed_and_kept_apart_from_the_served_books(self):
+        await self.start()
+        await self.books(["c1", "c2", "c3", "one", "two"])
+        self.assertIsNone(self.state.screener)                     # SCREEN_SHADOW is off by default
+        self.state.shadow_keep = self.state.shadow_wanted = {"s1", "s2"}
+        self.state.shadow_dirty = True
+        await self.push("c1", "0.88")                              # any stream message lets the loop notice
+        for _ in range(200):
+            if {"s1", "s2"} <= set(self.state.shadow_books):
+                break
+            await asyncio.sleep(0.02)
+        self.assertEqual({"s1", "s2"} & {s for sub in self.subs for s in sub["marketSlugs"]}, {"s1", "s2"})
+        self.assertEqual(self.state.shadow_books["s1"]["bids"][0]["px"]["value"], "0.90")
+        self.assertNotIn("s1", self.state.books)                   # served books are untouched
+        body = await self.books(["c1"])
+        self.assertNotIn("s1", body["books"])
+        self.assertFalse(self.state.shadow_dirty)
+
+    async def test_shadow_books_are_dropped_when_the_stream_stops(self):
+        await self.start()
+        await self.books(["c1"])
+        self.state.shadow_keep = self.state.shadow_wanted = {"s1"}
+        self.state.shadow_dirty = True
+        await self.push("c1", "0.88")
+        for _ in range(200):
+            if "s1" in self.state.shadow_books:
+                break
+            await asyncio.sleep(0.02)
+        self.assertIn("s1", self.state.shadow_books)
+        await stop_demand(self)
+        self.assertEqual(self.state.shadow_books, {})
+
+
+class ShadowLoopTests(unittest.IsolatedAsyncioTestCase):
+    """The whole shadow loop with SCREEN_SHADOW=1: events from a fake gateway, books from the fake stream, a row list comes out and is compared with the scan's."""
+    start = StreamBooksTests.start
+    asyncTearDown = StreamBooksTests.asyncTearDown
+    book = StreamBooksTests.book
+    PX = staticmethod(StreamBooksTests.PX)
+    books = StreamBooksTests.books
+
+    async def test_screens_stream_books_and_compares_with_the_scans_list(self):
+        from unittest import mock
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import test_rowlist as trl
+        real_config = relay.rowlist.screen.Config
+        with mock.patch.object(relay.rowlist.screen, "get_json", trl.fake_get_json), \
+                mock.patch.object(relay.rowlist.screen, "Config", lambda **kw: real_config(now=trl.NOW)):
+            await self.start(cands=["c1"], SCREEN_SHADOW="1", SCREEN_SECONDS="0.05", EVENTS_SECONDS="1000", COMPARE_SECONDS="0.1", SCREEN_TTL_SECONDS="1000")
+            with self.assertLogs("relay", level="INFO") as logs:
+                await self.books(["c1"])
+                for _ in range(300):
+                    if any("shadow screen:" in m for m in logs.output) and any("shadow compare" in m for m in logs.output):
+                        break
+                    await asyncio.sleep(0.05)
+            text = "\n".join(logs.output)
+            self.assertIn("shadow events:", text)
+            self.assertIn("shadow screen:", text)
+            self.assertIn("shadow compare", text)                  # (the fake rows url answers with something that is not a row list: counted, not fatal)
+            self.assertIsNotNone(self.state.shadow_doc)
+            self.assertTrue(self.state.screener.candidates)
+            subscribed = {s for sub in self.subs for s in sub["marketSlugs"]}
+            self.assertTrue({it["slug"] for it in self.state.screener.candidates} & subscribed)
+
+
+async def stop_demand(test):
+    for _ in range(300):
+        if test.state.stream_state == "off":
+            return
+        await asyncio.sleep(0.02)
+    test.fail("the stream never stopped")
+
+
+class DockerfileTests(unittest.TestCase):
+    def test_every_module_the_relay_imports_is_copied_into_the_image(self):
+        import re
+        here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        root = os.path.dirname(here)
+        docker = open(os.path.join(here, "Dockerfile"), encoding="utf-8").read()
+        copied = {os.path.basename(x) for line in docker.splitlines() if line.startswith("COPY ") for x in line.split()[1:-1]}
+        local = lambda mod: os.path.exists(os.path.join(here, mod + ".py")) or os.path.exists(os.path.join(root, mod + ".py"))
+        for name in ("relay.py", "rowlist.py"):
+            src = open(os.path.join(here, name), encoding="utf-8").read()
+            for mod in re.findall(r"^\s*(?:import|from)\s+(\w+)", src, re.M):
+                if local(mod):
+                    self.assertIn(mod + ".py", copied, f"{name} imports {mod}, which the Dockerfile does not COPY")
+        self.assertIn("relay.py", copied)
+
+
 class ProbeTests(unittest.TestCase):
     def test_probe_reports_types_not_values(self):
         payload = {"positions": {"secret-slug": {

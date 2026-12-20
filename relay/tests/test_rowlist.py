@@ -1,0 +1,211 @@
+"""Offline tests for rowlist.py (the relay's own screening).
+
+The main check: run the scan on the mock data (dev/mock_scan.py, clock frozen, the extra cases: multi-outcome events and the market floor, a failed sibling lookup, a failed book request,
+every drop reason), then feed the same events and books to the relay's Screener the way the stream would deliver them, and expect the scan's rows.json back, row for row.
+
+Run from the relay/ folder:  python3 -m unittest discover -s tests
+"""
+import copy
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+import urllib.parse as up
+from datetime import datetime, timezone
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+RELAY = os.path.dirname(HERE)
+ROOT = os.path.dirname(RELAY)
+sys.path.insert(0, RELAY)
+
+import rowlist
+import screen
+
+NOW = datetime(2026, 12, 20, 20, 0, tzinfo=timezone.utc)   # the mock scan's frozen clock
+
+
+def _run_mock():
+    tmp = tempfile.mkdtemp()
+    env = dict(os.environ, TZ="America/Los_Angeles", MOCK_NOW="2026-12-20T20:00:00Z", MOCK_EXTRA="1", MOCK_OUT=tmp)
+    for k in ("DIAG", "INCLUDE", "GITHUB_ACTIONS", "HTML_FILE"):
+        env.pop(k, None)
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "dev", "mock_scan.py")], env=env, capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError("the mock scan failed:\n" + r.stdout[-1500:] + r.stderr[-1500:])
+    def load(n):
+        with open(os.path.join(tmp, n), encoding="utf-8") as f:
+            return json.load(f)
+    return load("events.json"), load("books.json"), load("rows.json"), load("candidates.json")
+
+
+EVENTS, BOOKS, SCAN_ROWS, SCAN_CANDS = _run_mock()
+
+
+def fake_get_json(url, timeout=0):
+    return {"events": copy.deepcopy(EVENTS) if dict(up.parse_qsl(up.urlsplit(url).query)).get("offset") == "0" else []}
+
+
+def stream_books():
+    """What the stream would hold: each slug's marketData."""
+    return {slug: (b.get("marketData") or b) for slug, b in BOOKS.items()}
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+def make(clock=None, **kw):
+    s = rowlist.Screener(fake_get_json, clock=clock or Clock(), book_wait=kw.pop("book_wait", 0.0), **kw)
+    s.refresh_events(NOW)
+    return s
+
+
+class SameAsScan(unittest.TestCase):
+    def test_rows_equal_the_scans_rows_json(self):
+        s = make()
+        out = s.screen(stream_books(), NOW)
+        self.assertEqual(out["doc"]["rows"], SCAN_ROWS["rows"])
+        self.assertEqual(out["doc"]["v"], 1)
+        self.assertEqual(out["doc"]["asof"], NOW.timestamp())
+
+    def test_candidate_slugs_and_ends_equal_the_scans_candidates_json(self):
+        s = make()
+        out = s.screen(stream_books(), NOW)
+        self.assertEqual([r["slug"] for r in out["doc"]["rows"]], SCAN_CANDS["slugs"])
+        self.assertEqual({r["slug"]: r["end"] for r in out["doc"]["rows"]}, SCAN_CANDS["ends"])
+
+    def test_the_scans_own_comparison_finds_no_difference(self):
+        s = make()
+        c = rowlist.compare(s.screen(stream_books(), NOW)["doc"], SCAN_ROWS)
+        self.assertEqual((c["relay_only"], c["scan_only"], c["fixed_diff"], c["floor50_disagree"]), (0, 0, {}, 0))
+        self.assertEqual(c["relay"], c["both"])
+
+    def test_events_fetch_failure_keeps_the_previous_list(self):
+        s = make()
+        n = len(s.candidates)
+        s.get_json = lambda url, timeout=0: (_ for _ in ()).throw(OSError("down"))
+        with self.assertRaises(OSError):
+            s.refresh_events(NOW)
+        self.assertEqual(len(s.candidates), n)
+        self.assertEqual(s.screen(stream_books(), NOW)["doc"]["rows"], SCAN_ROWS["rows"])
+
+
+class Readiness(unittest.TestCase):
+    def test_a_missing_book_is_pending_until_it_is_given_up_on(self):
+        clock = Clock()
+        s = make(clock, book_wait=30.0)
+        s.subscribe_set()
+        books = stream_books()
+        base = s.screen(books, NOW)["counts"]       # the mock already has one candidate whose book request fails
+        slug = SCAN_ROWS["rows"][0]["slug"]
+        del books[slug]
+        out = s.screen(books, NOW)
+        self.assertFalse(out["ready"])
+        self.assertEqual(out["counts"]["pending"], base.get("pending", 0) + 1)
+        clock.t += 31
+        out = s.screen(books, NOW)
+        self.assertEqual(out["counts"].get("pending", 0), 0)
+        self.assertEqual(out["counts"]["nobook"], base.get("pending", 0) + base.get("nobook", 0) + 1)
+        self.assertNotIn(slug, [r["slug"] for r in out["doc"]["rows"]])
+
+    def test_siblings_without_books_are_asked_for_then_given_up_on(self):
+        clock = Clock()
+        s = make(clock, book_wait=30.0)
+        s.subscribe_set()
+        books = stream_books()
+        siblings = {m["slug"] for e in EVENTS for m in e.get("markets", [])} - {it["slug"] for it in s.candidates}
+        gone = sorted(siblings & set(books))
+        self.assertTrue(gone, "the mock needs a sibling market that is not a candidate")
+        for g in gone:
+            del books[g]
+        out = s.screen(books, NOW)
+        self.assertFalse(out["ready"])
+        self.assertTrue(set(s.subscribe_set()) & set(gone))      # the relay would subscribe to them
+        clock.t += 31
+        self.assertTrue(s.screen(books, NOW)["ready"])
+
+
+class Memory(unittest.TestCase):
+    def test_hard_drops_are_remembered_and_rows_never(self):
+        s = make()
+        out = s.screen(stream_books(), NOW)
+        row_slugs = {r["slug"] for r in out["doc"]["rows"]}
+        self.assertTrue(s.memory, "the mock has done / never-traded / one-sided books")
+        self.assertFalse(set(s.memory) & row_slugs)
+        self.assertTrue({r for r, _, _ in s.memory.values()} <= set(rowlist.HARD))
+        sub = set(s.subscribe_set())
+        self.assertFalse(sub & set(s.memory))
+        self.assertTrue(row_slugs <= sub)
+
+    def test_a_remembered_market_is_not_checked_again_and_the_list_is_the_same(self):
+        s = make()
+        first = s.screen(stream_books(), NOW)
+        second = s.screen(stream_books(), NOW)
+        self.assertEqual(first["doc"]["rows"], second["doc"]["rows"])
+        self.assertEqual(second["counts"]["remembered"], len(s.memory))
+        self.assertLess(second["counts"]["checked"], first["counts"]["checked"])
+
+    def test_the_memory_expires(self):
+        clock = Clock()
+        s = make(clock, ttl=100.0)
+        s.screen(stream_books(), NOW)
+        remembered = set(s.memory)
+        clock.t += 101
+        self.assertTrue(remembered <= set(s.subscribe_set()))
+
+    def test_a_changed_listing_quote_ends_the_memory(self):
+        s = make()
+        s.screen(stream_books(), NOW)
+        slug = next(iter(s.memory))
+        self.assertNotIn(slug, s.subscribe_set())
+        s.raw[slug]["market"]["bestBidQuote"] = {"value": "0.5"}
+        self.assertIn(slug, s.subscribe_set())
+
+    def test_a_market_that_became_a_row_is_forgotten(self):
+        s = make()
+        s.screen(stream_books(), NOW)
+        slug = next(iter(s.memory))
+        s.memory[slug] = ("done (best return under 1%)", s.clock() - 10_000, s.memory[slug][2])   # expired
+        books = stream_books()
+        books[slug] = stream_books()[SCAN_ROWS["rows"][0]["slug"]]    # a book that qualifies
+        out = s.screen(books, NOW)
+        self.assertIn(slug, [r["slug"] for r in out["doc"]["rows"]])
+        self.assertNotIn(slug, s.memory)
+
+    def test_candidates_that_left_the_list_leave_the_memory(self):
+        s = make()
+        s.screen(stream_books(), NOW)
+        s.memory["not-a-market"] = ("never traded", s.clock(), (None, None))
+        s.refresh_events(NOW)
+        self.assertNotIn("not-a-market", s.memory)
+
+
+class Compare(unittest.TestCase):
+    def test_counts(self):
+        a = copy.deepcopy(SCAN_ROWS)
+        b = copy.deepcopy(SCAN_ROWS)
+        b["rows"] = b["rows"][1:]
+        a["rows"][1]["side"] = "NO" if a["rows"][1]["side"] == "YES" else "YES"
+        c = rowlist.compare(a, b)
+        self.assertEqual(c["relay_only"], 1)
+        self.assertEqual(c["scan_only"], 0)
+        self.assertEqual(c["fixed_diff"], {"side": 1})
+
+    def test_market_open_interest_within_five_percent_is_equal(self):
+        a = copy.deepcopy(SCAN_ROWS)
+        b = copy.deepcopy(SCAN_ROWS)
+        r = next(x for x in a["rows"] if x["mo"])
+        r["mo"] = r["mo"] * 1.03
+        self.assertEqual(rowlist.compare(a, b)["fixed_diff"], {})
+        r["mo"] = r["mo"] * 1.5
+        self.assertEqual(rowlist.compare(a, b)["fixed_diff"], {"mo": 1})
+
+
+if __name__ == "__main__":
+    unittest.main()

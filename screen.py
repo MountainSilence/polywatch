@@ -382,44 +382,44 @@ def _diag_print(drec):
     for r in [r for r in drec if r["kept"] and (r["qstate"] == "none" or r["pred_done"])][:15]:
         print(f"DIAGQ   would-be loss | {r['cls']} | {r['ev']} | quotes={r['qstate']} pred_done={r['pred_done']} buy={r['pred_buy']} | book: {r['label']}", flush=True)
 
-def finish(results, events, cfg, tally, oi_source, started, candidates=(), drec=()):
-    """Everything after the book stage: order the rows, add the whole-market open interest (siblings from `oi_source`), apply the market floor, split off the Watching rows, print the log. Takes the rows `check_book` kept, so it does not care where the books came from. Returns (qualifying rows, Watching rows, open interest by slug)."""
+def finish(results, events, cfg, tally, oi_source, started, candidates=(), drec=(), say=print):
+    """Everything after the book stage: order the rows, add the whole-market open interest (siblings from `oi_source`), apply the market floor, split off the Watching rows, print the log. Takes the rows `check_book` kept, so it does not care where the books came from. Returns (qualifying rows, Watching rows, open interest by slug). `say` prints the log (the relay passes a function that discards it)."""
     # diagnostic: what the one-sided/empty drops look like
     _c = Counter(k for k, *_ in tally.onesided)
     _in_band = [x for x in tally.onesided if x[3] is not None and ((x[0] == "offers only" and 0.75 <= x[3] <= 0.99) or (x[0] == "bids only" and 0.01 <= x[3] <= 0.25))]  # the side we'd buy must be the side that exists
     _pay = [x for x in _in_band if x[4] >= MIN_PROFIT]
-    print(f"One-sided drops: {dict(_c)} | with a price in band: {len(_in_band)} | of those, buy side pays >= ${MIN_PROFIT}: {len(_pay)}", flush=True)
+    say(f"One-sided drops: {dict(_c)} | with a price in band: {len(_in_band)} | of those, buy side pays >= ${MIN_PROFIT}: {len(_pay)}", flush=True)
     for k, e, o, rf, pr, oi in sorted(_pay, key=lambda x: -x[4])[:25]:
-        print(f"  OS {k} | {e[:60]} | {(o or '')[:30]} | ref {rf:.2f} | pays ${pr:,.0f} | OI ${oi:,.0f}", flush=True)
+        say(f"  OS {k} | {e[:60]} | {(o or '')[:30]} | ref {rf:.2f} | pays ${pr:,.0f} | OI ${oi:,.0f}", flush=True)
 
     order_results(results)
-    print(f"Found {len(results)} markets within {cfg.days_ahead} days. Book drops: {dict(tally.book_drop)} | total {time.monotonic() - started:.0f}s", flush=True)
+    say(f"Found {len(results)} markets within {cfg.days_ahead} days. Book drops: {dict(tally.book_drop)} | total {time.monotonic() - started:.0f}s", flush=True)
     oi_of = add_market_oi(results, events, oi_source)
     n_before = len(results)
     # keep a row when M is big enough, or when the sibling lookups failed and M is unknown
     results = [r for r in results if r["mkt_oi"] >= MIN_MARKET_OI or (r["ev_n"] > 1 and r["ev_oi"] is None)]
     _nom = [r for r in results if not (r["ev_n"] > 1 and r["ev_oi"] is not None)]  # diagnostic: rows that show no M, and why
-    print(f"No-M rows: {len(_nom)} of {len(results)} | single live outcome: {sum(1 for r in _nom if r['ev_n'] <= 1)} | lookup failed: {sum(1 for r in _nom if r['ev_n'] > 1)}", flush=True)
+    say(f"No-M rows: {len(_nom)} of {len(results)} | single live outcome: {sum(1 for r in _nom if r['ev_n'] <= 1)} | lookup failed: {sum(1 for r in _nom if r['ev_n'] > 1)}", flush=True)
     for r in _nom[:25]:
         ev0 = next((e for e in events if e.get("slug") == r["eslug"]), {})
         sts = [(x.get("slug", "?")[-14:], bool(x.get("closed")), bool(x.get("hidden")), x.get("active")) for x in (ev0.get("markets") or [])]
-        print(f"  NOM {r['ev'][:55]} | {r['opt'][:28]} | ev_n={r['ev_n']} ev_oi={r['ev_oi']} | listed markets={len(sts)} {sts[:6]}", flush=True)
-    print(f"Market open interest under ${MIN_MARKET_OI:,}: hid {n_before - len(results)} of {n_before}", flush=True)
+        say(f"  NOM {r['ev'][:55]} | {r['opt'][:28]} | ev_n={r['ev_n']} ev_oi={r['ev_oi']} | listed markets={len(sts)} {sts[:6]}", flush=True)
+    say(f"Market open interest under ${MIN_MARKET_OI:,}: hid {n_before - len(results)} of {n_before}", flush=True)
     near = [r for r in results if r["near"]]  # Watching list: in the price band, books too thin for the minimum right now
     results = [r for r in results if not r["near"]]
-    print(f"Watching {len(near)} outcomes whose books are too thin right now; {len(results)} qualify", flush=True)
+    say(f"Watching {len(near)} outcomes whose books are too thin right now; {len(results)} qualify", flush=True)
     if os.environ.get("DIAG"): _diag_print(drec)
     if os.environ.get("DIAG"):  # diag-include workflow only
-        print(f"DIAG include={sorted(cfg.include)} | candidates by class: {dict(Counter(c['cls'] or 'core' for c in candidates))}", flush=True)
+        say(f"DIAG include={sorted(cfg.include)} | candidates by class: {dict(Counter(c['cls'] or 'core' for c in candidates))}", flush=True)
         for cl in ("core", "short"):
             q = [r for r in results if (r["cls"] or "core") == cl]; w = [r for r in near if (r["cls"] or "core") == cl]
-            print(f"DIAG {cl}: qualifying {len(q)} | watching {len(w)} | qualifying by category {dict(Counter(r['tag'] for r in q).most_common(8))}", flush=True)
+            say(f"DIAG {cl}: qualifying {len(q)} | watching {len(w)} | qualifying by category {dict(Counter(r['tag'] for r in q).most_common(8))}", flush=True)
             for r in sorted(q, key=lambda r: r["best_cost"])[:15]:
                 hrs = (r["end_dt"] - cfg.now).total_seconds() / 3600
-                print(f"DIAG   {cl} | {r['ev'][:55]} | {(r['opt'] or '')[:24]} | {r['side']} {r['prob']:.0%} | ret {1/r['best_cost']-1:.1%} | whole-book ${r['cap_profit']:,.0f} | M ${r['mkt_oi']:,.0f} | ends in {hrs:.1f}h", flush=True)
+                say(f"DIAG   {cl} | {r['ev'][:55]} | {(r['opt'] or '')[:24]} | {r['side']} {r['prob']:.0%} | ret {1/r['best_cost']-1:.1%} | whole-book ${r['cap_profit']:,.0f} | M ${r['mkt_oi']:,.0f} | ends in {hrs:.1f}h", flush=True)
             for r in sorted(q, key=lambda r: r["best_cost"])[:3]:
-                if cl != "core": print(f"DIAG   dates {cl} | {r['ev'][:40]} | {r['dates']}", flush=True)
-    print(f"Open interest looked up for {len(oi_of)} outcomes | total {time.monotonic() - started:.0f}s", flush=True)
+                if cl != "core": say(f"DIAG   dates {cl} | {r['ev'][:40]} | {r['dates']}", flush=True)
+    say(f"Open interest looked up for {len(oi_of)} outcomes | total {time.monotonic() - started:.0f}s", flush=True)
     return results, near, oi_of
 
 def run(get_json=get_json, cfg=None):
