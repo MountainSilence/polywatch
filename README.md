@@ -3,6 +3,8 @@
 Polymarket US watchlist: `polymarket_scan_v2.py` calls `screen.py` (which markets are candidates and how each row's numbers are worked out; no page, no files, so the relay can share it later), then writes one static HTML page, `rows.json` and `candidates.json` that GitHub Actions publishes to GitHub Pages
 (https://mountainsilence.github.io/polywatch/). The page also refreshes the order books itself in the browser every 30 seconds.
 
+The private relay service (Railway; holds the Polymarket key, serves positions and per-row numbers) is in `relay/`; see `relay/README.md`.
+
 The full handbook (working agreements, filter rules, design decisions, gotchas, open items) lives in the claude.ai Project "Polymarket" as `polywatch-handbook.md`. Read that first.
 
 ## Develop / test (no network needed)
@@ -11,6 +13,7 @@ TZ=America/Los_Angeles python3 dev/mock_scan.py   # runs the real scan on mock d
 python3 dev/golden_test.py                        # the screening's output on mock data must match dev/golden/ (--update after a MEANT change; needs no browser)
 python3 dev/browser_test.py                       # headless-browser check of the live-refresh JS (pip install playwright; playwright install chromium)
 python3 dev/held_test.py                          # held-positions feature on mock data (fake relay responses; run mock_scan.py first)
+(cd relay && python3 -m unittest discover -s tests)    # the relay's tests (needs aiohttp and cryptography)
 python3 dev/mockup.py dev/mockups/*.json          # rendered phone-size mockups (430px, 2x) -> dev/out/mockups/*.png; --rows lists mock rows, --baseline renders the page as is
 ```
 Saved design variants live in `dev/mockups/` (JSON: css + js + marks); see the docstring in `dev/mockup.py`.

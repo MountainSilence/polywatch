@@ -1,6 +1,7 @@
 name: scan
 on:
   push:
+    paths-ignore: ["relay/**"]  # the relay deploys itself (Railway); a push that only touches it needs no scan
   schedule:
     - cron: "3-58/5 * * * *"
   workflow_dispatch:

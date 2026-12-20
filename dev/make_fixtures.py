@@ -2,11 +2,10 @@
 
 The expected numbers come from the SCAN's own Python (walk_ladder / cost, imported from screen.py), with the ladder built the way
 check_book builds it. The relay's rowmath.py and the page's JavaScript summarize() must both reproduce them (dev/rows_parity_test.py runs the page's
-JS against this file; the relay's tests run rowmath.py against its copy at polywatch-relay/tests/fixtures/rows.json).
+JS against this file; the relay's tests (relay/tests) run rowmath.py against it too: there is only this one copy).
 
 Usage (repo root):  python3 dev/make_fixtures.py            # rewrite dev/fixtures/rows.json
                     python3 dev/make_fixtures.py --check    # fail if the file on disk differs from a fresh build
-After a change, copy dev/fixtures/rows.json to polywatch-relay/tests/fixtures/rows.json.
 """
 import json, os, random, sys
 
