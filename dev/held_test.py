@@ -176,6 +176,14 @@ with sync_playwright() as p:
     check("an unknown floor is ignored (stays 50)", "floor" not in pg.locator("#live").inner_text() and ("c1", "$50") in lines(pg)); ctx.close()
     ctx, pg, seen, errs = run(br, "ok", query="?floor=10")
     check("floor 10 also works without the relay (direct fetching)", ("c1", "$10") in lines(pg) and "$10 floor" in pg.locator("#live").inner_text()); ctx.close()
+    for fl, want in ((5, ("$5", "$10", "$20")), (20, ("$20", "$50", "$100"))):
+        ctx, pg, seen, errs = run(br, "books", query=f"?floor={fl}"); ls = lines(pg)
+        check(f"floor {fl}: the lines are {' / '.join(want)} (three consecutive sizes), header says so", {w for c, w in ls if c in ("c1", "c2", "c3")} <= set(want) and ("c1", want[0]) in ls and f"${fl} floor" in pg.locator("#live").inner_text(), (ls[:6], pg.locator("#live").inner_text())); ctx.close()
+    ctx, pg, seen, errs = run(br, "ok", query="?floor=5")
+    check("floor 5 also works without the relay (direct fetching)", ("c1", "$5") in lines(pg)); ctx.close()
+    for bad in ("100", "200", "25", "0"):
+        ctx, pg, seen, errs = run(br, "books", query=f"?floor={bad}")
+        check(f"floor {bad} is ignored (needs three lines; stays 50)", "floor" not in pg.locator("#live").inner_text() and ("c1", "$50") in lines(pg)); ctx.close()
     # --- a public token: rows only, positions are never requested ---
     ctx, pg, seen, errs = run(br, "books-public")
     check("public token: rows come from the relay, /positions is never requested, nothing about positions is shown", "auth" not in seen and not seen.get("gw") and pg.locator("details.hd2").count() == 0 and pg.locator(".hp").count() == 0 and "unavailable" not in pg.locator("#held").inner_text(), (seen.get("auth"), pg.locator("#held").inner_text()))

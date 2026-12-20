@@ -12,7 +12,7 @@ import json, os, random, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 OUTFILE = os.path.join(HERE, "fixtures", "rows.json")
-TIERS = [10, 20, 50, 100, 200]
+TIERS = [5, 10, 20, 50, 100, 200]
 CAP = 0.99
 ND = 6
 
