@@ -50,7 +50,7 @@ def run(br, serve, seconds=60):
         if "ago" in pg.evaluate("()=>document.getElementById('live').textContent"): break
     seen["gw"].clear(); seen["rows"] = 0
     for _ in range(seconds): pg.clock.run_for(1000); pg.wait_for_timeout(100)
-    seen["label"] = pg.evaluate("()=>document.getElementById('rel').textContent")
+    seen["label"] = pg.evaluate("()=>document.getElementById('live').textContent")
     ctx.close()
     return seen
 
@@ -66,7 +66,7 @@ with sync_playwright() as p:
     check("relay serves 3 rows, the rest are direct: the relay is still asked about every 5 s (about 12 times a minute)", 10 <= s["rows"] <= 13, s["rows"])
     check("each direct row is fetched about every 25-30 s (2 or 3 times a minute), not every cycle", all(2 <= cnt[k] <= 3 for k in direct), cnt)
     check("rows the relay serves are never fetched directly", all(cnt[k] == 0 for k in served), cnt)
-    check("the header says relay+direct", s["label"].startswith("relay+direct"), s["label"])
+    check("the header says relay+direct", "relay+direct" in s["label"], s["label"])
 
     s = run(br, None)
     cnt = {k: s["gw"].count(k) for k in slugs}

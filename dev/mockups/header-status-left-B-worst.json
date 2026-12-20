@@ -1,0 +1,7 @@
+{
+ "name": "header-status-left-B-worst",
+ "description": "Same, worst case: refresh failures added",
+ "css": "#live{flex:1;margin-left:6px;overflow:hidden;text-overflow:ellipsis}#rel{display:none}",
+ "js": "(marks)=>{const L=document.getElementById('live'),R=document.getElementById('rel');const go=()=>{L.textContent=\"live \\u00b7 12s ago \\u00b7 relay+direct \\u00b7 3 failed \\u00b7 rows.json\";R.textContent='';};go();setInterval(go,50);}",
+ "height": 150
+}

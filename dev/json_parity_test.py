@@ -53,7 +53,7 @@ def check(name, cond, extra=""):
 with sync_playwright() as p:
     br = p.chromium.launch()
     ch, ph, eh = load(br, "html"); a = ph.evaluate(CANON); ch.close()
-    cj, pj, ej = load(br, "json"); b = pj.evaluate(CANON); note = pj.evaluate("()=>document.getElementById('rel').textContent")
+    cj, pj, ej = load(br, "json"); b = pj.evaluate(CANON); note = pj.evaluate("()=>document.getElementById('live').textContent")
     check("json page: no page errors", not ej, ej); check("html page: no page errors", not eh, eh)
     check("json page says where its rows came from", "rows.json" in note and "rows.json failed" not in note, note)
     for k in a:
@@ -89,15 +89,15 @@ with sync_playwright() as p:
     pg.route(SITE + "rows.json*", lambda r: r.fulfill(status=404, body=""))
     pg.route(SITE + "?*", lambda r: r.fulfill(status=200, content_type="text/html", body=PAGE))
     pg.goto(SITE + "?src=json"); pg.wait_for_function("document.getElementById('live').textContent.includes('ago')", timeout=15000)
-    n = pg.evaluate("()=>document.querySelectorAll('.rw[data-s]').length"); note = pg.evaluate("()=>document.getElementById('rel').textContent")
+    n = pg.evaluate("()=>document.querySelectorAll('.rw[data-s]').length"); note = pg.evaluate("()=>document.getElementById('live').textContent")
     check("rows.json missing: the scan's own rows stay and the header says so", n > 0 and "rows.json failed" in note, (n, note))
     # the choice is remembered, ?src=html goes back
     pg.goto(SITE + "?x=1"); pg.wait_for_function("document.documentElement.classList.contains('built')")
-    try: pg.wait_for_function("document.getElementById('rel').textContent.includes('rows.json')", timeout=5000)
+    try: pg.wait_for_function("document.getElementById('live').textContent.includes('rows.json')", timeout=5000)
     except Exception: pass
-    check("the JSON source is remembered on this device (no ?src= next time)", "rows.json" in pg.evaluate("()=>document.getElementById('rel').textContent"))
+    check("the JSON source is remembered on this device (no ?src= next time)", "rows.json" in pg.evaluate("()=>document.getElementById('live').textContent"))
     pg.goto(SITE + "?src=html"); pg.wait_for_function("document.getElementById('live').textContent.includes('ago')", timeout=15000)
-    check("?src=html goes back to the scan's own rows", "rows.json" not in pg.evaluate("()=>document.getElementById('rel').textContent"))
+    check("?src=html goes back to the scan's own rows", "rows.json" not in pg.evaluate("()=>document.getElementById('live').textContent"))
     ctx.close(); br.close()
 
 print("ALL PASS" if not fails else "FAILED: " + "; ".join(fails)); sys.exit(1 if fails else 0)

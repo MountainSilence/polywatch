@@ -36,6 +36,10 @@ OI.update({'m9':'6000','m10':'6000','m11':'3000'})
 EV += [ev(9,"Atalanta BC vs. SSC Napoli","Tie (Reg. Time)",.23,.24,h(20),5000,5000,cat="sports",evx={"startTime":iso(h(9))}),
        ev(10,"Torino FC vs. Cagliari Calcio","Cagliari Calcio (Reg. Time)",.23,.24,h(20),5000,5000,cat="sports",evx={"startTime":iso(h(13))}),
        ev(11,"BTC Up or Down Hourly","Dec 20, 1:00AM - 2:00AM",.80,.82,h(2),3000,3000,cat="crypto",evx={"tags":["up-or-down"]})]
+# beyond the 2-day window for sports and short-cycle (the main list keeps 7 days): these two must never reach the page
+OI.update({'m12':'6000','m13':'3000'})
+EV += [ev(12,"Season Winner Far Out","Team Z",.23,.24,h(72),5000,5000,cat="sports",evx={"startTime":iso(h(70))}),
+       ev(13,"BTC price at 5 PM ET on a day 3 days out","Above 90k",.80,.82,h(72),3000,3000,cat="crypto",evx={"tags":["up-or-down"]})]
 BOOKS["m4"]["marketData"]["offers"]=[{"px":amt(.83),"qty":"400"},{"px":amt(.97),"qty":"90000"}]
 BOOKS["m4"]["marketData"]["bids"]=[{"px":amt(.82),"qty":"3000"}]
 class R(io.BytesIO): headers={"Content-Encoding":"gzip"}

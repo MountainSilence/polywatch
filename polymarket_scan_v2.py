@@ -35,6 +35,9 @@ HEADERS = {"User-Agent": "polymarket-us-scanner/1.0", "Accept-Encoding": "gzip"}
 FULL = "--full" in sys.argv  # download every event, to check the date filter isn't losing anything
 now = datetime.now(timezone.utc)
 cutoff = now + timedelta(days=DAYS_AHEAD)
+# Sports and short-cycle markets get a shorter window than the main list (Rob, 2026-12-20): end of the game day (the end date) within 2 days
+CLASS_DAYS = {"sports": 2, "short": 2}
+cutoff_by = {c: min(cutoff, now + timedelta(days=d)) for c, d in CLASS_DAYS.items()}
 print(f"Fetching Polymarket US events ({DAYS_AHEAD}d)...", flush=True)
 
 gate, next_slot = threading.Lock(), [0.0]
@@ -158,9 +161,10 @@ for ev in events:
         ends = [d for d in (parse_dt(m.get("endDate")), parse_dt(ev.get("endDate"))) if d and d >= now]
         if not ends: drop[dk("no future endDate")] += 1; continue
         end_dt = min(ends)
-        if end_dt > cutoff: drop[dk("endDate beyond window")] += 1; continue
+        cut = cutoff_by.get(cls, cutoff)
+        if end_dt > cut: drop[dk("endDate beyond window")] += 1; continue
         own = own_deadline(m)
-        if own and own > cutoff: drop[dk("this outcome's own date beyond window")] += 1; continue
+        if own and own > cut: drop[dk("this outcome's own date beyond window")] += 1; continue
         base_q = m.get("question") or m.get("title") or ev.get("title") or slug
         opt = get_outcome(m, ev.get("title"), base_q)
         qb, qa = num(m.get("bestBidQuote")), num(m.get("bestAskQuote"))
@@ -462,7 +466,7 @@ body{margin:0;background:#0b0f19;color:#f1f5f9;font-family:-apple-system,system-
 header{display:flex;align-items:center;gap:6px;padding:12px 10px 8px}
 h1{margin:0;font-size:18px;display:flex;align-items:center;gap:7px}
 h1 svg{width:24px;height:24px;flex:none;border-radius:6px}
-#live{flex:1;margin-left:6px}  /* the live/age text sits left-justified right after the clock, so its changing width never moves anything; relay status stays at the right, by the floor button */
+#live{flex:1;margin-left:6px;min-width:0;overflow:hidden;text-overflow:ellipsis}  /* one dot-separated status line (live age, relay, rows source) left-justified right after the title; only the floor button sits at the right */
 .cols{width:142px;display:flex;justify-content:space-between;box-sizing:border-box;padding-left:14px;font-size:10px;font-weight:700;color:#94a3b8}
 h2{margin:0;height:26px;line-height:26px;padding:0 10px;background:#2f3a4d;font-size:12px;font-weight:500;color:#cbd5e1}
 p{padding:0 10px}
@@ -906,11 +910,9 @@ async function cycle(){
 }
 function stamp(){
   const el=$('live');if(!el)return;
-  const rl=$('rel');
   if(!last){el.textContent='live · loading';return}
-  el.textContent='live · '+Math.round((Date.now()-last)/1000)+'s ago';
-  if(rl)rl.textContent=[nrel?(ndir?'relay+direct':'relay'):'',SRC==='json'?srcNote:'',fails?fails+' failed':''].filter(Boolean).join(' · ');
-  el.className=rl.className='livestamp'+(fails>total*0.2?' bad':'');
+  el.textContent=['live · '+Math.round((Date.now()-last)/1000)+'s ago',nrel?(ndir?'relay+direct':'relay'):'',SRC==='json'?srcNote:''].filter(Boolean).join(' · ');
+  el.className='livestamp'+(fails>total*0.2?' bad':'');
 }
 // the floor button (right of the live stamp) opens a row of the six sizes; picking one saves it on this device and reloads the page in that view
 {const hd=document.querySelector('header'),fb=document.createElement('button'),fz=n=>n>=1000?(n/1000)+'K':''+n;
@@ -936,7 +938,7 @@ reload_js = ("<script>const born=Date.now(),go=()=>{const q=new URLSearchParams(
              "setInterval(go,120000);document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-born>60000)go()})</script>"
              if ON_GITHUB else "")
 page = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><link rel='apple-touch-icon' href='apple-touch-icon.png'><link rel='icon' type='image/png' sizes='32x32' href='favicon-32.png'><meta name='apple-mobile-web-app-title' content='Polywatch'><title>Polywatch · {clock(now.astimezone())}</title><script>try{{var q=new URLSearchParams(location.search).get('src'),s=q||localStorage.getItem('pw_src');if(s==='json')document.documentElement.className='jsrc'}}catch(e){{}}</script><style>{css}</style></head><body><div class='wrap'>"
-        f"<header><h1><svg viewBox='0 0 32 32' aria-hidden='true'><rect width='32' height='32' fill='#0f1626'/><circle cx='16' cy='16' r='10.2' fill='none' stroke='#2a3a55' stroke-width='3.2'/><circle cx='16' cy='16' r='10.2' fill='none' stroke='#bef264' stroke-width='3.2' stroke-linecap='round' stroke-dasharray='57.7 64.1' transform='rotate(-90 16 16)'/><path d='M18.8 12.9L13.2 19.1' stroke='#fff' stroke-width='1.4'/><circle cx='13.9' cy='13.9' r='1.1' fill='none' stroke='#fff' stroke-width='1.1'/><circle cx='18.1' cy='18.1' r='1.1' fill='none' stroke='#fff' stroke-width='1.1'/></svg>Polywatch</h1><span id='live' class='livestamp'></span><span id='rel' class='livestamp'></span></header><div id='held'></div>"
+        f"<header><h1><svg viewBox='0 0 32 32' aria-hidden='true'><rect width='32' height='32' fill='#0f1626'/><circle cx='16' cy='16' r='10.2' fill='none' stroke='#2a3a55' stroke-width='3.2'/><circle cx='16' cy='16' r='10.2' fill='none' stroke='#bef264' stroke-width='3.2' stroke-linecap='round' stroke-dasharray='57.7 64.1' transform='rotate(-90 16 16)'/><path d='M18.8 12.9L13.2 19.1' stroke='#fff' stroke-width='1.4'/><circle cx='13.9' cy='13.9' r='1.1' fill='none' stroke='#fff' stroke-width='1.1'/><circle cx='18.1' cy='18.1' r='1.1' fill='none' stroke='#fff' stroke-width='1.1'/></svg>Polywatch</h1><span id='live' class='livestamp'></span></header><div id='held'></div>"
         # the view strip sits under the positions bar (and its list); one view shows at a time, each its own container so day bars, sub-bars and drawers never mix
         f"<div class='vs' id='vs'>{''.join(f'<button type=button data-v={k}' + (' class=on' if k == 'main' else '') + f'>{lb}<small id=n-{k}>{n_by[k]}</small></button>' for k, lb, _ in VIEWS)}</div>"
         f"{''.join(f'<div class=vw data-v={k}' + ('' if k == 'main' else ' hidden') + '>' + ''.join(body_by[k]) + '</div>' for k, _, _ in VIEWS)}"
