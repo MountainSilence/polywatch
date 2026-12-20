@@ -63,14 +63,27 @@ def lab(e):
     s = e - time.time(); return "ended" if s <= 0 else "<1h" if s < 3600 else f"{round(s / 3600)}h" if s < 48 * 3600 else f"{round(s / 86400)}d"
 def order_check(pg, what):
     """The held list is ordered by end time (to the minute, :59 snapped forward; soonest first), then least money to win; each name ends with its time left."""
-    rows = pg.evaluate("()=>[...document.querySelectorAll('.hv2 .hr')].map(r=>({name:r.querySelector('.nm').textContent,tl:(r.querySelector('.nm .tl')||{}).textContent||'',tlnext:!!r.querySelector('.nm .nw .tg + .tl')}))")
+    rows = pg.evaluate("()=>[...document.querySelectorAll('.hv2 .hr')].map(r=>({name:r.querySelector('.nm').textContent,tl:(r.querySelector('.nm .tl')||{}).textContent||'',last:r.querySelector('.nm').lastElementChild===r.querySelector('.nm .tl'),tlr:r.querySelector('.nm .tl')?r.querySelector('.nm .tl').getBoundingClientRect().right:0,nmr:r.querySelector('.nm').getBoundingClientRect().right}))")
     page_e = pg.evaluate("()=>Object.fromEntries([...document.querySelectorAll('.rw[data-s]')].map(r=>[r.dataset.s,+r.dataset.e]))")
     got = [next(v for k, v in NAMES.items() if r["name"].startswith(k)) for r in rows]
     end = {k: page_e.get(k) or OFF_END.get(k) for k in got}
     gk = lambda e: e // 60 + (1 if time.localtime(e).tm_min == 59 else 0)
     want = sorted(got, key=lambda k: (gk(end[k]), WIN[k]))
     check(f"{what}: sorted by end time, then least money to win (risk is not a sort key)", got == want, (got, want))
-    check(f"{what}: time left sits right after the chip and matches the end time", all(r["tlnext"] and r["tl"] == lab(end[k]) for r, k in zip(rows, got)), [(r["tl"], lab(end[k])) for r, k in zip(rows, got)])
+    check(f"{what}: time left matches the end time and is right-aligned at the end of the name column", all(r["last"] and r["tl"] == lab(end[k]) and abs(r["tlr"] - r["nmr"]) < 1.5 for r, k in zip(rows, got)), [(r["tl"], lab(end[k]), r["tlr"], r["nmr"]) for r, k in zip(rows, got)])
+    seq = pg.evaluate("()=>[...document.querySelectorAll('.hv2 > .hr, .hv2 > .dv')].map(r=>r.classList.contains('dv')?{dv:r.textContent,r:r.querySelector('span').getBoundingClientRect().right,line:getComputedStyle(r,'::before').left+'|'+getComputedStyle(r,'::before').right}:{name:r.querySelector('.nm').textContent})")
+    def day(e):
+        t = time.localtime(e + (60 if time.localtime(e).tm_min == 59 else 0)); n = time.localtime()
+        return "TODAY" if (t.tm_year, t.tm_yday) == (n.tm_year, n.tm_yday) else f"{time.strftime('%a %b', t).upper()} {t.tm_mday}"
+    want_seq, prev = [], None
+    for k in got:
+        d = day(end[k])
+        if d != prev: want_seq.append(d); prev = d
+        want_seq.append(k)
+    got_seq = [x["dv"] if "dv" in x else next(v for k, v in NAMES.items() if x["name"].startswith(k)) for x in seq]
+    check(f"{what}: one day divider before each end day, labelled with that day", got_seq == want_seq, (got_seq, want_seq))
+    tls = [r["tlr"] for r in rows]
+    check(f"{what}: day label is right-aligned with the time left, the line runs the full width", all(abs(x["r"] - tls[0]) < 1.5 for x in seq if "dv" in x) and all(x["line"] == "10px|10px" for x in seq if "dv" in x), [(x.get("r"), x.get("line")) for x in seq if "dv" in x])
 
 ok = True
 def check(name, cond, extra=""):

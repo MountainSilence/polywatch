@@ -463,7 +463,10 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .hv2 .nm{font-size:13.5px;line-height:17px;font-weight:600;overflow-wrap:anywhere}
 .hv2 .nm .tg{font-size:8px;padding:0 4px;margin-left:4px;vertical-align:1px}
 .hv2 .nw{white-space:nowrap}
-.hv2 .nm .tl{font-size:10px;font-weight:700;color:#64748b;margin-left:4px;vertical-align:1px}
+.hv2 .nm .tl{float:right;font-size:10px;font-weight:700;color:#64748b;margin:0 0 0 6px;line-height:17px}
+.hv2 .dv{position:relative;height:17px;background:#0a0f1a;border-bottom:1px solid #162033}
+.hv2 .dv:before{content:'';position:absolute;left:10px;right:10px;top:8px;height:1px;background:#26385a}
+.hv2 .dv span{position:relative;grid-column:1;justify-self:end;font-size:9px;font-weight:700;letter-spacing:.06em;color:#64748b;background:#0a0f1a;padding-left:7px;box-shadow:5px 0 0 #0a0f1a;line-height:17px}
 .hv2 .od{display:flex;flex-direction:column;align-items:flex-end;font-size:12px;font-weight:700;color:#e2e8f0}
 .hv2 .od.lo{color:#f59e0b}
 .hv2 .dl{font-style:normal;font-size:10px;font-weight:700;line-height:11px;color:#64748b}
@@ -638,9 +641,10 @@ async function pullOdds(){
 const left=e=>{const s=e-Date.now()/1000;return s<=0?'ended':s<3600?'<1h':s<48*3600?Math.round(s/3600)+'h':Math.round(s/86400)+'d'};  // time to the end, abbreviated: <1h, 5h, 3d
 const nameEl=p=>{
   const d=el('div','nm'),chip=el('span','tg '+p.side.toLowerCase(),p.side);
-  const tail=t=>{const i=t.lastIndexOf(' '),w=el('span','nw');w.append(t.slice(i+1),chip);if(p.end)w.append(el('span','tl',left(p.end)));return [t.slice(0,i+1),w]};  // the chip (and the time left after it) stay glued to the last word
+  const tail=t=>{const i=t.lastIndexOf(' '),w=el('span','nw');w.append(t.slice(i+1),chip);return [t.slice(0,i+1),w]};  // the chip stays glued to the last word
   if(p.outcome){d.append(p.title+': ');const o=el('span','out'),[a,w]=tail(p.outcome);o.append(a,w);d.append(o)}
   else{const [a,w]=tail(p.title);d.append(a,w)}
+  if(p.end)d.append(el('span','tl',left(p.end)));  // time left, floated to the right edge of the name column (last line, like the last-trade age below)
   return d;
 };
 function heldRender(){
@@ -669,7 +673,12 @@ function heldRender(){
   list.append(g('hh2',el('span'),el('span',null,'ODDS'),el('span',null,'IN'),el('span',null,'WIN')));
   const gk=p=>{if(!p.end)return Infinity;return Math.floor(p.end/60)+(new Date(p.end*1000).getMinutes()===59?1:0)};  // end time to the minute, :59 snapped forward a minute: the same "group time" the rows use
   L.sort((a,b)=>gk(a)-gk(b)||a.win-b.win||a.cost-b.cost);  // soonest end first; if the same time, the least money to win first; no end time last
+  const DN=['SUN','MON','TUE','WED','THU','FRI','SAT'],MN=['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+  const dk=p=>{if(!p.end)return 'none';const d=new Date((p.end+(new Date(p.end*1000).getMinutes()===59?60:0))*1000);return d.getFullYear()+'-'+d.getMonth()+'-'+d.getDate()};  // the day it ends (local), :59 snapped forward like the sort
+  const dl=p=>{if(!p.end)return 'NO END TIME';const d=new Date((p.end+(new Date(p.end*1000).getMinutes()===59?60:0))*1000);return d.toDateString()===new Date().toDateString()?'TODAY':DN[d.getDay()]+' '+MN[d.getMonth()]+' '+d.getDate()};
+  let pk=null;
   for(const p of L){
+    if(dk(p)!==pk){pk=dk(p);list.append(g('dv',el('span',null,dl(p))))}  // a day divider: the label sits under the time-left column, the line runs the full width
     const od=el('span','od'+(risk(p)?' lo':'')),ent=Math.round(p.cost/p.qty*100);
     od.append(el('span',null,p.odds===null?'\u2013':p.odds+'%'));
     if(p.odds!==null){const d=p.odds-ent;od.append(el('em','dl'+(d<-1?' dn':d>1?' up':''),(d>0?'+':d<0?'\u2212':'\u00b1')+Math.abs(d)+'%'))}
