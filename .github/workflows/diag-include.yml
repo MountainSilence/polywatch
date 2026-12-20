@@ -1,0 +1,22 @@
+name: diag-include
+# One-off diagnostic: run the scan with sports and/or short-cycle markets let in, and read the log.
+# Builds into /tmp and never deploys, so the public page is untouched.
+on:
+  workflow_dispatch:
+    inputs:
+      include:
+        description: "classes to let in, comma separated (sports, short)"
+        default: "sports,short"
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - run: mkdir -p /tmp/diag && python3 polymarket_scan_v2.py
+        env:
+          TZ: America/Los_Angeles
+          HTML_FILE: /tmp/diag/index.html
+          INCLUDE: ${{ inputs.include }}

@@ -27,6 +27,8 @@ MIN_MARKET_OI = 1_000  # hide markets whose whole-market open interest ($) is be
 SPORTS = {"sports","esports"}
 SHORT_TAGS = {"15m","1h","daily","daily-close","up-or-down","recurring"}
 SHORT_SUFFIX = ("-15m","-1h","-1d","-hourly","-daily")
+# Diagnostic only (the diag workflow sets it, the live scan never does): INCLUDE=sports,short lets those classes through so the log can show what they would add.
+INCLUDE = {x.strip() for x in os.environ.get("INCLUDE", "").split(",") if x.strip()}
 
 BASE = "https://gateway.polymarket.us/v1"
 HEADERS = {"User-Agent": "polymarket-us-scanner/1.0", "Accept-Encoding": "gzip"}
@@ -144,26 +146,32 @@ for ev in events:
         cat, sub = (m.get("category") or ecat).lower(), (m.get("subcategory") or esub).lower()
         ser = (m.get("seriesSlug") or eser).lower()
         tags = etags | {(t.get("slug") if isinstance(t, dict) else str(t)).lower() for t in (m.get("tags") or [])}
-        if cat in SPORTS or (tags & SPORTS): drop["sports"] += 1; continue
-        if ser.endswith(SHORT_SUFFIX) or (tags & SHORT_TAGS): drop["short cycle"] += 1; continue
+        cls = ""  # "" = the normal watchlist; "sports"/"short" only appear when INCLUDE lets them in
+        if cat in SPORTS or (tags & SPORTS):
+            if "sports" not in INCLUDE: drop["sports"] += 1; continue
+            cls = "sports"
+        elif ser.endswith(SHORT_SUFFIX) or (tags & SHORT_TAGS):
+            if "short" not in INCLUDE: drop["short cycle"] += 1; continue
+            cls = "short"
+        dk = (lambda k: f"[{cls}] {k}") if cls else (lambda k: k)
         # market.endDate can be padded weeks past the event (Voice S30: Dec 29 vs Dec 15 UTC)
         ends = [d for d in (parse_dt(m.get("endDate")), parse_dt(ev.get("endDate"))) if d and d >= now]
-        if not ends: drop["no future endDate"] += 1; continue
+        if not ends: drop[dk("no future endDate")] += 1; continue
         end_dt = min(ends)
-        if end_dt > cutoff: drop["endDate beyond window"] += 1; continue
+        if end_dt > cutoff: drop[dk("endDate beyond window")] += 1; continue
         own = own_deadline(m)
-        if own and own > cutoff: drop["this outcome's own date beyond window"] += 1; continue
+        if own and own > cutoff: drop[dk("this outcome's own date beyond window")] += 1; continue
         base_q = m.get("question") or m.get("title") or ev.get("title") or slug
         opt = get_outcome(m, ev.get("title"), base_q)
         qb, qa = num(m.get("bestBidQuote")), num(m.get("bestAskQuote"))
         if qb or qa:
-            if not (qb and qa): drop["one-sided quote"] += 1; continue
+            if not (qb and qa): drop[dk("one-sided quote")] += 1; continue
             # a spread over 10c leaves nothing within 5c of the midpoint (2c slack for quote lag)
-            if qa - qb > LIQ_BAND * 2 + 0.02: drop["spread too wide"] += 1; continue
+            if qa - qb > LIQ_BAND * 2 + 0.02: drop[dk("spread too wide")] += 1; continue
             mid = (qa + qb) / 2
-            if not (0.005 <= mid <= 0.27 or 0.73 <= mid <= 0.995): drop["quote outside bands"] += 1; continue
+            if not (0.005 <= mid <= 0.27 or 0.73 <= mid <= 0.995): drop[dk("quote outside bands")] += 1; continue
         dates = {"market.endDate": m.get("endDate"), "event.endDate": ev.get("endDate"), "event.eventDate": ev.get("eventDate"), "event.startTime": ev.get("startTime")}
-        candidates.append({"ev":ev.get("title") or base_q,"slug":slug,"eslug":eslug,"q":base_q,"opt":opt,"tag":f"{cat} - {sub}" if sub else (cat or "general"),"end_dt":end_dt,"v24":num(m.get("volume24hr")),"vtot":num(m.get("volume")),"oi":0.0,"fee":num(m.get("feeCoefficient")),"kind":flag_kind(m, ev),"dates":{k:v for k,v in dates.items() if v}})
+        candidates.append({"ev":ev.get("title") or base_q,"slug":slug,"eslug":eslug,"q":base_q,"opt":opt,"tag":f"{cat} - {sub}" if sub else (cat or "general"),"end_dt":end_dt,"v24":num(m.get("volume24hr")),"vtot":num(m.get("volume")),"oi":0.0,"fee":num(m.get("feeCoefficient")),"kind":flag_kind(m, ev),"cls":cls,"dates":{k:v for k,v in dates.items() if v}})
         raw[slug] = {"event":{k:v for k,v in ev.items() if k not in ("markets","description")},"market":{k:v for k,v in m.items() if k != "description"}}
 
 shortlist = candidates  # check every one; a cap would silently cut markets off
@@ -177,6 +185,7 @@ def parse_levels(lvls):
     return [(p, q) for x in (lvls or []) for p, q in [(norm_px(x.get("px")), num(x.get("qty")))] if p and q > 0]
 
 book_drop = Counter()
+bk = lambda it, k: f"[{it['cls']}] {k}" if it.get("cls") else k
 onesided = []
 
 def check_book(it):
@@ -185,10 +194,10 @@ def check_book(it):
         md = resp.get("marketData") or resp
         raw[it["slug"]]["book"] = md
         st = md.get("stats") or {}
-        if md.get("state") not in (None, "MARKET_STATE_OPEN"): book_drop["not open"] += 1; return None
+        if md.get("state") not in (None, "MARKET_STATE_OPEN"): book_drop[bk(it, "not open")] += 1; return None
         bids, asks = sorted(parse_levels(md.get("bids")), reverse=True), sorted(parse_levels(md.get("offers")))
         if not bids or not asks:
-            book_drop["one-sided/empty"] += 1
+            book_drop[bk(it, "one-sided/empty")] += 1
             # diagnostic only (log): would the side we'd buy still pass? YES buys the offers, NO buys against the bids at 1 - bid
             lp0 = norm_px(st.get("lastTradePx"))
             fee0 = it.get("fee") or TAKER_FEE
@@ -203,7 +212,7 @@ def check_book(it):
         bb, ba = bids[0][0], asks[0][0]
         lp = norm_px(st.get("lastTradePx"))
         prob = lp if ((ba - bb) > 0.10 and lp is not None and bb <= lp <= ba) else (bb + ba) / 2.0
-        if not (0.01 <= prob <= 0.25 or 0.75 <= prob <= 0.99): book_drop["price outside bands"] += 1; return None
+        if not (0.01 <= prob <= 0.25 or 0.75 <= prob <= 0.99): book_drop[bk(it, "price outside bands")] += 1; return None
         # Yes favorite: buy Yes from the offers. Longshot: buy No against the Yes bids at (1 - bid).
         side, mid = ("YES" if prob >= 0.5 else "NO"), (bb + ba) / 2
         book = asks if side == "YES" else bids
@@ -212,14 +221,14 @@ def check_book(it):
         ladder = sorted((px, q, fee) for px, q in ((p if side == "YES" else 1 - p, q) for p, q in book) if px <= PRICE_CAP + 1e-9)
         s_lo, p_lo, n_lo = walk_ladder(ladder, MIN_PROFIT)
         vtot = max(it["vtot"], num(st.get("sharesTraded")))
-        if it["v24"] + vtot <= 0: book_drop["never traded"] += 1; return None
-        if n_lo <= 0: book_drop["no buy-side book"] += 1; return None
+        if it["v24"] + vtot <= 0: book_drop[bk(it, "never traded")] += 1; return None
+        if n_lo <= 0: book_drop[bk(it, "no buy-side book")] += 1; return None
         # a book that can't make the minimum by PRICE_CAP right now stays on the Watching list (it may refill), unless it is "done" (best price returns < DONE_RETURN)
         near = p_lo < MIN_PROFIT - 1e-6
         if near:
             c0 = cost(ladder[0][0], ladder[0][2])
-            if (1 - c0) / c0 < DONE_RETURN: book_drop["done (best return under 1%)"] += 1; return None
-            book_drop["profit under floor"] += 1
+            if (1 - c0) / c0 < DONE_RETURN: book_drop[bk(it, "done (best return under 1%)")] += 1; return None
+            book_drop[bk(it, "profit under floor")] += 1
         cap_profit = walk_ladder(ladder, float("inf"))[1]  # the most this outcome's book can pay
         it.update({"side":side,"ladder":ladder,"best_usd":s_lo,"best_cost":s_lo / n_lo,"cap_profit":cap_profit,"prob":prob,"bid":bb,"ask":ba,"oi":num(st.get("openInterest")),"last_trade":parse_dt(st.get("lastTradeSetTime")),"traded_qty":num(st.get("sharesTraded")),"vtot":vtot,"near":near})
         return it
@@ -283,6 +292,16 @@ print(f"Market open interest under ${MIN_MARKET_OI:,}: hid {n_before - len(resul
 near = [r for r in results if r["near"]]  # Watching list: in the price band, books too thin for the minimum right now
 results = [r for r in results if not r["near"]]
 print(f"Watching {len(near)} outcomes whose books are too thin right now; {len(results)} qualify", flush=True)
+if INCLUDE:
+    print(f"DIAG include={sorted(INCLUDE)} | candidates by class: {dict(Counter(c['cls'] or 'core' for c in candidates))}", flush=True)
+    for cl in ("core", "sports", "short"):
+        q = [r for r in results if (r["cls"] or "core") == cl]; w = [r for r in near if (r["cls"] or "core") == cl]
+        print(f"DIAG {cl}: qualifying {len(q)} | watching {len(w)} | qualifying by category {dict(Counter(r['tag'] for r in q).most_common(8))}", flush=True)
+        for r in sorted(q, key=lambda r: r["best_cost"])[:15]:
+            hrs = (r["end_dt"] - now).total_seconds() / 3600
+            print(f"DIAG   {cl} | {r['ev'][:55]} | {(r['opt'] or '')[:24]} | {r['side']} {r['prob']:.0%} | ret {1/r['best_cost']-1:.1%} | whole-book ${r['cap_profit']:,.0f} | M ${r['mkt_oi']:,.0f} | ends in {hrs:.1f}h", flush=True)
+        for r in sorted(q, key=lambda r: r["best_cost"])[:3]:
+            if cl != "core": print(f"DIAG   dates {cl} | {r['ev'][:40]} | {r['dates']}", flush=True)
 print(f"Open interest looked up for {len(oi_of)} outcomes | total {time.monotonic() - started:.0f}s", flush=True)
 if ON_GITHUB:
     # fail the run, keeping the last good page online, rather than publish a broken list
