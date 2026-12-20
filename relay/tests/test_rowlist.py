@@ -143,6 +143,23 @@ class Readiness(unittest.TestCase):
         self.assertTrue(set(have) & set(s.subscribe_set()), "siblings used for M must stay in the set the relay holds")
         self.assertEqual(out["counts"].get("siblings_pending", 0), 0)
 
+    def test_explain_says_why_a_scan_row_is_missing_here(self):
+        clock = Clock()
+        s = make(clock, book_wait=30.0)
+        s.subscribe_set()
+        books = stream_books()
+        one = next(it["slug"] for it in s.candidates)
+        del books[one]
+        s.screen(books, NOW)
+        self.assertEqual(s.explain([one]), {"book pending": 1})
+        clock.t += 31
+        s.screen(books, NOW)
+        out = s.explain([one, "nope"])
+        self.assertEqual(out, {"no stream book": 1, "not a candidate": 1})
+        hard = [k for k in s.memory if k != one]
+        self.assertTrue(hard)
+        self.assertTrue(all(s.explain([k]).keys() <= {"remembered: " + s.memory[k][0]} for k in hard))
+
 
 class Memory(unittest.TestCase):
     def test_hard_drops_are_remembered_and_rows_never(self):
@@ -222,3 +239,21 @@ class Compare(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Ratios(unittest.TestCase):
+    def test_compare_reports_open_interest_ratios_and_the_scan_only_slugs(self):
+        s = make(Clock())
+        s.subscribe_set()
+        doc = s.screen(stream_books(), NOW)["doc"]
+        scan = json.loads(json.dumps(doc))
+        for r in scan["rows"]:
+            if r.get("mo"):
+                r["mo"] *= 2
+        gone = scan["rows"].pop()["slug"]
+        c = rowlist.compare(doc, scan)
+        self.assertEqual(c["scan_only"], 0)
+        self.assertEqual(c["relay_only"], 1)
+        n, lo, med, hi = c["ratios"]["mo"]
+        self.assertEqual((lo, med, hi), (0.5, 0.5, 0.5))
+        self.assertEqual(rowlist.compare(scan, doc)["scan_only_slugs"], [gone])

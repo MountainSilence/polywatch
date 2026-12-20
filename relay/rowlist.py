@@ -49,6 +49,7 @@ class Screener:
         self.events, self.cfg, self.candidates, self.raw, self.drop = [], None, [], {}, {}
         self.events_at = None            # clock() of the last successful events fetch
         self.memory = {}                 # slug -> (reason, clock() when seen, listing quote when seen)
+        self.why = {}                    # last screen(): slug -> why it is not a row
         self.need = set()                # every sibling slug whose open interest the last screen() asked for (held while it is used, with or without its book yet)
         self.since = {}                  # slug -> clock() when it first became wanted (a book missing for longer than book_wait is given up on)
         self.last = {}                   # the last screen()'s counts
@@ -86,6 +87,11 @@ class Screener:
             self.since.setdefault(slug, now)
         return out
 
+    def explain(self, slugs):
+        """Counts only: why the given slugs (the scan's rows the relay lacks) are not rows here, by reason."""
+        cand = {it["slug"] for it in self.candidates}
+        return dict(Counter(self.why.get(x, "expired" if x in cand else "not a candidate") for x in slugs))
+
     # ---- screening
     def screen(self, books, now=None):
         """`books`: slug -> the book's marketData dict, as the stream delivers it. Returns {"doc": the row list (rows.json format) or None, "ready": bool, "counts": {...}}.
@@ -95,6 +101,7 @@ class Screener:
         now_dt = now or datetime.now(timezone.utc)
         tally, results = screen.Tally(), []
         c = Counter()
+        why = {}  # slug -> why it is not (or not yet) a row, for the compare log (labels only)
         clock_now = self.clock()
         for it in self.candidates:
             slug = it["slug"]
@@ -103,13 +110,16 @@ class Screener:
                 continue
             if self._remembered(it):
                 c["remembered"] += 1
+                why[slug] = "remembered: " + self.memory[slug][0]
                 continue
             md = books.get(slug)
             if md is None:
                 if clock_now - self.since.get(slug, clock_now) >= self.book_wait:
                     c["nobook"] += 1
+                    why[slug] = "no stream book"
                 else:
                     c["pending"] += 1
+                    why[slug] = "book pending"
                 continue
             self.raw[slug]["book"] = md
             t = screen.Tally()
@@ -122,6 +132,7 @@ class Screener:
                 self.memory.pop(slug, None)
                 continue
             reason = next((_label(it, k) for k in t.book_drop), None)
+            why[slug] = "book: " + str(reason)
             if reason in HARD:
                 self.memory[slug] = (reason, clock_now, _qsig(self.raw[slug]["market"]))
         need, waiting = set(), set()  # need: all siblings asked for; waiting: those whose book has not arrived and is not given up on
@@ -143,8 +154,14 @@ class Screener:
                     c["sib_ok" if out[s][0] is not None else "sib_nooi"] += 1  # a book with no usable open interest
             return out
 
+        pre = [r["slug"] for r in results]
         rows, near, _ = screen.finish(results, self.events, self.cfg, tally, oi_source, time.monotonic(), self.candidates, (), say=_quiet)
         self.need = need
+        kept = {r["slug"] for r in rows + near}
+        for sl in pre:
+            if sl not in kept:
+                why[sl] = "market floor"
+        self.why = why
         stamp = now_dt.timestamp()
         doc = {"v": 1, "generated": int(stamp), "asof": stamp, "rows": [screen.row_json(m, self.raw) for m in rows + near]}
         c["m_unknown"] = sum(1 for r in rows + near if r["ev_n"] > 1 and r["ev_oi"] is None)  # rows kept only because a sibling lookup failed
@@ -166,7 +183,11 @@ def compare(relay_doc, scan_doc):
     rb = {r["slug"]: r for r in (scan_doc or {}).get("rows", [])}
     both = ra.keys() & rb.keys()
     diff, f50 = Counter(), 0
+    rat = {"mo": [], "oi": []}  # relay / scan, where both exist: tells a stats difference from a sibling-sum difference
     for s in both:
+        for k, x, y in (("mo", ra[s].get("mo"), rb[s].get("mo")), ("oi", ((ra[s].get("s") or {}).get("st") or {}).get("oi"), ((rb[s].get("s") or {}).get("st") or {}).get("oi"))):
+            if x is not None and y:
+                rat[k].append(x / y)
         for f in FIXED:
             x, y = ra[s].get(f), rb[s].get(f)
             same = _close(x, y, LOOSE[f]) if f in LOOSE else x == y
@@ -176,4 +197,5 @@ def compare(relay_doc, scan_doc):
         wx, wy = "50" in ((lx or {}).get("w") or {}), "50" in ((ly or {}).get("w") or {})
         f50 += wx != wy
     return {"relay": len(ra), "scan": len(rb), "both": len(both), "relay_only": len(ra.keys() - rb.keys()), "scan_only": len(rb.keys() - ra.keys()),
-            "fixed_diff": dict(diff), "floor50_disagree": f50}
+            "fixed_diff": dict(diff), "floor50_disagree": f50, "scan_only_slugs": sorted(rb.keys() - ra.keys()),
+            "ratios": {k: ((len(v), round(min(v), 2), round(sorted(v)[len(v) // 2], 2), round(max(v), 2)) if v else None) for k, v in rat.items()}}
