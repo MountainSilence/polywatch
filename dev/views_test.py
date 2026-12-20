@@ -5,16 +5,15 @@ Usage: python3 dev/views_test.py"""
 import json, os, re, sys
 from playwright.sync_api import sync_playwright
 HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.path.join(HERE, "out"); PAGE = os.path.join(OUT, "watchlist.html")
-BOOKS = json.load(open(os.path.join(OUT, "books.json"))); SITE = "https://mountainsilence.github.io/polywatch/"
+BOOKS = json.load(open(os.path.join(OUT, "books.json"))); 
+from pwsite import route_site, SITE
 ok = True
 def check(name, cond, extra=""):
     global ok; ok &= bool(cond); print(("PASS " if cond else "FAIL ") + name, extra if not cond else "")
 def load(br, books=BOOKS, https=False):
     ctx = br.new_context(viewport={"width": 430, "height": 900}, device_scale_factor=2); pg = ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.route("https://gateway.polymarket.us/**", lambda r: r.fulfill(status=200, content_type="application/json", headers={"access-control-allow-origin": "*"}, body=json.dumps(books[r.request.url.split("/")[-2]])) if r.request.url.endswith("/book") else r.fulfill(status=404, body=""))
-    if https:
-        pg.route(SITE + "**", lambda r: r.fulfill(status=200, content_type="text/html", body=open(PAGE, encoding="utf-8").read())); pg.goto(SITE)
-    else: pg.goto("file://" + PAGE)
+    route_site(pg); pg.goto(SITE)  # always on the https origin: the page fetches rows.json
     pg.wait_for_function("document.getElementById('live').textContent.includes('ago')", timeout=15000); pg.wait_for_timeout(500)
     return ctx, pg, errs
 state = lambda pg: pg.evaluate("""()=>({vis:[...document.querySelectorAll('.vw')].filter(v=>!v.hidden).map(v=>v.dataset.v),

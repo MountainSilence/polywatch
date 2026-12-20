@@ -7,11 +7,12 @@ import json, os, re, sys, time
 from playwright.sync_api import sync_playwright
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import make_fixtures as mf
+from pwsite import route_site, SITE
 
 HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.path.join(HERE, "out")
 PAGE = os.path.join(OUT, "watchlist.html"); BOOKS = json.load(open(os.path.join(OUT, "books.json")))
 RELAY = "https://polywatch-relay-production.up.railway.app"; TOKEN = "t" * 30
-ROWMETA = {m[0]: (m[1], float(m[2])) for m in re.findall(r"data-s='([^']+)' data-side='(YES|NO)' data-f='([^']+)'", open(PAGE, encoding="utf-8").read())}
+ROWMETA = {r["slug"]: (r["side"], float(r["fee"])) for r in json.load(open(os.path.join(OUT, "rows.json")))["rows"]}
 fails = []
 
 
@@ -44,7 +45,7 @@ def run(br, serve, seconds=60):
     ctx = br.new_context(viewport={"width": 430, "height": 900})
     ctx.add_init_script("try{localStorage.setItem('pw_tok','%s')}catch(e){}" % TOKEN)
     pg = ctx.new_page(); pg.clock.install(); pg.route(RELAY + "/**", relay); pg.route("https://gateway.polymarket.us/**", book)
-    pg.goto("file://" + PAGE)
+    route_site(pg); pg.goto(SITE)
     for _ in range(40):  # let the first cycle finish and the live stamp show
         pg.clock.run_for(1000); pg.wait_for_timeout(120)
         if "ago" in pg.evaluate("()=>document.getElementById('live').textContent"): break

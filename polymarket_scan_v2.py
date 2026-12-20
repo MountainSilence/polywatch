@@ -358,108 +358,6 @@ fmt_usd = lambda v: f"${v/1e6:.2f}M" if v >= 1e6 else (f"${v/1e3:.{0 if v >= 1e5
 clock = lambda d: d.strftime("%I:%M %p").lstrip("0")
 
 VIEWS = (("main", "Main", ""), ("sports", "Sports", "sports"), ("short", "Short-cycle", "short"))  # key, button label, candidate class
-days, ndays = {}, {}
-def set_view(cl):
-    # day_block/whole_day read the module-level days/ndays: point them at one view's rows
-    global days, ndays
-    days, ndays = {}, {}
-    for m in results:
-        if (m.get("cls") or "") == cl: days.setdefault(m["grp_dt"].date(), []).append(m)
-    for m in near:
-        if (m.get("cls") or "") == cl: ndays.setdefault(m["grp_dt"].date(), []).append(m)
-whole_day = lambda d: days.get(d, []) + ndays.get(d, [])  # listed + watching rows of one day: header and end-time column are judged on all of them, so a row promoted in place still fits
-
-span = lambda mins: f"{mins}m" if mins < 60 else (f"{mins // 60}h" if mins < 2880 else f"{mins // 1440}d")
-def until(end):
-    return span(max(0, int((end - now).total_seconds() // 60)))
-
-def sub_label(m):
-    # a group's sub-bar text: "5:29 PM · 30h" (time to the end); sports: "7:15 AM · kickoff in 9h", or "started 2h ago" once under way
-    if m.get("cls") == "sports" and m.get("start"):
-        mins = int((m["grp_dt"] - now).total_seconds() // 60)
-        return f"{clock(m['grp_dt'])} · " + (f"kickoff in {span(mins)}" if mins > 0 else f"started {span(-mins)} ago")
-    return f"{clock(m['grp_dt'])} · {until(m['grp_dt'])}"
-
-def day_header(day, rows):
-    # date only; the end times (and countdowns) live in the thin sub-bars under it
-    first = min(r["grp_dt"] for r in rows)
-    if day == now.astimezone().date():
-        return "TONIGHT" if first.hour >= 17 else "TODAY"
-    return (first.strftime("%a %b ") + str(day.day)).upper()
-
-# Link for the Yes/No tag and numbers: the event page with one outcome picked. Change here if it lands wrong.
-OUTCOME_URL = "https://polymarket.us/event/{event}?marketSlug={market}"
-
-def ago(t):
-    # time since the outcome's last trade
-    if not t: return "?"
-    sec = max(0, (now - t).total_seconds())
-    return f"{int(sec // 60)}m" if sec < 3600 else (f"{int(sec // 3600)}h" if sec < 86400 else f"{int(sec // 86400)}d")
-
-def row_html(m):
-    ev = m["ev"]
-    out = m["opt"] or (m["q"] if m["q"] != ev else "")
-    tail = f":<span class='out'> {html.escape(out)}</span>" if out and out.lower() not in ev.lower() else ""
-    # show a per-row end time only when the day's markets end at different times
-    grp = f" data-g='{sub_label(m)}'"  # label of this row's same-end-time group (its sub-bar)
-    event_url = f"https://polymarket.us/event/{up.quote(m['eslug'])}"
-    outcome_url = OUTCOME_URL.format(event=up.quote(m['eslug']), market=up.quote(m['slug']))
-    has_m = m["ev_n"] > 1 and m["ev_oi"] is not None
-    m_warn = has_m and (m["ev_oi"] > 100_000 or m["ev_oi"] < 5_000)  # whole market too big or too small
-    o_warn = m["oi"] < 1_000 or (not has_m and m["oi"] < 5_000)  # outcome nearly empty (a one-outcome market is its own whole market)
-    def mult(t, cls=""):  # turnover multiple, in parentheses, yellow when under 10x (or unknown); cls marks the one the live refresh rewrites
-        slow = t is None or round(t) < 10
-        txt = "n/a" if t is None else ("<1x" if t < 1 else f"{t:.0f}x")
-        return f"<span class='{cls}{' warn' if slow else ''}'>({html.escape(txt)})</span>"
-    o_turn = m["traded_qty"] / m["oi"] if m["oi"] else None  # outcome turnover: contracts ever traded in this outcome / contracts outstanding
-    left = (f"<span class='mv{' warn' if m_warn else ''}'>M:{fmt_usd(m['ev_oi'])}</span> {mult(m.get('ev_turn'))} &nbsp;·&nbsp; " if has_m else "") + f"<span class='ov{' warn' if o_warn else ''}'>O:{fmt_usd(m['oi'])}</span> {mult(o_turn, 'ot')}"
-    play = f"<span class='l'>{left}</span><span class='r'>{ago(m['last_trade'])}</span>"  # time since this outcome's last trade, far right"
-    shown = [w for w in WINS if w <= m["cap_profit"] + 1e-6]
-    pts = [(walk_ladder(m["ladder"], w)[0], w, f"c{c}") for c, w in enumerate(shown, 1)]
-    stake, prof, _ = walk_ladder(m["ladder"], float("inf"))  # the whole book up to PRICE_CAP, small and gray
-    if not shown or prof - shown[-1] >= 1: pts.append((stake, prof, "c4"))
-    ln, prev = "", None
-    for st, wn, cls in pts:  # each line: its average return (profit / stake), written only when it differs from the line above
-        txt = f"{wn / st * 100:.1f}%"
-        ln += f"<div class='ln {cls}'><span class='pc'>{txt if txt != prev else ''}</span><span>{fmt_usd(st)}</span><span>{fmt_usd(wn)}</span></div>"
-        prev = txt
-    chip = {"n": "<span class='chip n'>NARROWS</span>", "d": "<span class='chip d'>BY DATE</span>"}.get(m.get("kind"), "")
-    return (f"<div class='rw' data-s='{html.escape(m['slug'])}' data-side='{m['side']}' data-f='{m.get('fee') or TAKER_FEE}'{' data-near=1' if m['near'] else ''} data-d='{m['grp_dt'].date().isoformat()}' data-m='{int(m['grp_dt'].timestamp()) // 60}'{grp} data-c='{m['best_cost']:.6f}' data-p='{m['cap_profit']:.2f}' data-k='{stake:.2f}' data-e='{int(m['end_dt'].timestamp())}' data-oi='{m['oi']:.2f}' data-mi='{m['ev_oi'] if has_m else ''}'><div class='row'><a class='title' href='{event_url}' target='_blank' rel='noopener noreferrer'><div><div>{html.escape(ev)}{tail} <span class='tg {m['side'].lower()}'>{m['side']}</span> <span class='cat'>{html.escape(m['tag'].upper())}</span>{chip}</div><div class='oi'>{play}</div></div></a>"
-            f"<a class='pick' href='{html.escape(outcome_url)}' target='_blank' rel='noopener noreferrer'>"
-            f"<div class='b2'>"
-            f"<div class=pl>{ln}</div></div></a></div></div>")
-
-gkey = lambda m: int(m["grp_dt"].timestamp()) // 60
-
-def drawer(day, k, wrows):
-    # the group's Watching rows: a collapsed drawer at the bottom of the group, nearest-to-qualifying first; the bar shows how close the best one is
-    wrows = sorted(wrows, key=lambda m: -m["cap_profit"])
-    st, pr, _ = walk_ladder(wrows[0]["ladder"], float("inf"))  # the best row's whole-book line, drawn like a row's own gray line so it lines up with the columns below
-    best = f"<div class='ln c4'><span class='pc'>{pr / st * 100:.1f}%</span><span>{fmt_usd(st)}</span><span>{fmt_usd(pr)}</span></div>"
-    return (f"<details class='wd' data-d='{day.isoformat()}' data-m='{k}'><summary><span class='cv'></span><b class='wc'>{len(wrows)}</b> watching<span class='tt'> · books too thin</span>"
-            f"<span class='wb'><span class='bl'>best:</span><div class='pl'>{best}</div></span></summary>{''.join(row_html(m) for m in wrows)}</details>")
-
-def day_block(into, day):
-    # day bar; then per same-end-time group: a thin sub-bar (end time and countdown), the listed rows, and a Watching drawer if any row there is too thin right now
-    into.append(f"<h2 data-d='{day.isoformat()}'>{day_header(day, whole_day(day))}</h2>")
-    lst, wat = {}, {}
-    for m in days.get(day, []): lst.setdefault(gkey(m), []).append(m)
-    for m in ndays.get(day, []): wat.setdefault(gkey(m), []).append(m)
-    for k in sorted(lst.keys() | wat.keys()):
-        any_m = (lst.get(k) or wat.get(k))[0]
-        into.append(f"<h3 data-d='{day.isoformat()}' data-m='{k}'>{sub_label(any_m)}</h3>")
-        into.extend(row_html(m) for m in lst.get(k, []))
-        if k in wat: into.append(drawer(day, k, wat[k]))
-
-body_by, n_by = {}, {}
-for key, _label, cl in VIEWS:
-    set_view(cl)
-    body_by[key] = []
-    for day in sorted(days.keys() | ndays.keys()): day_block(body_by[key], day)
-    n_by[key] = sum(len(v) for v in days.values())  # listed rows (the strip's counts; the page keeps them live)
-if not body_by["main"]:
-    body_by["main"].insert(0, f"<p>No markets matched ${MIN_PROFIT} of profit by {PRICE_CAP*100:.0f}c in 1-25% or 75-99% over {DAYS_AHEAD} days.</p>")
-
 css = """
 body{margin:0;background:#0b0f19;color:#f1f5f9;font-family:-apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums}
 .wrap{max-width:540px;margin:auto;padding-bottom:calc(140px + env(safe-area-inset-bottom))}
@@ -644,10 +542,9 @@ function setView(v,save){
   if(save)try{localStorage.setItem(VK,v)}catch(e){}
   tidy();
 }
-// ---- rows from rows.json instead of the scan's HTML rows (?src=json saves the choice on this device in pw_src; ?src=html goes back) ----
+// ---- the page draws all its rows from rows.json ----
 // rows.json (written by the scan) lists every candidate row with its fixed fields plus its book summary at scan time (same shape as the relay's /rows). Grouping, the listed/Watching split at THIS floor and the sorting are done here.
-const SK='pw_src';let SRC='html',srcNote='';
-try{const q=new URLSearchParams(location.search).get('src');if(q==='json'||q==='html'){SRC=q;localStorage.setItem(SK,q)}else if(localStorage.getItem(SK)==='json')SRC='json'}catch(e){}
+let srcNote='';
 const JDN=['SUN','MON','TUE','WED','THU','FRI','SAT'],JMN=['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
 const jesc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#x27;');
 const jpad=n=>(n<10?'0':'')+n,jday=d=>d.getFullYear()+'-'+jpad(d.getMonth()+1)+'-'+jpad(d.getDate());
@@ -703,9 +600,8 @@ function jbuild(j){
   }
   document.querySelectorAll('.rw[data-s]').forEach(row=>paint(row,SM.get(row.dataset.s)));  // lines, whole-book numbers and the sort key from the same summary the live refresh uses
 }
-if(SRC==='json'){
-  try{const r=await fetch('rows.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw 0;jbuild(await r.json());srcNote='rows.json'}catch(e){srcNote='rows.json failed'}  // on failure the scan's own HTML rows stay
-}
+try{const r=await fetch('rows.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw 0;jbuild(await r.json())}
+catch(e){srcNote='rows.json failed';document.querySelector('.vw[data-v=main]').innerHTML="<p>Couldn't load the rows (rows.json). The page tries again at its next reload, within 2 minutes.</p>"}
 document.documentElement.classList.add('built');
 // each group's Watching drawer remembers whether it was left open (the page reloads every 2 minutes); stale keys are dropped on the next toggle
 const OK='pw_open',gk=d=>((d.closest('.vw')||{dataset:{}}).dataset.v||'')+'|'+d.dataset.d+'|'+d.dataset.m;
@@ -910,8 +806,8 @@ async function cycle(){
 }
 function stamp(){
   const el=$('live');if(!el)return;
-  if(!last){el.textContent='live · loading';return}
-  el.textContent=['live · '+Math.round((Date.now()-last)/1000)+'s ago',nrel?(ndir?'relay+direct':'relay'):'',SRC==='json'?srcNote:''].filter(Boolean).join(' · ');
+  if(!last){el.textContent=['live · loading',srcNote].filter(Boolean).join(' · ');return}
+  el.textContent=['live · '+Math.round((Date.now()-last)/1000)+'s ago',nrel?(ndir?'relay+direct':'relay'):'',srcNote].filter(Boolean).join(' · ');
   el.className='livestamp'+(fails>total*0.2?' bad':'');
 }
 // the floor button (right of the live stamp) opens a row of the six sizes; picking one saves it on this device and reloads the page in that view
@@ -937,11 +833,11 @@ live_js = "<script>" + LIVE_JS.replace("__RELAY__", RELAY_URL).replace("__BASE__
 reload_js = ("<script>const born=Date.now(),go=()=>{const q=new URLSearchParams(location.search);q.set('t',Date.now());location.replace(location.pathname+'?'+q)};"
              "setInterval(go,120000);document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-born>60000)go()})</script>"
              if ON_GITHUB else "")
-page = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><link rel='apple-touch-icon' href='apple-touch-icon.png'><link rel='icon' type='image/png' sizes='32x32' href='favicon-32.png'><meta name='apple-mobile-web-app-title' content='Polywatch'><title>Polywatch · {clock(now.astimezone())}</title><script>try{{var q=new URLSearchParams(location.search).get('src'),s=q||localStorage.getItem('pw_src');if(s==='json')document.documentElement.className='jsrc'}}catch(e){{}}</script><style>{css}</style></head><body><div class='wrap'>"
+page = (f"<!doctype html><html class='jsrc'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><link rel='apple-touch-icon' href='apple-touch-icon.png'><link rel='icon' type='image/png' sizes='32x32' href='favicon-32.png'><meta name='apple-mobile-web-app-title' content='Polywatch'><title>Polywatch · {clock(now.astimezone())}</title><style>{css}</style></head><body><div class='wrap'>"
         f"<header><h1><svg viewBox='0 0 32 32' aria-hidden='true'><rect width='32' height='32' fill='#0f1626'/><circle cx='16' cy='16' r='10.2' fill='none' stroke='#2a3a55' stroke-width='3.2'/><circle cx='16' cy='16' r='10.2' fill='none' stroke='#bef264' stroke-width='3.2' stroke-linecap='round' stroke-dasharray='57.7 64.1' transform='rotate(-90 16 16)'/><path d='M18.8 12.9L13.2 19.1' stroke='#fff' stroke-width='1.4'/><circle cx='13.9' cy='13.9' r='1.1' fill='none' stroke='#fff' stroke-width='1.1'/><circle cx='18.1' cy='18.1' r='1.1' fill='none' stroke='#fff' stroke-width='1.1'/></svg>Polywatch</h1><span id='live' class='livestamp'></span></header><div id='held'></div>"
         # the view strip sits under the positions bar (and its list); one view shows at a time, each its own container so day bars, sub-bars and drawers never mix
-        f"<div class='vs' id='vs'>{''.join(f'<button type=button data-v={k}' + (' class=on' if k == 'main' else '') + f'>{lb}<small id=n-{k}>{n_by[k]}</small></button>' for k, lb, _ in VIEWS)}</div>"
-        f"{''.join(f'<div class=vw data-v={k}' + ('' if k == 'main' else ' hidden') + '>' + ''.join(body_by[k]) + '</div>' for k, _, _ in VIEWS)}"
+        f"<div class='vs' id='vs'>{''.join(f'<button type=button data-v={k}' + (' class=on' if k == 'main' else '') + f'>{lb}<small id=n-{k}>0</small></button>' for k, lb, _ in VIEWS)}</div>"
+        f"{''.join(f'<div class=vw data-v={k}' + ('' if k == 'main' else ' hidden') + '></div>' for k, _, _ in VIEWS)}"
         + f"</div>{live_js}{reload_js}</body></html>")
 
 with open(HTML_FILE, "w", encoding="utf-8") as f: f.write(page)

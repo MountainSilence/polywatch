@@ -9,12 +9,12 @@ import make_fixtures as mf   # expect(): the row summary the relay serves, built
 
 HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.path.join(HERE, "out")
 PAGE = os.path.join(OUT, "watchlist.html"); BOOKS = json.load(open(os.path.join(OUT, "books.json")))
-SITE = "https://mountainsilence.github.io/polywatch/"
+from pwsite import route_site, SITE
 RELAY = "https://polywatch-relay-production.up.railway.app"; TOKEN = "t" * 30
 shot = sys.argv[sys.argv.index("--shot") + 1] if "--shot" in sys.argv else None
 
 
-ROWMETA = {m[0]: (m[1], float(m[2])) for m in re.findall(r"data-s='([^']+)' data-side='(YES|NO)' data-f='([^']+)'", open(os.path.join(OUT, "watchlist.html"), encoding="utf-8").read())}
+ROWMETA = {r["slug"]: (r["side"], float(r["fee"])) for r in json.load(open(os.path.join(OUT, "rows.json")))["rows"]}
 
 
 def rows_body(at, scope="full", skip=()):
@@ -70,11 +70,7 @@ def run(br, mode, token=TOKEN, query="", https=False):
     if token: ctx.add_init_script("try{localStorage.setItem('pw_tok','%s')}catch(e){}" % token)
     pg = ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.route(RELAY + "/**", relay); pg.route("https://gateway.polymarket.us/**", book)
-    if https:  # the real origin: localStorage persists across loads there (file:// pages get fresh storage per navigation in headless Chromium)
-        pg.route(SITE + "**", lambda r: r.fulfill(status=200, content_type="text/html", body=open(PAGE, encoding="utf-8").read()))
-        pg.goto(SITE + query)
-    else:
-        pg.goto("file://" + PAGE + query)
+    route_site(pg); pg.goto(SITE + query)  # always the https origin: localStorage persists there and the page fetches rows.json (file:// can do neither)
     pg.wait_for_function("document.getElementById('live').textContent.includes('ago')", timeout=15000); pg.wait_for_timeout(600)
     return ctx, pg, seen, errs
 
