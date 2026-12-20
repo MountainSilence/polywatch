@@ -9,9 +9,9 @@ os.makedirs(OUT, exist_ok=True)
 amt=lambda v:{"value":str(v),"currency":"USD"}
 now=datetime.now(timezone.utc)
 iso=lambda d:d.isoformat().replace("+00:00","Z")
-def ev(i,title,out,bid,ask,end,bq,aq,cat="culture",evx=None):
+def ev(i,title,out,bid,ask,end,bq,aq,cat="culture",evx=None,mx=None):
     slug=f"m{i}"
-    m={"slug":slug,"title":out,"question":title,"category":cat,"active":True,"closed":False,"endDate":iso(end),"bestBidQuote":amt(bid),"bestAskQuote":amt(ask)}
+    m={"slug":slug,"title":out,"question":title,"category":cat,"active":True,"closed":False,"endDate":iso(end),"bestBidQuote":amt(bid),"bestAskQuote":amt(ask),**(mx or {})}
     BOOKS[slug]={"marketData":{"state":"MARKET_STATE_OPEN","transactTime":iso(now),"bids":[{"px":amt(bid),"qty":str(bq)},{"px":amt(round(bid-.03,2)),"qty":str(bq*2)}],"offers":[{"px":amt(ask),"qty":str(aq)},{"px":amt(round(ask+.02,2)),"qty":str(aq)}],"stats":{"sharesTraded":ST.get(slug,"100"),"openInterest":OI.get(slug,"5044.0000"),"notionalTraded":{"value":NT.get(slug,"20000"),"currency":"USD"},"lastTradeSetTime":iso(now-timedelta(minutes=LT.get(slug,90)))}}}
     return {"id":i,"slug":"e"+slug,"title":title,"category":cat,"active":True,"closed":False,"endDate":iso(end),"markets":[m],**(evx or {})}
 BOOKS={}
@@ -36,6 +36,12 @@ OI.update({'m9':'6000','m10':'6000','m11':'3000'})
 EV += [ev(9,"Atalanta BC vs. SSC Napoli","Tie (Reg. Time)",.23,.24,h(20),5000,5000,cat="sports",evx={"startTime":iso(h(9))}),
        ev(10,"Torino FC vs. Cagliari Calcio","Cagliari Calcio (Reg. Time)",.23,.24,h(20),5000,5000,cat="sports",evx={"startTime":iso(h(13))}),
        ev(11,"BTC Up or Down Hourly","Dec 20, 1:00AM - 2:00AM",.80,.82,h(2),3000,3000,cat="crypto",evx={"tags":["up-or-down"]})]
+# two-team game markets (marketType moneyline, as the API sends them): the market title is the game spelled without the event's "vs.", the sides are the two teams (YES = the long side's team).
+# m14 is a NO favorite (long team at 23-24%, so we'd back the other team), m15 a YES favorite; the outcome must name the team we'd back, never the game
+OI.update({'m14':'6000','m15':'6000'})
+game=lambda a,b:{"marketType":"moneyline","marketSides":[{"description":a.split()[-1],"long":True,"identifier":"x","team":{"name":a}},{"description":b.split()[-1],"long":False,"identifier":"x","team":{"name":b}}]}
+EV += [ev(14,"UTA Jazz vs. CLE Cavaliers","Utah Jazz vs Cleveland Cavaliers",.23,.24,h(20),5000,5000,cat="sports",evx={"startTime":iso(h(10))},mx=game("Utah Jazz","Cleveland Cavaliers")),
+       ev(15,"UTSA vs. Air Force","UTSA vs Air Force",.82,.83,h(20),5000,5000,cat="sports",evx={"startTime":iso(h(11))},mx=game("UTSA","Air Force"))]
 # beyond the 2-day window for sports and short-cycle (the main list keeps 7 days): these two must never reach the page
 OI.update({'m12':'6000','m13':'3000'})
 EV += [ev(12,"Season Winner Far Out","Team Z",.23,.24,h(72),5000,5000,cat="sports",evx={"startTime":iso(h(70))}),

@@ -25,12 +25,12 @@ with sync_playwright() as p:
     ctx, pg, errs = load(br)
     check("strip comes after the positions area and before the rows", pg.evaluate("()=>{const h=document.getElementById('held'),v=document.getElementById('vs'),w=document.querySelector('.vw');return !!(h.compareDocumentPosition(v)&4)&&!!(v.compareDocumentPosition(w)&4)}"))
     s = state(pg); check("default view is Main, alone", s["vis"] == ["main"] and s["on"] == ["main"], s)
-    check("counts: Main 5, Sports 2, Short-cycle 1", s["counts"] == {"main": 5, "sports": 2, "short": 1}, s["counts"])
+    check("counts: Main 5, Sports 4, Short-cycle 1", s["counts"] == {"main": 5, "sports": 4, "short": 1}, s["counts"])
     check("header is just the logo and Polywatch (no count, no clock)", s["head"] == "Polywatch" and not s["stamp"], s["head"])
-    check("main has no sports or short rows", not set(s["slugs"]) & {"m9", "m10", "m11"}, s["slugs"])
+    check("main has no sports or short rows", not set(s["slugs"]) & {"m9", "m10", "m11", "m14", "m15"}, s["slugs"])
     pg.click("#vs button[data-v=sports]"); s = state(pg)
-    check("Sports view: only sports rows", s["vis"] == ["sports"] and sorted(s["slugs"]) == ["m10", "m9"], s)
-    check("sports sub-bars give kickoff times, one group per kickoff", len(s["bars"]) == 2 and all(re.search(r"kickoff in \d+h$", b) for b in s["bars"]), s["bars"])
+    check("Sports view: only sports rows", s["vis"] == ["sports"] and sorted(s["slugs"]) == ["m10", "m14", "m15", "m9"], s)
+    check("sports sub-bars give kickoff times, one group per kickoff", len(s["bars"]) == 4 and all(re.search(r"kickoff in \d+h$", b) for b in s["bars"]), s["bars"])
     pg.click("#vs button[data-v=short]"); s = state(pg)
     check("Short-cycle view: its one row", s["vis"] == ["short"] and s["slugs"] == ["m11"], s)
     check("short-cycle sub-bar is an end time countdown", len(s["bars"]) == 1 and "kickoff" not in s["bars"][0], s["bars"])
@@ -39,7 +39,7 @@ with sync_playwright() as p:
     # a thin book makes a sports row dim, and the Sports count drops while Main is unchanged
     import copy
     st = copy.deepcopy(BOOKS); st["m9"]["marketData"]["bids"] = [{"px": {"value": "0.23", "currency": "USD"}, "qty": "20"}]
-    ctx, pg, errs = load(br, st); s = state(pg); check("a thinned sports row leaves the Sports count (1) and not Main (5)", s["counts"] == {"main": 5, "sports": 1, "short": 1}, s["counts"]); ctx.close()
+    ctx, pg, errs = load(br, st); s = state(pg); check("a thinned sports row leaves the Sports count (3) and not Main (5)", s["counts"] == {"main": 5, "sports": 3, "short": 1}, s["counts"]); ctx.close()
     # persistence on the real origin
     ctx, pg, errs = load(br, https=True); pg.click("#vs button[data-v=sports]"); pg.goto(SITE); pg.wait_for_function("document.getElementById('live').textContent.includes('ago')", timeout=15000); pg.wait_for_timeout(400)
     s = state(pg); check("the chosen view survives a reload", s["vis"] == ["sports"] and s["on"] == ["sports"], s); ctx.close()

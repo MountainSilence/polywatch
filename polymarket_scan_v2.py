@@ -90,7 +90,20 @@ def parse_dt(v):
         return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
     except ValueError: return None
 
+def is_game(m):
+    """A two-team game market (marketType "moneyline": one market per game, the two teams are its two sides, YES = the long side's team wins)."""
+    return m.get("marketType") == "moneyline"
+
+def game_team(m, side):
+    """The team behind the side we'd buy in a game market: YES = the long side's team, NO = the other team (the app shows that side as the other team's button). "" if the sides are not two teams.
+    A game market has no outcome of its own: its title is just the game ("UTSA vs Air Force", spelled a little differently from the event's "UTSA vs. Air Force", so it used to pass for an outcome)."""
+    sides = m.get("marketSides") or []
+    pick = [x for x in sides if bool(x.get("long")) == (side == "YES")]
+    if len(sides) != 2 or len(pick) != 1: return ""
+    return str((pick[0].get("team") or {}).get("name") or pick[0].get("description") or "").strip()
+
 def get_outcome(m, ev_title, base_q):
+    if is_game(m): return ""  # named later, once the side we'd buy is known (game_team)
     skip = {"", "yes", "no", base_q.lower(), (ev_title or "").lower()}
     long_side = next((x.get("description") for x in (m.get("marketSides") or []) if x.get("long")), None)
     for v in (m.get("subtitle"), m.get("title"), long_side):
@@ -175,7 +188,7 @@ for ev in events:
             mid = (qa + qb) / 2
             if not (0.005 <= mid <= 0.27 or 0.73 <= mid <= 0.995): drop[dk("quote outside bands")] += 1; continue
         dates = {"market.endDate": m.get("endDate"), "event.endDate": ev.get("endDate"), "event.eventDate": ev.get("eventDate"), "event.startTime": ev.get("startTime")}
-        candidates.append({"ev":ev.get("title") or base_q,"slug":slug,"eslug":eslug,"q":base_q,"opt":opt,"tag":f"{cat} - {sub}" if sub else (cat or "general"),"end_dt":end_dt,"v24":num(m.get("volume24hr")),"vtot":num(m.get("volume")),"oi":0.0,"fee":num(m.get("feeCoefficient")),"kind":flag_kind(m, ev),"cls":cls,"start":parse_dt(ev.get("startTime")),"dates":{k:v for k,v in dates.items() if v}})
+        candidates.append({"ev":ev.get("title") or base_q,"slug":slug,"eslug":eslug,"q":base_q,"opt":opt,"game":is_game(m),"tag":f"{cat} - {sub}" if sub else (cat or "general"),"end_dt":end_dt,"v24":num(m.get("volume24hr")),"vtot":num(m.get("volume")),"oi":0.0,"fee":num(m.get("feeCoefficient")),"kind":flag_kind(m, ev),"cls":cls,"start":parse_dt(ev.get("startTime")),"dates":{k:v for k,v in dates.items() if v}})
         raw[slug] = {"event":{k:v for k,v in ev.items() if k not in ("markets","description")},"market":{k:v for k,v in m.items() if k != "description"}}
 
 shortlist = candidates  # check every one; a cap would silently cut markets off
@@ -266,7 +279,7 @@ def check_book(it):
             if (1 - c0) / c0 < DONE_RETURN: book_drop[bk(it, "done (best return under 1%)")] += 1; return None
             book_drop[bk(it, "profit under floor")] += 1
         cap_profit = walk_ladder(ladder, float("inf"))[1]  # the most this outcome's book can pay
-        it.update({"side":side,"ladder":ladder,"best_usd":s_lo,"best_cost":s_lo / n_lo,"cap_profit":cap_profit,"prob":prob,"bid":bb,"ask":ba,"oi":num(st.get("openInterest")),"last_trade":parse_dt(st.get("lastTradeSetTime")),"traded_qty":num(st.get("sharesTraded")),"vtot":vtot,"near":near})
+        it.update({"side":side,"opt":game_team(raw[it["slug"]]["market"], side) if it.get("game") else it["opt"],"ladder":ladder,"best_usd":s_lo,"best_cost":s_lo / n_lo,"cap_profit":cap_profit,"prob":prob,"bid":bb,"ask":ba,"oi":num(st.get("openInterest")),"last_trade":parse_dt(st.get("lastTradeSetTime")),"traded_qty":num(st.get("sharesTraded")),"vtot":vtot,"near":near})
         return it
     except Exception as e:
         book_drop[f"ERROR {type(e).__name__} {getattr(e, 'code', '')}".strip()] += 1
@@ -849,10 +862,14 @@ with open(os.path.join(os.path.dirname(os.path.abspath(HTML_FILE)), "candidates.
 # the row list: everything about each row that does not change second to second, plus the book summary at scan time ("s", the same shape the relay's /rows serves).
 # The page can draw itself from this instead of the HTML rows above (?src=json); the relay's candidates.json stays as it is.
 def row_json(m):
-    ev = m["ev"]; out = m["opt"] or (m["q"] if m["q"] != ev else "")
+    ev = m["ev"]
+    if m.get("game"): out, keep = m["opt"], True  # the team we'd back: shown even though the event title names it
+    else:
+        out = m["opt"] or (m["q"] if m["q"] != ev else "")
+        keep = bool(out) and out.lower() not in ev.lower()
     fee = m.get("fee") or TAKER_FEE
     has_m = m["ev_n"] > 1 and m["ev_oi"] is not None
-    return {"slug": m["slug"], "event": m["eslug"], "title": ev, "out": out if out and out.lower() not in ev.lower() else "",
+    return {"slug": m["slug"], "event": m["eslug"], "title": ev, "out": out if out and keep else "",
             "side": m["side"], "fee": fee, "cls": m.get("cls") or "", "cat": m["tag"].upper(), "chip": m.get("kind") or "",
             "end": int(m["end_dt"].timestamp()), "grp": int(m["grp_dt"].timestamp()), "start": int(m["start"].timestamp()) if m.get("start") else None,
             "mo": m["ev_oi"] if has_m else None, "mt": m.get("ev_turn") if has_m else None,  # M: whole-market open interest and its turnover (only when the event has 2+ live outcomes)
