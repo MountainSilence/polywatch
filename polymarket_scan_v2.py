@@ -578,18 +578,18 @@ function tidy(){
 }
 // ---- held positions (private): fetched from the token-protected relay with a bearer token kept only in this phone's localStorage ----
 const RELAY='__RELAY__',TK='pw_tok',HO='pw_held_open';
-let pos=null,hstate='off';  // pos: slug -> {side, qty, cost, name}; null = hide every marker (no token, relay stale, or failing)
+let pos=null,bal=null,hstate='off';  // pos: slug -> {side, qty, cost, name}; null = hide every marker (no token, relay stale, or failing)
 const tok=()=>{try{return localStorage.getItem(TK)||''}catch(e){return ''}};
 async function pull(){
-  const t=tok();if(!t){pos=null;hstate='off';return}
+  const t=tok();if(!t){pos=null;bal=null;hstate='off';return}
   const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),8000);
   try{
     const r=await fetch(RELAY+'/positions',{headers:{Authorization:'Bearer '+t},cache:'no-store',signal:ctl.signal});
     if(!r.ok)throw 0;
     const j=await r.json();
     if(!j||!j.positions||typeof j.positions!=='object'||Date.now()/1000-j.asOf>600)throw 0;
-    pos=j.positions;hstate='ok';
-  }catch(e){pos=null;hstate='bad'}finally{clearTimeout(to)}
+    pos=j.positions;bal=j.balance&&typeof j.balance==='object'?j.balance:null;hstate='ok';  // bal: cash fields from the account balance (dollars)
+  }catch(e){pos=null;bal=null;hstate='bad'}finally{clearTimeout(to)}
 }
 const el=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e};
 const money=n=>'$'+Math.round(n).toLocaleString('en-US'),kfmt=n=>n>=1000?'$'+(n/1000).toFixed(1)+'K':money(n);
@@ -637,7 +637,9 @@ function heldRender(){
     det.addEventListener('toggle',()=>{try{localStorage.setItem(HO,det.open?'1':'0')}catch(e){}});box.replaceChildren(det)}
   const sum=el('summary'),sm=el('span','sm');sum.append(el('span','cv'),el('b',null,L.length+' held'),sm);
   const dot=()=>el('s',null,'\u00b7');
-  sm.append(kfmt(ct)+' in',dot(),'win '+money(wt),dot(),nrisk?el('span','rk','\u26a0 '+nrisk+' at risk'):el('span','ok','\u2713 none at risk'));
+  const cash=bal&&Number.isFinite(+bal.buyingPower)?+bal.buyingPower:null;  // cash available to invest (the account's buying power)
+  if(cash!==null)sm.append(money(cash)+' cash',dot());
+  sm.append(nrisk?el('span','rk','\u26a0 '+nrisk+' at risk'):el('span','ok','\u2713 none at risk'));
   const wn=(a,b)=>{const w=el('span','wn');w.append(el('span',null,a),el('span','sh',b));return w};  // win $ with its share of the total win underneath, small
   const list=el('div','hv2'),g=(cls,...kids)=>{const d=el('div','g '+cls);d.append(...kids);return d};
   list.append(g('hh2',el('span'),el('span',null,'ODDS'),el('span',null,'IN'),el('span',null,'WIN')));

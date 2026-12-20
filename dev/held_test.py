@@ -15,7 +15,7 @@ def payload(age=0):
     import time
     P = {"m4": ("YES", 20, 4.3, "Top Netflix Movie This Week", "Movie A"), "m3": ("NO", 30, 10.0, "Oracle Q2 FY2027 Remaining Performance Obligations (RPO)?", "Above $717.5 Billion"),
          "m2": ("YES", 10, 2.0, "The Voice S30 Winner", "Connor Closs"), "off-page": ("YES", 500, 90.0, "Fed holds rates in January", "")}
-    return {"asOf": int(time.time()) - age, "positions": {k: {"side": s, "qty": q, "cost": c, "title": t, "outcome": o} for k, (s, q, c, t, o) in P.items()}}
+    return {"asOf": int(time.time()) - age, "balance": {"buyingPower": 1240.0, "currentBalance": 1300.0}, "positions": {k: {"side": s, "qty": q, "cost": c, "title": t, "outcome": o} for k, (s, q, c, t, o) in P.items()}}
 
 
 def run(br, mode, token=TOKEN):
@@ -50,7 +50,7 @@ with sync_playwright() as p:
     ctx, pg, seen, errs = run(br, "ok", token=""); check("no token: no bar, no markers, no request", pg.locator("#held").inner_text() == "" and pg.locator(".hp").count() == 0 and "auth" not in seen); ctx.close()
     ctx, pg, seen, errs = run(br, "ok")
     check("bearer header sent", seen.get("auth") == "Bearer " + TOKEN)
-    sm = pg.locator("details.hd2 summary").inner_text(); check("summary: count, invested, win, at-risk status", "4 held" in sm and " in" in sm and "win $" in sm and ("at risk" in sm), sm)
+    sm = pg.locator("details.hd2 summary").inner_text(); check("summary: count, cash, at-risk status; no invested/win", "4 held" in sm and "$1,240 cash" in sm and "at risk" in sm and " in" not in sm.replace("held", "") and "win $" not in sm, sm)
     check("3 on-page rows get inline %", pg.locator(".rw .hp").count() == 3, pg.locator(".rw .hp").count())
     check("opposite-side row is orange (m3: held NO)", pg.evaluate("()=>{const r=document.querySelector('.rw[data-s=\"m3\"]'),h=r.querySelector('.hp');return h.classList.contains('opp')===(r.dataset.side!=='NO')}"))
     rows = pg.evaluate("()=>[...document.querySelectorAll('.hv2 .hr')].map(r=>({od:r.querySelector('.od span').textContent,dl:(r.querySelector('.dl')||{}).textContent||'',name:r.querySelector('.nm').textContent,glued:[...r.querySelectorAll('.nm .tg')].every(t=>t.parentElement.classList.contains('nw')),sh:r.querySelector('.sh').textContent}))")
