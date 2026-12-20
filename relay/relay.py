@@ -937,8 +937,8 @@ async def shadow_loop(app):
                             raise UpstreamError(r.status)
                         scan = json.loads(await r.text())
                     cmp = rowlist.compare(out["doc"], scan)
-                    log.info("shadow compare: relay=%d scan=%d both=%d relay_only=%d scan_only=%d fixed_diff=%s floor50_disagree=%d scan_only_why=%s ratios(n,min,med,max)=%s scan_age=%ds",
-                             cmp["relay"], cmp["scan"], cmp["both"], cmp["relay_only"], cmp["scan_only"], cmp["fixed_diff"], cmp["floor50_disagree"],
+                    log.info("shadow compare: relay=%d scan=%d both=%d relay_only=%d scan_only=%d fixed_diff=%s tier_disagree=%s scan_only_why=%s ratios(n,min,med,max)=%s scan_age=%ds",
+                             cmp["relay"], cmp["scan"], cmp["both"], cmp["relay_only"], cmp["scan_only"], cmp["fixed_diff"], cmp["tier_disagree"],
                              sc.explain(cmp["scan_only_slugs"]), cmp["ratios"],
                              max(0, int(time.time() - (scan.get("asof") or 0))))
                 except asyncio.CancelledError:

@@ -83,7 +83,7 @@ class SameAsScan(unittest.TestCase):
     def test_the_scans_own_comparison_finds_no_difference(self):
         s = make()
         c = rowlist.compare(s.screen(stream_books(), NOW)["doc"], SCAN_ROWS)
-        self.assertEqual((c["relay_only"], c["scan_only"], c["fixed_diff"], c["floor50_disagree"]), (0, 0, {}, 0))
+        self.assertEqual((c["relay_only"], c["scan_only"], c["fixed_diff"], c["tier_disagree"]), (0, 0, {}, {}))
         self.assertEqual(c["relay"], c["both"])
 
     def test_events_fetch_failure_keeps_the_previous_list(self):
@@ -239,6 +239,21 @@ class Compare(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Tiers(unittest.TestCase):
+    def test_every_win_size_counts_not_just_one(self):
+        s = make(Clock())
+        s.subscribe_set()
+        doc = s.screen(stream_books(), NOW)["doc"]
+        other = json.loads(json.dumps(doc))
+        hit = [r for r in other["rows"] if (r["s"].get("L") or {}).get("w")]
+        self.assertTrue(hit)
+        w = hit[0]["s"]["L"]["w"]
+        gone = sorted(w, key=int)[-1]
+        del w[gone]
+        self.assertEqual(rowlist.compare(doc, other)["tier_disagree"], {gone: 1})
+        self.assertEqual(rowlist.compare(doc, doc)["tier_disagree"], {})
 
 
 class Ratios(unittest.TestCase):

@@ -178,11 +178,11 @@ def _close(a, b, tol):
 
 def compare(relay_doc, scan_doc):
     """Counts only: how the relay's row list differs from the scan's. Rows on only one side are expected at the edges (a book moved between the scan's clock and now);
-    `fixed_diff` counts rows whose fixed fields differ (market open interest and turnover within 5% count as equal); `floor50_disagree` = rows where only one side can pay a $50 win."""
+    `fixed_diff` counts rows whose fixed fields differ (market open interest and turnover within 5% count as equal); `tier_disagree` = {win size: rows} where only one side's book can pay that win size (the page picks the floor, $5 to $1000, so every size counts; books moving within the scan's age cause a few)."""
     ra = {r["slug"]: r for r in (relay_doc or {}).get("rows", [])}
     rb = {r["slug"]: r for r in (scan_doc or {}).get("rows", [])}
     both = ra.keys() & rb.keys()
-    diff, f50 = Counter(), 0
+    diff, tiers = Counter(), Counter()
     rat = {"mo": [], "oi": []}  # relay / scan, where both exist: tells a stats difference from a sibling-sum difference
     for s in both:
         for k, x, y in (("mo", ra[s].get("mo"), rb[s].get("mo")), ("oi", ((ra[s].get("s") or {}).get("st") or {}).get("oi"), ((rb[s].get("s") or {}).get("st") or {}).get("oi"))):
@@ -194,8 +194,9 @@ def compare(relay_doc, scan_doc):
             if not same:
                 diff[f] += 1
         lx, ly = (ra[s].get("s") or {}).get("L"), (rb[s].get("s") or {}).get("L")
-        wx, wy = "50" in ((lx or {}).get("w") or {}), "50" in ((ly or {}).get("w") or {})
-        f50 += wx != wy
+        wx, wy = set((lx or {}).get("w") or {}), set((ly or {}).get("w") or {})
+        for t in wx ^ wy:
+            tiers[t] += 1
     return {"relay": len(ra), "scan": len(rb), "both": len(both), "relay_only": len(ra.keys() - rb.keys()), "scan_only": len(rb.keys() - ra.keys()),
-            "fixed_diff": dict(diff), "floor50_disagree": f50, "scan_only_slugs": sorted(rb.keys() - ra.keys()),
+            "fixed_diff": dict(diff), "tier_disagree": {k: tiers[k] for k in sorted(tiers, key=int)}, "scan_only_slugs": sorted(rb.keys() - ra.keys()),
             "ratios": {k: ((len(v), round(min(v), 2), round(sorted(v)[len(v) // 2], 2), round(max(v), 2)) if v else None) for k, v in rat.items()}}
