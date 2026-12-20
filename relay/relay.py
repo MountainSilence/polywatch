@@ -163,6 +163,7 @@ class Config:
         self.screen_shadow = env.get("SCREEN_SHADOW", "0").strip() == "1"   # shadow run of the relay's own screening (off by default; logs counts only, serves nothing)
         self.rows_url = env.get("ROWS_URL", "https://mountainsilence.github.io/polywatch/rows.json").strip()   # the scan's row list, to compare with
         self.events_seconds = float(env.get("EVENTS_SECONDS", "300"))      # shadow: how often the events pages are fetched (while a page is asking)
+        self.rowlist_stale = float(env.get("ROWLIST_STALE_SECONDS", "120"))  # /rowlist refuses a list older than this (the page then uses the scan's)
         self.screen_seconds = float(env.get("SCREEN_SECONDS", "20"))       # shadow: how often the stream books are screened
         self.compare_seconds = float(env.get("COMPARE_SECONDS", "60"))     # shadow: how often the scan's row list is fetched and compared
         self.screen_max = int(env.get("SCREEN_MAX", "900"))                # shadow: most extra markets subscribed (candidates not remembered as hopeless, plus siblings)
@@ -221,7 +222,9 @@ class State:
         self.shadow_wanted = set()   # shadow: slugs to subscribe
         self.shadow_keep = set()     # shadow: slugs whose stream books are kept (candidates + needed siblings)
         self.shadow_dirty = False    # shadow: new slugs to subscribe soon
-        self.shadow_doc = None       # the relay's own row list (rows.json format), not served yet
+        self.shadow_doc = None       # the relay's own row list (rows.json format), latest pass
+        self.rowlist_doc = None      # the last pass that was `ready` (every book in): what /rowlist serves
+        self.rowlist_at = None       # monotonic time of that pass
         self.shadow_log = None       # last shadow summary, to log only on change
         self.shadow_log_at = 0.0
         self.shadow_cmp_at = 0.0
@@ -919,6 +922,8 @@ async def shadow_loop(app):
             out = await loop.run_in_executor(None, sc.screen, dict(state.shadow_books))
             _shadow_sets(app)
             state.shadow_doc = out["doc"]
+            if out["ready"] and out["doc"] is not None:
+                state.rowlist_doc, state.rowlist_at = out["doc"], time.monotonic()
             c = out["counts"]
             line = ("shadow screen: candidates=%d subscribe=%d keep=%d books=%d checked=%d remembered=%d pending=%d nobook=%d expired=%d rows=%d watching=%d siblings_pending=%d sib_ok=%d sib_nobook=%d sib_nooi=%d m_unknown=%d ready=%d"
                     % (len(sc.candidates), len(state.shadow_wanted), len(state.shadow_keep), len(state.shadow_books), c.get("checked", 0), c.get("remembered", 0),
@@ -1254,6 +1259,25 @@ async def rows(request):
     return resp
 
 
+async def rowlist_endpoint(request):
+    """The relay's own screened row list (the scan's rows.json format, plus src/scope/age), for the page to prefer over the scan's file. The relay token or the public token may read it.
+    503 {"error":"off"} when screening is not enabled, {"error":"starting"} while the first complete pass is not in yet or the last one is older than ROWLIST_STALE_SECONDS: the page then uses the scan's list."""
+    cfg, state = request.app["cfg"], request.app["state"]
+    scope = _rows_scope(request)
+    if scope is None:
+        return web.json_response({"error": "unauthorized"}, status=401, headers={"Cache-Control": "no-store"})
+    if state.screener is None:
+        return web.json_response({"error": "off"}, status=503, headers={"Cache-Control": "no-store"})
+    _demand(state)   # a request wakes the stream and the screening, so the next ask is warm
+    age = None if state.rowlist_at is None else time.monotonic() - state.rowlist_at
+    if state.rowlist_doc is None or age > cfg.rowlist_stale:
+        return web.json_response({"error": "starting"}, status=503, headers={"Cache-Control": "no-store"})
+    body = dict(state.rowlist_doc, src="relay", scope=scope, age=int(age))
+    resp = web.Response(text=json.dumps(body, separators=(",", ":")), content_type="application/json", headers={"Cache-Control": "no-store"})
+    resp.enable_compression()
+    return resp
+
+
 async def positions(request):
     cfg, state = request.app["cfg"], request.app["state"]
     if not _bearer_ok(request, cfg.token):
@@ -1332,6 +1356,7 @@ def make_app(cfg=None):
     app.router.add_get("/positions", positions)
     app.router.add_get("/books", books)
     app.router.add_get("/rows", rows)
+    app.router.add_get("/rowlist", rowlist_endpoint)
     app.router.add_route("OPTIONS", "/{tail:.*}", preflight)
     app.on_startup.append(on_startup)
     app.on_cleanup.append(on_cleanup)

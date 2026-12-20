@@ -922,6 +922,56 @@ class ShadowLoopTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue({it["slug"] for it in self.state.screener.candidates} & subscribed)
 
 
+class RowlistEndpointTests(unittest.IsolatedAsyncioTestCase):
+    """/rowlist serves the relay's own screened list (the scan's rows.json format) when it is complete and fresh; otherwise 503 and the page uses the scan's file."""
+    start = StreamBooksTests.start
+    asyncTearDown = StreamBooksTests.asyncTearDown
+    book = StreamBooksTests.book
+    PX = staticmethod(StreamBooksTests.PX)
+    books = StreamBooksTests.books
+    PUB = "pub-" + "p" * 28
+
+    def _patched(self):
+        from unittest import mock
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import test_rowlist as trl
+        real_config = relay.rowlist.screen.Config
+        return trl, (mock.patch.object(relay.rowlist.screen, "get_json", trl.fake_get_json),
+                     mock.patch.object(relay.rowlist.screen, "Config", lambda **kw: real_config(now=trl.NOW)))
+
+    async def test_serves_the_complete_list_with_either_token_and_refuses_the_rest(self):
+        trl, (p1, p2) = self._patched()
+        with p1, p2:
+            await self.start(cands=["c1"], SCREEN_SHADOW="1", SCREEN_SECONDS="0.05", EVENTS_SECONDS="1000", COMPARE_SECONDS="1000", SCREEN_TTL_SECONDS="1000", PUBLIC_TOKEN=self.PUB)
+            self.assertEqual((await self.client.get("/rowlist")).status, 401)
+            self.assertEqual((await self.client.get("/rowlist", headers={"Authorization": "Bearer nope"})).status, 401)
+            seen = set()
+            body = None
+            for _ in range(400):                      # the first asks are 503 "starting" (and wake the stream and the screening)
+                r = await self.client.get("/rowlist", headers=self.auth)
+                if r.status == 200:
+                    body = await r.json()
+                    break
+                seen.add((r.status, (await r.json())["error"]))
+                await asyncio.sleep(0.05)
+            self.assertIsNotNone(body, "never became ready")
+            self.assertTrue(seen <= {(503, "starting")}, seen)
+            self.assertEqual((body["src"], body["scope"], body["v"]), ("relay", "full", 1))
+            self.assertIsInstance(body["age"], int)
+            self.assertEqual(body["rows"], self.state.rowlist_doc["rows"])
+            self.assertTrue(all({"slug", "event", "title", "side", "fee", "end", "grp", "s"} <= set(r) for r in body["rows"]))   # (the fake stream's flat books may qualify nothing; the format is tested in test_rowlist)
+            pub = await (await self.client.get("/rowlist", headers={"Authorization": "Bearer " + self.PUB})).json()
+            self.assertEqual((pub["scope"], pub["rows"]), ("public", body["rows"]))
+            self.state.rowlist_at -= 10_000            # an old list is never served
+            r = await self.client.get("/rowlist", headers=self.auth)
+            self.assertEqual((r.status, (await r.json())["error"]), (503, "starting"))
+
+    async def test_screening_off_answers_off(self):
+        await self.start(cands=["c1"])
+        r = await self.client.get("/rowlist", headers=self.auth)
+        self.assertEqual((r.status, (await r.json())["error"]), (503, "off"))
+
+
 async def stop_demand(test):
     for _ in range(300):
         if test.state.stream_state == "off":

@@ -271,8 +271,25 @@ function jbuild(j){
   }
   document.querySelectorAll('.rw[data-s]').forEach(row=>paint(row,SM.get(row.dataset.s)));  // lines, whole-book numbers and the sort key from the same summary the live refresh uses
 }
-try{const r=await fetch('rows.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw 0;jbuild(await r.json())}
+// Which list to draw: the relay's own (/rowlist, screened from its live books) when a token is saved and the relay has a complete, fresh one; otherwise the scan's rows.json (the fallback, always there). ?list=scan forces the scan's.
+async function pickList(){
+  let t='';try{t=localStorage.getItem('pw_tok')||''}catch(e){}
+  if(new URLSearchParams(location.search).get('list')!=='scan'&&t){
+    const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),4000);
+    try{
+      const r=await fetch('__RELAY__/rowlist',{headers:{Authorization:'Bearer '+t},cache:'no-store',signal:ctl.signal});
+      if(r.ok){const j=await r.json();if(j&&Array.isArray(j.rows)&&j.rows.length)return {j,src:'relay list'}}
+      else if(r.status===503){const j=await r.json().catch(()=>null);if(j&&j.error==='starting')warm=true}  // the relay is warming up: look again soon
+    }catch(e){}finally{clearTimeout(to)}
+  }
+  const r=await fetch('rows.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw 0;
+  return {j:await r.json(),src:'scan list'};
+}
+let warm=false;
+try{const L=await pickList();jbuild(L.j);srcNote=L.src}
 catch(e){srcNote='rows.json failed';document.querySelector('.vw[data-v=main]').innerHTML="<p>Couldn't load the rows (rows.json). The page tries again at its next reload, within 2 minutes.</p>"}
+// the relay said it is still starting: reload once in 30 s to pick up its list (at most 3 times in a row, so a stuck relay does not make the page reload for ever)
+try{const n=+(sessionStorage.getItem('pw_warm')||0);if(warm&&n<3){sessionStorage.setItem('pw_warm',String(n+1));setTimeout(()=>{if(typeof go==='function')go()},30000)}else if(!warm)sessionStorage.removeItem('pw_warm')}catch(e){}
 document.documentElement.classList.add('built');
 // each group's Watching drawer remembers whether it was left open (the page reloads every 2 minutes); stale keys are dropped on the next toggle
 const OK='pw_open',gk=d=>((d.closest('.vw')||{dataset:{}}).dataset.v||'')+'|'+d.dataset.d+'|'+d.dataset.m;
