@@ -29,7 +29,7 @@ with open("sample.json", "w", encoding="utf-8") as f: json.dump([raw[x] for x in
 fmt_usd = lambda v: f"${v/1e6:.2f}M" if v >= 1e6 else (f"${v/1e3:.{0 if v >= 1e5 else 1}f}K" if v >= 1e3 else f"${v:,.0f}")
 clock = lambda d: d.strftime("%I:%M %p").lstrip("0")
 
-VIEWS = (("main", "Main", ""), ("sports", "Sports", "sports"), ("short", "Short-cycle", "short"))  # key, button label, candidate class
+VIEWS = (("main", "Main", ""), ("short", "Short-cycle", "short"))  # key, button label, candidate class
 css = """
 body{margin:0;background:#0b0f19;color:#f1f5f9;font-family:-apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums}
 .wrap{max-width:540px;margin:auto;padding-bottom:calc(140px + env(safe-area-inset-bottom))}
@@ -205,7 +205,7 @@ function paint(row,S){
   return !!wf&&L.p0>=MINPX-1e-9;
 }
 const $=id=>document.getElementById(id),wrap=document.querySelector('.wrap');
-// views: Main / Sports / Short-cycle strip under the positions bar; one container shows at a time, the choice is saved on this device (the page reloads every 2 minutes)
+// views: Main / Short-cycle strip under the positions bar; one container shows at a time, the choice is saved on this device (the page reloads every 2 minutes)
 const VK='pw_view';let VIEW='main';
 function setView(v,save){
   if(![...document.querySelectorAll('.vw')].some(x=>x.dataset.v===v))v='main';
@@ -223,9 +223,8 @@ const jpad=n=>(n<10?'0':'')+n,jday=d=>d.getFullYear()+'-'+jpad(d.getMonth()+1)+'
 const jclock=d=>{const h=d.getHours();return (h%12||12)+':'+jpad(d.getMinutes())+' '+(h<12?'AM':'PM')};
 const jspan=m=>m<60?m+'m':m<2880?Math.floor(m/60)+'h':Math.floor(m/1440)+'d';
 const jmult=(t,cls)=>{const slow=t===null||Math.round(t)<10;return `<span class='${cls||''}${slow?' warn':''}'>(${t===null?'n/a':t<1?'<1x':Math.round(t)+'x'})</span>`};
-function jsub(r,nowS){  // a group's sub-bar text: "5:29 PM \u00b7 30h"; sports: "7:15 AM \u00b7 kickoff in 9h", or "started 2h ago" once under way
+function jsub(r,nowS){  // a group's sub-bar text: "5:29 PM \u00b7 30h"
   const g=new Date(r.grp*1000);
-  if(r.cls==='sports'&&r.start){const m=Math.floor((r.grp-nowS)/60);return jclock(g)+' \u00b7 '+(m>0?'kickoff in '+jspan(m):'started '+jspan(-m)+' ago')}
   return jclock(g)+' \u00b7 '+jspan(Math.max(0,Math.floor((r.grp-nowS)/60)));
 }
 function jhead(first,d){  // a day bar: the date only; TODAY / TONIGHT (first group at 5 PM or later) for today
@@ -244,7 +243,7 @@ function jrow(x,nowS){
 }
 function jbuild(j){
   if(!j||!Array.isArray(j.rows))throw 0;
-  const nowS=Date.now()/1000,V={main:[],sports:[],short:[]},SM=new Map();
+  const nowS=Date.now()/1000,V={main:[],short:[]},SM=new Map();
   for(const r of j.rows){  // listed when its book can pay the floor, else Watching (near)
     const S=r.s||null,wf=S&&S.L&&S.L.w[MIN],ok=!!(wf&&wf[1]>0);SM.set(r.slug,S);
     (V[r.cls||'main']||V.main).push({r,S,near:!ok,c:ok?wf[0]/wf[1]:(S&&S.L?cost(S.L.p0,r.fee):1),p:S&&S.L?S.L.T[1]:0});

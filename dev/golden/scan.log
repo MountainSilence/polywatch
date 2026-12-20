@@ -1,16 +1,12 @@
 Fetching Polymarket US events (7d)...
 Events fetched: 29 in Ns
-Candidates: 25 | dropped: {'[short] endDate beyond window': 1, '[sports] endDate beyond window': 1, 'event closed/ended': 1, 'one-sided quote': 1, 'quote outside bands': 2, 'spread too wide': 1, "this outcome's own date beyond window": 1}
-Checking 25 books...
+Candidates: 21 | dropped: {'[short] endDate beyond window': 1, 'event closed/ended': 1, 'one-sided quote': 1, 'quote outside bands': 2, 'sports': 5, 'spread too wide': 1, "this outcome's own date beyond window": 1}
+Checking 21 books...
 One-sided drops: {'bids only': 1} | with a price in band: 0 | of those, buy side pays >= $50: 0
-Found 19 markets within 7 days. Book drops: {'ERROR KeyError': 1, 'done (best return under 1%)': 1, 'never traded': 1, 'not open': 1, 'one-sided/empty': 1, 'price outside bands': 1, 'profit under floor': 2} | total Ns
-No-M rows: 15 of 17 | single live outcome: 14 | lookup failed: 1
+Found 15 markets within 7 days. Book drops: {'ERROR KeyError': 1, 'done (best return under 1%)': 1, 'never traded': 1, 'not open': 1, 'one-sided/empty': 1, 'price outside bands': 1, 'profit under floor': 2} | total Ns
+No-M rows: 11 of 13 | single live outcome: 10 | lookup failed: 1
   NOM BTC Up or Down Hourly | Dec 20, 1:00AM - 2:00AM | ev_n=1 ev_oi=3000.0 | listed markets=1 [('m11', False, False, True)]
   NOM US Diesel Prices on December 14th | Above $5.2450 | ev_n=1 ev_oi=3000.0 | listed markets=1 [('m1', False, False, True)]
-  NOM Atalanta BC vs. SSC Napoli | Tie (Reg. Time) | ev_n=1 ev_oi=6000.0 | listed markets=1 [('m9', False, False, True)]
-  NOM UTA Jazz vs. CLE Cavaliers | Cleveland Cavaliers | ev_n=1 ev_oi=6000.0 | listed markets=1 [('m14', False, False, True)]
-  NOM UTSA vs. Air Force | UTSA | ev_n=1 ev_oi=6000.0 | listed markets=1 [('m15', False, False, True)]
-  NOM Torino FC vs. Cagliari Calcio | Cagliari Calcio (Reg. Time) | ev_n=1 ev_oi=6000.0 | listed markets=1 [('m10', False, False, True)]
   NOM Oracle Q2 FY2027 Remaining Performance Obligations (RPO | Above $717.5 Billion | ev_n=1 ev_oi=20000.0 | listed markets=1 [('m3', False, False, True)]
   NOM The Voice S30 Winner | Connor Closs | ev_n=1 ev_oi=5044.0 | listed markets=1 [('m2', False, False, True)]
   NOM Lookup Fails | Delta | ev_n=2 ev_oi=None | listed markets=2 [('m24', False, False, True), ('m25', False, False, True)]
@@ -20,15 +16,15 @@ No-M rows: 15 of 17 | single live outcome: 14 | lookup failed: 1
   NOM Film C Critic Score | Above 70 | ev_n=1 ev_oi=9000.0 | listed markets=1 [('m5', False, False, True)]
   NOM Top Netflix Movie This Week | Movie A | ev_n=1 ev_oi=40000.0 | listed markets=1 [('m4', False, False, True)]
   NOM Near Miss In A Listed Group | Outcome Z | ev_n=1 ev_oi=4000.0 | listed markets=1 [('m8', False, False, True)]
-Market open interest under $1,000: hid 2 of 19
-Watching 2 outcomes whose books are too thin right now; 15 qualify
-Open interest looked up for 21 outcomes | total Ns
-Flag n: 2 of 15 rows; BTC Up or Down Hourly | Dec 20, 1:00AM - 2:00AM; Gas Prices This Week | Above $3
-Flag d: 1 of 15 rows; Will Rain Fall by December 31? | Yes?
-Unflagged sample: US Diesel Prices on December 14th; Atalanta BC vs. SSC Napoli; UTA Jazz vs. CLE Cavaliers; UTSA vs. Air Force; Torino FC vs. Cagliari Calcio; Multi Winner; Multi Winner; Oracle Q2 FY2027 Remaining Performance Obligations (RPO)?; The Voice S30 Winner; Lookup Fails; Film C Critic Score; Top Netflix Movie This Week
+Market open interest under $1,000: hid 2 of 15
+Watching 2 outcomes whose books are too thin right now; 11 qualify
+Open interest looked up for 17 outcomes | total Ns
+Flag n: 2 of 11 rows; BTC Up or Down Hourly | Dec 20, 1:00AM - 2:00AM; Gas Prices This Week | Above $3
+Flag d: 1 of 11 rows; Will Rain Fall by December 31? | Yes?
+Unflagged sample: US Diesel Prices on December 14th; Multi Winner; Multi Winner; Oracle Q2 FY2027 Remaining Performance Obligations (RPO)?; The Voice S30 Winner; Lookup Fails; Film C Critic Score; Top Netflix Movie This Week
 assetPriceTerms seen: [{'x': 1}]
 - BTC Up or Down Hourly | Dec 20, 1:00AM - 2:00AM | {'market.endDate': '2026-12-20T22:00:00Z', 'event.endDate': '2026-12-20T22:00:00Z'}
 - US Diesel Prices on December 14th | Above $5.2450 | {'market.endDate': '2026-12-21T03:00:00Z', 'event.endDate': '2026-12-21T03:00:00Z'}
-- Atalanta BC vs. SSC Napoli | Tie (Reg. Time) | {'market.endDate': '2026-12-21T16:00:00Z', 'event.endDate': '2026-12-21T16:00:00Z', 'event.startTime': '2026-12-21T05:00:00Z'}
-- UTA Jazz vs. CLE Cavaliers | Cleveland Cavaliers | {'market.endDate': '2026-12-21T16:00:00Z', 'event.endDate': '2026-12-21T16:00:00Z', 'event.startTime': '2026-12-21T06:00:00Z'}
-- UTSA vs. Air Force | UTSA | {'market.endDate': '2026-12-21T16:00:00Z', 'event.endDate': '2026-12-21T16:00:00Z', 'event.startTime': '2026-12-21T07:00:00Z'}
+- Multi Winner | Alpha | {'market.endDate': '2026-12-22T02:00:00Z', 'event.endDate': '2026-12-22T02:00:00Z'}
+- Multi Winner | Beta | {'market.endDate': '2026-12-22T02:00:00Z', 'event.endDate': '2026-12-22T02:00:00Z'}
+- Oracle Q2 FY2027 Remaining Performance Obligations (RPO)? | Above $717.5 Billion | {'market.endDate': '2026-12-22T03:00:00Z', 'event.endDate': '2026-12-22T03:00:00Z'}

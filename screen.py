@@ -3,7 +3,7 @@
 No page, no files, no clock of its own: the caller says what "now" is (Config) and how to fetch (`get_json`), so the same code can run in the scan (REST, from a GitHub runner)
 and in the relay (the books it already holds from the markets stream). Pieces, in the order a run uses them:
   fetch_events(get_json, cfg)             every active event in the window
-  list_candidates(events, cfg)            classify (core / sports / short-cycle), date window, quote pre-filter
+  list_candidates(events, cfg)            classify (core / short-cycle; sports are dropped), date window, quote pre-filter
   check_book(it, md, market, tally)       one candidate + its order book -> a row, or None when the book drops it (the bands, the $50 floor, Watching)
   order_results(results)                  group time and sort
   add_market_oi(results, events, get_json)  the whole-market open interest (M) from the event's other outcomes
@@ -25,21 +25,21 @@ PRICE_CAP = 0.99  # never walk the book past this price per contract
 DONE_RETURN = 0.01  # an outcome whose best price returns under 1% after fees is "done": not worth watching
 TAKER_FEE = 0.10  # fallback only: each market carries its own feeCoefficient (0.11 on Micron), used when present; fee = coefficient x price x (1 - price) per contract
 MIN_MARKET_OI = 1_000  # hide markets whose whole-market open interest ($) is below this
-# Only sports and short-cycle markets are excluded
+# Sports and esports are never scanned (Rob removed them on 2026-12-20). How they worked, the code that was removed and how to bring it back: claude/polywatch-sports-archive.md in the Claude project (last commit that had it: ebc5bfc)
 SPORTS = {"sports","esports"}
 SHORT_TAGS = {"15m","1h","daily","daily-close","up-or-down","recurring"}
 SHORT_SUFFIX = ("-15m","-1h","-1d","-hourly","-daily")
-# Sports and short-cycle markets are scanned too and shown in their own views (Main / Sports / Short-cycle strip). INCLUDE (comma separated: sports, short) picks which classes are scanned; unset = both; INCLUDE= (empty) = neither, the old behavior.
+# Short-cycle markets are scanned too and shown in their own view (Main / Short-cycle strip). INCLUDE (comma separated; `short` is the only class that exists) picks which classes are scanned; unset = short; INCLUDE= (empty) = none, the old behavior.
 def include_from_env():
-    return {x.strip() for x in os.environ.get("INCLUDE", "sports,short").split(",") if x.strip()}
+    return {x.strip() for x in os.environ.get("INCLUDE", "short").split(",") if x.strip()}
 
 BASE = "https://gateway.polymarket.us/v1"
 HEADERS = {"User-Agent": "polymarket-us-scanner/1.0", "Accept-Encoding": "gzip"}
-# Sports and short-cycle markets get a shorter window than the main list (Rob, 2026-12-20): end of the game day (the end date) within 2 days
-CLASS_DAYS = {"sports": 2, "short": 2}
+# Short-cycle markets get a shorter window than the main list (Rob, 2026-12-20): the end date within 2 days
+CLASS_DAYS = {"short": 2}
 
 class Config:
-    """The clock and the window one run works to. `include` = which of sports / short to scan (default: INCLUDE from the environment); `full` = download every event, to check the date filter isn't losing anything."""
+    """The clock and the window one run works to. `include` = which classes to scan (only `short`; default: INCLUDE from the environment); `full` = download every event, to check the date filter isn't losing anything."""
     def __init__(self, now=None, days_ahead=DAYS_AHEAD, include=None, full=False):
         self.now = now or datetime.now(timezone.utc)
         self.days_ahead, self.full = days_ahead, full
@@ -102,20 +102,7 @@ def parse_dt(v):
         d = datetime.fromisoformat(s.replace("Z", "+00:00"))
         return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
     except ValueError: return None
-def is_game(m):
-    """A two-team game market (marketType "moneyline": one market per game, the two teams are its two sides, YES = the long side's team wins)."""
-    return m.get("marketType") == "moneyline"
-
-def game_team(m, side):
-    """The team behind the side we'd buy in a game market: YES = the long side's team, NO = the other team (the app shows that side as the other team's button). "" if the sides are not two teams.
-    A game market has no outcome of its own: its title is just the game ("UTSA vs Air Force", spelled a little differently from the event's "UTSA vs. Air Force", so it used to pass for an outcome)."""
-    sides = m.get("marketSides") or []
-    pick = [x for x in sides if bool(x.get("long")) == (side == "YES")]
-    if len(sides) != 2 or len(pick) != 1: return ""
-    return str((pick[0].get("team") or {}).get("name") or pick[0].get("description") or "").strip()
-
 def get_outcome(m, ev_title, base_q):
-    if is_game(m): return ""  # named later, once the side we'd buy is known (game_team)
     skip = {"", "yes", "no", base_q.lower(), (ev_title or "").lower()}
     long_side = next((x.get("description") for x in (m.get("marketSides") or []) if x.get("long")), None)
     for v in (m.get("subtitle"), m.get("title"), long_side):
@@ -232,11 +219,9 @@ def list_candidates(events, cfg):
             cat, sub = (m.get("category") or ecat).lower(), (m.get("subcategory") or esub).lower()
             ser = (m.get("seriesSlug") or eser).lower()
             tags = etags | {(t.get("slug") if isinstance(t, dict) else str(t)).lower() for t in (m.get("tags") or [])}
-            cls = ""  # "" = the normal watchlist; "sports"/"short" only appear when cfg.include lets them in
-            if cat in SPORTS or (tags & SPORTS):
-                if "sports" not in cfg.include: drop["sports"] += 1; continue
-                cls = "sports"
-            elif ser.endswith(SHORT_SUFFIX) or (tags & SHORT_TAGS):
+            cls = ""  # "" = the normal watchlist; "short" only appears when cfg.include lets it in
+            if cat in SPORTS or (tags & SPORTS): drop["sports"] += 1; continue  # sports are not scanned (see the note at SPORTS)
+            if ser.endswith(SHORT_SUFFIX) or (tags & SHORT_TAGS):
                 if "short" not in cfg.include: drop["short cycle"] += 1; continue
                 cls = "short"
             dk = (lambda k: f"[{cls}] {k}") if cls else (lambda k: k)
@@ -258,7 +243,7 @@ def list_candidates(events, cfg):
                 mid = (qa + qb) / 2
                 if not (0.005 <= mid <= 0.27 or 0.73 <= mid <= 0.995): drop[dk("quote outside bands")] += 1; continue
             dates = {"market.endDate": m.get("endDate"), "event.endDate": ev.get("endDate"), "event.eventDate": ev.get("eventDate"), "event.startTime": ev.get("startTime")}
-            candidates.append({"ev":ev.get("title") or base_q,"slug":slug,"eslug":eslug,"q":base_q,"opt":opt,"game":is_game(m),"tag":f"{cat} - {sub}" if sub else (cat or "general"),"end_dt":end_dt,"v24":num(m.get("volume24hr")),"vtot":num(m.get("volume")),"oi":0.0,"fee":num(m.get("feeCoefficient")),"kind":flag_kind(m, ev),"cls":cls,"start":parse_dt(ev.get("startTime")),"dates":{k:v for k,v in dates.items() if v}})
+            candidates.append({"ev":ev.get("title") or base_q,"slug":slug,"eslug":eslug,"q":base_q,"opt":opt,"tag":f"{cat} - {sub}" if sub else (cat or "general"),"end_dt":end_dt,"v24":num(m.get("volume24hr")),"vtot":num(m.get("volume")),"oi":0.0,"fee":num(m.get("feeCoefficient")),"kind":flag_kind(m, ev),"cls":cls,"dates":{k:v for k,v in dates.items() if v}})
             raw[slug] = {"event":{k:v for k,v in ev.items() if k not in ("markets","description")},"market":{k:v for k,v in m.items() if k != "description"}}
     return candidates, drop, raw
 
@@ -302,7 +287,7 @@ def check_book(it, md, market, tally):
         if (1 - c0) / c0 < DONE_RETURN: tally.book_drop[bk(it, "done (best return under 1%)")] += 1; return None
         tally.book_drop[bk(it, "profit under floor")] += 1
     cap_profit = walk_ladder(ladder, float("inf"))[1]  # the most this outcome's book can pay
-    it.update({"side":side,"opt":game_team(market, side) if it.get("game") else it["opt"],"ladder":ladder,"best_usd":s_lo,"best_cost":s_lo / n_lo,"cap_profit":cap_profit,"prob":prob,"bid":bb,"ask":ba,"oi":num(st.get("openInterest")),"last_trade":parse_dt(st.get("lastTradeSetTime")),"traded_qty":num(st.get("sharesTraded")),"vtot":vtot,"near":near})
+    it.update({"side":side,"ladder":ladder,"best_usd":s_lo,"best_cost":s_lo / n_lo,"cap_profit":cap_profit,"prob":prob,"bid":bb,"ask":ba,"oi":num(st.get("openInterest")),"last_trade":parse_dt(st.get("lastTradeSetTime")),"traded_qty":num(st.get("sharesTraded")),"vtot":vtot,"near":near})
     return it
 
 def order_results(results):
@@ -310,7 +295,7 @@ def order_results(results):
     # group time: the end time to the minute, with :59 snapped forward a minute (8:59 PM Pacific = 11:59 PM Eastern belongs with 9:00 PM = midnight Eastern; 11:59 PM moves to the next day's 12:00 AM).
     # Used only for grouping, sorting and the sub-bar label; the real end time is kept on the row.
     for x in results:
-        g = (x["start"] if x["cls"] == "sports" and x.get("start") else x["end_dt"]).astimezone().replace(second=0, microsecond=0)  # sports: kickoff (the end date is the end of the game day, up to a day late)
+        g = x["end_dt"].astimezone().replace(second=0, microsecond=0)
         x["grp_dt"] = g + timedelta(minutes=1) if g.minute == 59 else g
     # days stay in date order; within a day, earliest group time first; within the same group time, highest return first (lower cost = higher return)
     results.sort(key=lambda x: (x["grp_dt"].date(), x["grp_dt"], x["best_cost"], x["end_dt"], -x["cap_profit"]))
@@ -346,15 +331,13 @@ def add_market_oi(results, events, get_json):
 # everything about a row that does not change second to second, plus the book summary at scan time ("s", the same shape the relay's /rows serves)
 def row_json(m, raw):
     ev = m["ev"]
-    if m.get("game"): out, keep = m["opt"], True  # the team we'd back: shown even though the event title names it
-    else:
-        out = m["opt"] or (m["q"] if m["q"] != ev else "")
-        keep = bool(out) and out.lower() not in ev.lower()
+    out = m["opt"] or (m["q"] if m["q"] != ev else "")
+    keep = bool(out) and out.lower() not in ev.lower()
     fee = m.get("fee") or TAKER_FEE
     has_m = m["ev_n"] > 1 and m["ev_oi"] is not None
     return {"slug": m["slug"], "event": m["eslug"], "title": ev, "out": out if out and keep else "",
             "side": m["side"], "fee": fee, "cls": m.get("cls") or "", "cat": m["tag"].upper(), "chip": m.get("kind") or "",
-            "end": int(m["end_dt"].timestamp()), "grp": int(m["grp_dt"].timestamp()), "start": int(m["start"].timestamp()) if m.get("start") else None,
+            "end": int(m["end_dt"].timestamp()), "grp": int(m["grp_dt"].timestamp()),
             "mo": m["ev_oi"] if has_m else None, "mt": m.get("ev_turn") if has_m else None,  # M: whole-market open interest and its turnover (only when the event has 2+ live outcomes)
             "s": row_summary(raw[m["slug"]]["book"], m["side"], fee)}
 
@@ -409,7 +392,7 @@ def run(get_json=get_json, cfg=None):
     print(f"Watching {len(near)} outcomes whose books are too thin right now; {len(results)} qualify", flush=True)
     if os.environ.get("DIAG"):  # diag-include workflow only
         print(f"DIAG include={sorted(cfg.include)} | candidates by class: {dict(Counter(c['cls'] or 'core' for c in candidates))}", flush=True)
-        for cl in ("core", "sports", "short"):
+        for cl in ("core", "short"):
             q = [r for r in results if (r["cls"] or "core") == cl]; w = [r for r in near if (r["cls"] or "core") == cl]
             print(f"DIAG {cl}: qualifying {len(q)} | watching {len(w)} | qualifying by category {dict(Counter(r['tag'] for r in q).most_common(8))}", flush=True)
             for r in sorted(q, key=lambda r: r["best_cost"])[:15]:

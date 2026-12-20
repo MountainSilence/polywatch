@@ -1,12 +1,12 @@
 name: diag-include
-# One-off diagnostic: run the scan with sports and/or short-cycle markets let in, and read the log.
+# One-off diagnostic: run the scan with short-cycle markets let in, and read the log.
 # Builds into /tmp and never deploys, so the public page is untouched.
 on:
   workflow_dispatch:
     inputs:
       include:
-        description: "classes to let in, comma separated (sports, short)"
-        default: "sports,short"
+        description: "classes to let in, comma separated (only: short)"
+        default: "short"
 permissions:
   contents: read
 jobs:

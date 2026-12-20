@@ -38,18 +38,17 @@ OI.update({'m6':'4000','m7':'4000','m8':'4000'})
 EV += [ev(6,"Near Miss Thin Book","Outcome X",.88,.90,h(40),100,100),   # in the price band but book too thin: goes to the Watching list
        ev(7,"Done Outcome","Outcome Y",.97,.99,h(41),50000,100),          # best price returns < 1%: dropped as "done"
        ev(8,"Near Miss In A Listed Group","Outcome Z",.86,.88,T55,100,100)]  # same end time as m4: lands in m4's group drawer
-# sports and short-cycle rows (own views): sports group by kickoff (event.startTime), the end date is the end of the game day
+# sports markets (m9, m10, m12, m14, m15 here) are never scanned (removed 2026-12-20): they stay in the mock so a test can check that none of them reaches the rows; m11 and m13 are short-cycle (own view)
 OI.update({'m9':'6000','m10':'6000','m11':'3000'})
 EV += [ev(9,"Atalanta BC vs. SSC Napoli","Tie (Reg. Time)",.23,.24,h(20),5000,5000,cat="sports",evx={"startTime":iso(h(9))}),
        ev(10,"Torino FC vs. Cagliari Calcio","Cagliari Calcio (Reg. Time)",.23,.24,h(20),5000,5000,cat="sports",evx={"startTime":iso(h(13))}),
        ev(11,"BTC Up or Down Hourly","Dec 20, 1:00AM - 2:00AM",.80,.82,h(2),3000,3000,cat="crypto",evx={"tags":["up-or-down"]})]
-# two-team game markets (marketType moneyline, as the API sends them): the market title is the game spelled without the event's "vs.", the sides are the two teams (YES = the long side's team).
-# m14 is a NO favorite (long team at 23-24%, so we'd back the other team), m15 a YES favorite; the outcome must name the team we'd back, never the game
+# two-team game markets as the API sends them (marketType moneyline, the sides are the two teams): sports, so they must be dropped too
 OI.update({'m14':'6000','m15':'6000'})
 game=lambda a,b:{"marketType":"moneyline","marketSides":[{"description":a.split()[-1],"long":True,"identifier":"x","team":{"name":a}},{"description":b.split()[-1],"long":False,"identifier":"x","team":{"name":b}}]}
 EV += [ev(14,"UTA Jazz vs. CLE Cavaliers","Utah Jazz vs Cleveland Cavaliers",.23,.24,h(20),5000,5000,cat="sports",evx={"startTime":iso(h(10))},mx=game("Utah Jazz","Cleveland Cavaliers")),
        ev(15,"UTSA vs. Air Force","UTSA vs Air Force",.82,.83,h(20),5000,5000,cat="sports",evx={"startTime":iso(h(11))},mx=game("UTSA","Air Force"))]
-# beyond the 2-day window for sports and short-cycle (the main list keeps 7 days): these two must never reach the page
+# beyond the 2-day window for short-cycle (the main list keeps 7 days; m12 is a sports market as well): these two must never reach the page
 OI.update({'m12':'6000','m13':'3000'})
 EV += [ev(12,"Season Winner Far Out","Team Z",.23,.24,h(72),5000,5000,cat="sports",evx={"startTime":iso(h(70))}),
        ev(13,"BTC price at 5 PM ET on a day 3 days out","Above 90k",.80,.82,h(72),3000,3000,cat="crypto",evx={"tags":["up-or-down"]})]
