@@ -162,18 +162,18 @@ with sync_playwright() as p:
     check("sort scenario: no page errors", not errs, errs); ctx.close()
     # --- books via the relay ---
     box = lambda pg: pg.evaluate("()=>[...document.querySelectorAll('.rw[data-s]')].map(r=>r.dataset.s+'|'+(r.querySelector('.pl')||{}).textContent).sort().join('~')")
-    ctx, pg, seen, errs = run(br, "ok"); direct_state = box(pg); n_direct = len(seen["gw"]); live_direct = pg.locator("#live").inner_text()
+    ctx, pg, seen, errs = run(br, "ok"); direct_state = box(pg); n_direct = len(seen["gw"]); live_direct = pg.locator("#rel").inner_text()
     check("old relay without /rows: page falls back to direct fetches and says nothing about the relay", n_direct > 5 and "relay" not in live_direct, (n_direct, live_direct)); ctx.close()
     ctx, pg, seen, errs = run(br, "books")
     check("relay rows: bearer sent to /rows", seen.get("books_auth") == "Bearer " + TOKEN)
     check("relay rows: no gateway book requests at all", not seen.get("gw"), seen.get("gw"))
-    check("relay rows: header says relay", "relay" in pg.locator("#live").inner_text() and "direct" not in pg.locator("#live").inner_text(), pg.locator("#live").inner_text())
+    check("relay rows: header says relay", "relay" in pg.locator("#rel").inner_text() and "direct" not in pg.locator("#rel").inner_text(), pg.locator("#rel").inner_text())
     check("relay rows: rows and held list identical to direct fetching", box(pg) == direct_state and pg.locator(".hv2 .hr").count() == 4, (box(pg), direct_state))
     check("relay rows: no page errors", not errs, errs); ctx.close()
     ctx, pg, seen, errs = run(br, "books-stale")
-    check("stale relay rows are ignored: every book fetched directly", len(seen.get("gw", [])) >= n_direct - 1 and "relay" not in pg.locator("#live").inner_text(), (len(seen.get("gw", [])), n_direct)); ctx.close()
+    check("stale relay rows are ignored: every book fetched directly", len(seen.get("gw", [])) >= n_direct - 1 and "relay" not in pg.locator("#rel").inner_text(), (len(seen.get("gw", [])), n_direct)); ctx.close()
     ctx, pg, seen, errs = run(br, "books-partial")
-    check("one row missing from the relay: only that one is fetched directly", set(seen.get("gw", [])) == {"m2"} and "relay+direct" in pg.locator("#live").inner_text(), (seen.get("gw"), pg.locator("#live").inner_text())); ctx.close()
+    check("one row missing from the relay: only that one is fetched directly", set(seen.get("gw", [])) == {"m2"} and "relay+direct" in pg.locator("#rel").inner_text(), (seen.get("gw"), pg.locator("#rel").inner_text())); ctx.close()
     ctx, pg, seen, errs = run(br, "books", token=""); check("no token: /rows never called", "books_auth" not in seen and len(seen.get("gw", [])) > 5); ctx.close()
     # --- the floor view: ?floor=10 shows $10/$20/$50 lines and lists a row when its book can pay $10; the choice is remembered ---
     lines = lambda pg: [tuple(x) for x in pg.evaluate("()=>[...document.querySelectorAll('.rw[data-s]:not(.dim) .ln')].map(l=>[l.className.replace('ln ',''),l.lastElementChild.textContent])")]

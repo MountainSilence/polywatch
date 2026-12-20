@@ -429,7 +429,8 @@ body{margin:0;background:#0b0f19;color:#f1f5f9;font-family:-apple-system,system-
 .wrap{max-width:540px;margin:auto;padding-bottom:calc(140px + env(safe-area-inset-bottom))}
 header{display:flex;align-items:flex-end;gap:6px;padding:14px 10px 8px}
 h1{margin:0;font-size:18px}
-.stamp{flex:1;font-size:11px;color:#94a3b8;margin-left:2px}
+.stamp{font-size:11px;color:#94a3b8;margin-left:2px}
+#live{flex:1;margin-left:4px}  /* the live/age text sits left-justified right after the clock, so its changing width never moves anything; relay status stays at the right, by the floor button */
 .cols{width:142px;display:flex;justify-content:space-between;box-sizing:border-box;padding-left:14px;font-size:10px;font-weight:700;color:#94a3b8}
 h2{margin:0;height:26px;line-height:26px;padding:0 10px;background:#2f3a4d;font-size:12px;font-weight:500;color:#cbd5e1}
 p{padding:0 10px}
@@ -806,9 +807,11 @@ async function cycle(){
 }
 function stamp(){
   const el=$('live');if(!el)return;
+  const rl=$('rel');
   if(!last){el.textContent='live · loading';return}
-  el.textContent='live · '+Math.round((Date.now()-last)/1000)+'s ago'+(nrel?(ndir?' · relay+direct':' · relay'):'')+(fails?' · '+fails+' failed':'');
-  el.className='livestamp'+(fails>total*0.2?' bad':'');
+  el.textContent='live · '+Math.round((Date.now()-last)/1000)+'s ago';
+  if(rl)rl.textContent=[nrel?(ndir?'relay+direct':'relay'):'',fails?fails+' failed':''].filter(Boolean).join(' · ');
+  el.className=rl.className='livestamp'+(fails>total*0.2?' bad':'');
 }
 // the floor button (right of the live stamp) opens a row of the six sizes; picking one saves it on this device and reloads the page in that view
 {const hd=document.querySelector('header'),fb=document.createElement('button'),fz=n=>n>=1000?(n/1000)+'K':''+n;
@@ -834,7 +837,7 @@ reload_js = ("<script>const born=Date.now(),go=()=>{const q=new URLSearchParams(
              "setInterval(go,120000);document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-born>60000)go()})</script>"
              if ON_GITHUB else "")
 page = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><link rel='apple-touch-icon' href='apple-touch-icon.png'><link rel='icon' type='image/png' sizes='32x32' href='favicon-32.png'><meta name='apple-mobile-web-app-title' content='Polywatch'><title>Polywatch · {clock(now.astimezone())}</title><style>{css}</style></head><body><div class='wrap'>"
-        f"<header><h1><span id='cnt'>{n_by['main']}</span> outcome<span id='cs'>{'' if n_by['main'] == 1 else 's'}</span></h1><span class='stamp'>{clock(now.astimezone())}</span><span id='live' class='livestamp'></span></header><div id='held'></div>"
+        f"<header><h1><span id='cnt'>{n_by['main']}</span> outcome<span id='cs'>{'' if n_by['main'] == 1 else 's'}</span></h1><span class='stamp'>{clock(now.astimezone())}</span><span id='live' class='livestamp'></span><span id='rel' class='livestamp'></span></header><div id='held'></div>"
         # the view strip sits under the positions bar (and its list); one view shows at a time, each its own container so day bars, sub-bars and drawers never mix
         f"<div class='vs' id='vs'>{''.join(f'<button type=button data-v={k}' + (' class=on' if k == 'main' else '') + f'>{lb}<small id=n-{k}>{n_by[k]}</small></button>' for k, lb, _ in VIEWS)}</div>"
         f"{''.join(f'<div class=vw data-v={k}' + ('' if k == 'main' else ' hidden') + '>' + ''.join(body_by[k]) + '</div>' for k, _, _ in VIEWS)}"
