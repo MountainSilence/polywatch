@@ -27,8 +27,8 @@ MIN_MARKET_OI = 1_000  # hide markets whose whole-market open interest ($) is be
 SPORTS = {"sports","esports"}
 SHORT_TAGS = {"15m","1h","daily","daily-close","up-or-down","recurring"}
 SHORT_SUFFIX = ("-15m","-1h","-1d","-hourly","-daily")
-# Diagnostic only (the diag workflow sets it, the live scan never does): INCLUDE=sports,short lets those classes through so the log can show what they would add.
-INCLUDE = {x.strip() for x in os.environ.get("INCLUDE", "").split(",") if x.strip()}
+# Sports and short-cycle markets are scanned too and shown in their own views (Main / Sports / Short-cycle strip). INCLUDE (comma separated: sports, short) picks which classes are scanned; unset = both; INCLUDE= (empty) = neither, the old behavior.
+INCLUDE = {x.strip() for x in os.environ.get("INCLUDE", "sports,short").split(",") if x.strip()}
 
 BASE = "https://gateway.polymarket.us/v1"
 HEADERS = {"User-Agent": "polymarket-us-scanner/1.0", "Accept-Encoding": "gzip"}
@@ -171,7 +171,7 @@ for ev in events:
             mid = (qa + qb) / 2
             if not (0.005 <= mid <= 0.27 or 0.73 <= mid <= 0.995): drop[dk("quote outside bands")] += 1; continue
         dates = {"market.endDate": m.get("endDate"), "event.endDate": ev.get("endDate"), "event.eventDate": ev.get("eventDate"), "event.startTime": ev.get("startTime")}
-        candidates.append({"ev":ev.get("title") or base_q,"slug":slug,"eslug":eslug,"q":base_q,"opt":opt,"tag":f"{cat} - {sub}" if sub else (cat or "general"),"end_dt":end_dt,"v24":num(m.get("volume24hr")),"vtot":num(m.get("volume")),"oi":0.0,"fee":num(m.get("feeCoefficient")),"kind":flag_kind(m, ev),"cls":cls,"dates":{k:v for k,v in dates.items() if v}})
+        candidates.append({"ev":ev.get("title") or base_q,"slug":slug,"eslug":eslug,"q":base_q,"opt":opt,"tag":f"{cat} - {sub}" if sub else (cat or "general"),"end_dt":end_dt,"v24":num(m.get("volume24hr")),"vtot":num(m.get("volume")),"oi":0.0,"fee":num(m.get("feeCoefficient")),"kind":flag_kind(m, ev),"cls":cls,"start":parse_dt(ev.get("startTime")),"dates":{k:v for k,v in dates.items() if v}})
         raw[slug] = {"event":{k:v for k,v in ev.items() if k not in ("markets","description")},"market":{k:v for k,v in m.items() if k != "description"}}
 
 shortlist = candidates  # check every one; a cap would silently cut markets off
@@ -251,7 +251,7 @@ for k, e, o, rf, pr, oi in sorted(_pay, key=lambda x: -x[4])[:25]:
 # group time: the end time to the minute, with :59 snapped forward a minute (8:59 PM Pacific = 11:59 PM Eastern belongs with 9:00 PM = midnight Eastern; 11:59 PM moves to the next day's 12:00 AM).
 # Used only for grouping, sorting and the sub-bar label; the real end time is kept on the row.
 for x in results:
-    g = x["end_dt"].astimezone().replace(second=0, microsecond=0)
+    g = (x["start"] if x["cls"] == "sports" and x.get("start") else x["end_dt"]).astimezone().replace(second=0, microsecond=0)  # sports: kickoff (the end date is the end of the game day, up to a day late)
     x["grp_dt"] = g + timedelta(minutes=1) if g.minute == 59 else g
 # days stay in date order; within a day, earliest group time first; within the same group time, highest return first (lower cost = higher return)
 results.sort(key=lambda x: (x["grp_dt"].date(), x["grp_dt"], x["best_cost"], x["end_dt"], -x["cap_profit"]))
@@ -292,7 +292,7 @@ print(f"Market open interest under ${MIN_MARKET_OI:,}: hid {n_before - len(resul
 near = [r for r in results if r["near"]]  # Watching list: in the price band, books too thin for the minimum right now
 results = [r for r in results if not r["near"]]
 print(f"Watching {len(near)} outcomes whose books are too thin right now; {len(results)} qualify", flush=True)
-if INCLUDE:
+if os.environ.get("DIAG"):  # diag-include workflow only
     print(f"DIAG include={sorted(INCLUDE)} | candidates by class: {dict(Counter(c['cls'] or 'core' for c in candidates))}", flush=True)
     for cl in ("core", "sports", "short"):
         q = [r for r in results if (r["cls"] or "core") == cl]; w = [r for r in near if (r["cls"] or "core") == cl]
@@ -321,16 +321,28 @@ with open("sample.json", "w", encoding="utf-8") as f: json.dump([raw[x] for x in
 fmt_usd = lambda v: f"${v/1e6:.2f}M" if v >= 1e6 else (f"${v/1e3:.{0 if v >= 1e5 else 1}f}K" if v >= 1e3 else f"${v:,.0f}")
 clock = lambda d: d.strftime("%I:%M %p").lstrip("0")
 
-days = {}
-for m in results:
-    days.setdefault(m["grp_dt"].date(), []).append(m)
-ndays = {}
-for m in near: ndays.setdefault(m["grp_dt"].date(), []).append(m)
+VIEWS = (("main", "Main", ""), ("sports", "Sports", "sports"), ("short", "Short-cycle", "short"))  # key, button label, candidate class
+days, ndays = {}, {}
+def set_view(cl):
+    # day_block/whole_day read the module-level days/ndays: point them at one view's rows
+    global days, ndays
+    days, ndays = {}, {}
+    for m in results:
+        if (m.get("cls") or "") == cl: days.setdefault(m["grp_dt"].date(), []).append(m)
+    for m in near:
+        if (m.get("cls") or "") == cl: ndays.setdefault(m["grp_dt"].date(), []).append(m)
 whole_day = lambda d: days.get(d, []) + ndays.get(d, [])  # listed + watching rows of one day: header and end-time column are judged on all of them, so a row promoted in place still fits
 
+span = lambda mins: f"{mins}m" if mins < 60 else (f"{mins // 60}h" if mins < 2880 else f"{mins // 1440}d")
 def until(end):
-    mins = max(0, int((end - now).total_seconds() // 60))
-    return f"{mins}m" if mins < 60 else (f"{mins // 60}h" if mins < 2880 else f"{mins // 1440}d")
+    return span(max(0, int((end - now).total_seconds() // 60)))
+
+def sub_label(m):
+    # a group's sub-bar text: "5:29 PM · 30h" (time to the end); sports: "7:15 AM · kickoff in 9h", or "started 2h ago" once under way
+    if m.get("cls") == "sports" and m.get("start"):
+        mins = int((m["grp_dt"] - now).total_seconds() // 60)
+        return f"{clock(m['grp_dt'])} · " + (f"kickoff in {span(mins)}" if mins > 0 else f"started {span(-mins)} ago")
+    return f"{clock(m['grp_dt'])} · {until(m['grp_dt'])}"
 
 def day_header(day, rows):
     # date only; the end times (and countdowns) live in the thin sub-bars under it
@@ -353,7 +365,7 @@ def row_html(m):
     out = m["opt"] or (m["q"] if m["q"] != ev else "")
     tail = f":<span class='out'> {html.escape(out)}</span>" if out and out.lower() not in ev.lower() else ""
     # show a per-row end time only when the day's markets end at different times
-    grp = f" data-g='{clock(m['grp_dt'])} · {until(m['grp_dt'])}'"  # label of this row's same-end-time group (its sub-bar)
+    grp = f" data-g='{sub_label(m)}'"  # label of this row's same-end-time group (its sub-bar)
     event_url = f"https://polymarket.us/event/{up.quote(m['eslug'])}"
     outcome_url = OUTCOME_URL.format(event=up.quote(m['eslug']), market=up.quote(m['slug']))
     has_m = m["ev_n"] > 1 and m["ev_oi"] is not None
@@ -399,14 +411,18 @@ def day_block(into, day):
     for m in ndays.get(day, []): wat.setdefault(gkey(m), []).append(m)
     for k in sorted(lst.keys() | wat.keys()):
         any_m = (lst.get(k) or wat.get(k))[0]
-        into.append(f"<h3 data-d='{day.isoformat()}' data-m='{k}'>{clock(any_m['grp_dt'])} · {until(any_m['grp_dt'])}</h3>")
+        into.append(f"<h3 data-d='{day.isoformat()}' data-m='{k}'>{sub_label(any_m)}</h3>")
         into.extend(row_html(m) for m in lst.get(k, []))
         if k in wat: into.append(drawer(day, k, wat[k]))
 
-body = []
-for day in sorted(days.keys() | ndays.keys()): day_block(body, day)
-if not results:
-    body.insert(0, f"<p>No markets matched ${MIN_PROFIT} of profit by {PRICE_CAP*100:.0f}c in 1-25% or 75-99% over {DAYS_AHEAD} days.</p>")
+body_by, n_by = {}, {}
+for key, _label, cl in VIEWS:
+    set_view(cl)
+    body_by[key] = []
+    for day in sorted(days.keys() | ndays.keys()): day_block(body_by[key], day)
+    n_by[key] = sum(len(v) for v in days.values())  # listed rows (the strip's counts; the page keeps them live)
+if not body_by["main"]:
+    body_by["main"].insert(0, f"<p>No markets matched ${MIN_PROFIT} of profit by {PRICE_CAP*100:.0f}c in 1-25% or 75-99% over {DAYS_AHEAD} days.</p>")
 
 css = """
 body{margin:0;background:#0b0f19;color:#f1f5f9;font-family:-apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums}
@@ -510,6 +526,12 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .hv2 .ht .od{color:#8290a8}
 .hv2 .ht .iv{color:#cbd5e1;font-weight:700}
 .hv2 .ht .wn{color:#e2e8f0}
+.vs{display:flex;margin:6px 10px 8px;background:#121b2e;border:1px solid #26385a;border-radius:10px;padding:2px}
+.vs button{flex:1;font:inherit;font-size:12.5px;font-weight:600;color:#8290a8;background:none;border:0;border-radius:8px;padding:7px 0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.vs button small{font-weight:500;font-size:11px;color:#64748b;margin-left:3px}
+.vs button.on{background:#1c2b1a;color:#bef264;box-shadow:inset 0 0 0 1px #bef264}.vs button.on small{color:#a3b88a}
+.vw[hidden]{display:none}
+.vw.empty:not([data-v=main])::before{content:'Nothing here right now.';display:block;padding:22px 10px;color:#64748b;font-size:13px}
 """
 RELAY_URL = os.environ.get("RELAY_URL", "https://polywatch-relay-production.up.railway.app")  # public address; the bearer token lives only on Rob's phone
 LIVE_JS = r"""
@@ -575,19 +597,28 @@ function paint(row,S){
   return !!wf&&L.p0>=MINPX-1e-9;
 }
 const $=id=>document.getElementById(id),wrap=document.querySelector('.wrap');
+// views: Main / Sports / Short-cycle strip under the positions bar; one container shows at a time, the choice is saved on this device (the page reloads every 2 minutes)
+const VK='pw_view';let VIEW='main';
+function setView(v,save){
+  if(![...document.querySelectorAll('.vw')].some(x=>x.dataset.v===v))v='main';
+  VIEW=v;document.querySelectorAll('.vw').forEach(x=>{x.hidden=x.dataset.v!==v});
+  document.querySelectorAll('#vs button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
+  if(save)try{localStorage.setItem(VK,v)}catch(e){}
+  tidy();
+}
 // each group's Watching drawer remembers whether it was left open (the page reloads every 2 minutes); stale keys are dropped on the next toggle
-const OK='pw_open',gk=d=>d.dataset.d+'|'+d.dataset.m;
+const OK='pw_open',gk=d=>((d.closest('.vw')||{dataset:{}}).dataset.v||'')+'|'+d.dataset.d+'|'+d.dataset.m;
 try{const o=new Set(JSON.parse(localStorage.getItem(OK)||'[]'));document.querySelectorAll('.wd').forEach(d=>{if(o.has(gk(d)))d.open=true})}catch(e){}
 document.addEventListener('toggle',()=>{try{localStorage.setItem(OK,JSON.stringify([...document.querySelectorAll('.wd[open]')].map(gk)))}catch(e){}},true);
 // a Watching row whose book refilled moves out of its group's drawer into the listed rows of the same group, in its live return order, with the lime edge
 function place(row){
-  const d=row.dataset.d,m=+row.dataset.m,c=+row.dataset.c,e=+row.dataset.e,top=()=>[...wrap.children].filter(x=>['H2','H3'].includes(x.tagName)||x.classList.contains('rw'));
+  const W=row.closest('.vw')||wrap,d=row.dataset.d,m=+row.dataset.m,c=+row.dataset.c,e=+row.dataset.e,top=()=>[...W.children].filter(x=>['H2','H3'].includes(x.tagName)||x.classList.contains('rw'));
   const endDay=x=>!x||x.tagName==='H2',stop=x=>endDay(x)||x.classList.contains('wd');  // a group's rows end at the next sub-bar, its drawer or the next day
-  wrap.querySelectorAll(':scope>p').forEach(p=>p.remove());
+  W.querySelectorAll(':scope>p').forEach(p=>p.remove());
   let h=top().find(x=>x.tagName==='H2'&&x.dataset.d===d);
   if(!h){
     h=document.createElement('h2');h.dataset.d=d;h.textContent=d;
-    wrap.insertBefore(h,top().find(x=>x.tagName==='H2'&&x.dataset.d>d)||null);
+    W.insertBefore(h,top().find(x=>x.tagName==='H2'&&x.dataset.d>d)||null);
   }
   let start=h;
   if(row.dataset.g){  // a day with different end times: the row belongs under its own same-end-time sub-bar
@@ -595,7 +626,7 @@ function place(row){
     if(!g){
       g=document.createElement('h3');g.dataset.d=d;g.dataset.m=m;g.textContent=row.dataset.g;
       let nx=h.nextElementSibling;while(!endDay(nx)&&!(nx.tagName==='H3'&&+nx.dataset.m>m))nx=nx.nextElementSibling;
-      wrap.insertBefore(g,nx);
+      W.insertBefore(g,nx);
     }
     start=g;
   }
@@ -604,14 +635,16 @@ function place(row){
     if(nx.classList.contains('rw')&&(+nx.dataset.c>c||(+nx.dataset.c===c&&+nx.dataset.e>e)))break;
     nx=nx.nextElementSibling;
   }
-  wrap.insertBefore(row,nx);
+  W.insertBefore(row,nx);
 }
 // after each refresh, re-sort every same-end-time group in the main list by live $50-line return (dimmed rows last), as the scan does
 function resort(){
-  const kids=[...wrap.children];let seg=[];
+  document.querySelectorAll('.vw').forEach(W=>{  // each view on its own
+  const kids=[...W.children];let seg=[];
   const flush=()=>{if(seg.length>1){const s=[...seg].sort((a,b)=>(a.classList.contains('dim')-b.classList.contains('dim'))||(+a.dataset.c-+b.dataset.c)||(+a.dataset.e-+b.dataset.e));
-    if(s.some((r,i)=>r!==seg[i])){const after=seg[seg.length-1].nextSibling;s.forEach(r=>wrap.insertBefore(r,after))}}seg=[]};
+    if(s.some((r,i)=>r!==seg[i])){const after=seg[seg.length-1].nextSibling;s.forEach(r=>W.insertBefore(r,after))}}seg=[]};
   for(const x of kids){if(x.classList&&x.classList.contains('rw'))seg.push(x);else flush()}flush();
+  });
 }
 // open interest, turnover and last-trade age come in the same book (summary st), so rewrite them live too; M moves by this outcome's change since the scan
 function stats(row,s){
@@ -640,8 +673,10 @@ function tidy(){
     if(cur.length){const p=+s[0].dataset.p||0,k=+s[0].dataset.k||0;  // best row's whole-book line, same markup as a row's gray line
       d.querySelector('.wb .pl').innerHTML=k>0?`<div class='ln c4'><span class='pc'>${(p/k*100).toFixed(1)}%</span><span>${usd(k)}</span><span>${usd(p)}</span></div>`:''}
   });
-  const q=[...document.querySelectorAll('.rw[data-s]')].filter(r=>!r.closest('.wd')&&!r.classList.contains('dim')).length;
-  $('cnt').textContent=q;$('cs').textContent=q===1?'':'s';
+  const cn={};  // listed (not watching, not dimmed) rows per view: the strip's counts; the header counts the view being shown
+  document.querySelectorAll('.vw').forEach(v=>{cn[v.dataset.v]=[...v.querySelectorAll('.rw[data-s]')].filter(r=>!r.closest('.wd')&&!r.classList.contains('dim')).length;v.classList.toggle('empty',!v.querySelector('.rw'))});
+  for(const k in cn){const n=$('n-'+k);if(n)n.textContent=cn[k]}
+  const q=cn[VIEW]||0;$('cnt').textContent=q;$('cs').textContent=q===1?'':'s';
 }
 // ---- held positions (private): fetched from the token-protected relay with a bearer token kept only in this phone's localStorage ----
 const RELAY='__RELAY__',TK='pw_tok',HO='pw_held_open';
@@ -721,6 +756,8 @@ function heldRender(){
   const sum=el('summary'),sm=el('span','sm');sum.append(el('span','cv'),el('b',null,L.length+' held'),sm);
   const dot=()=>el('s',null,'\u00b7');
   const cash=bal&&Number.isFinite(+bal.buyingPower)?+bal.buyingPower:null;  // cash available to invest (the account's buying power)
+  const pv=cash!==null&&L.every(p=>p.val!==null)?L.reduce((a,p)=>a+p.val,0)+cash:null;  // portfolio value: what the positions are worth now plus cash (needs every position's value and the cash figure)
+  if(pv!==null)sm.append(money(pv)+' value',dot());
   if(cash!==null)sm.append(money(cash)+' cash',dot());
   sm.append(nrisk?el('span','rk','\u26a0 '+nrisk+' at risk'):el('span','ok','\u2713 none at risk'));
   const iv=(cost,v)=>{const w=el('span','iv');w.append(el('span',null,money(cost)));if(v!==null)w.append(el('small',v>cost+1?'up':v<cost-1?'dn':'',money(v)));return w};  // amount in, with what it is worth now underneath
@@ -783,6 +820,8 @@ function stamp(){
    try{localStorage.setItem(FK,String(f))}catch(x){}
    const q=new URLSearchParams(location.search);q.delete('floor');q.set('t',Date.now());location.replace(location.pathname+'?'+q)};
   hd.after(d)}}
+{const vs=$('vs');if(vs)vs.onclick=e=>{const b=e.target.closest('button');if(b)setView(b.dataset.v,true)};
+ let v='main';try{v=localStorage.getItem(VK)||'main'}catch(e){}setView(v)}
 setInterval(stamp,1000);
 setInterval(()=>{if(!document.hidden&&!busy&&Date.now()-last>=every)cycle()},1000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-last>every)cycle()});
@@ -795,8 +834,10 @@ reload_js = ("<script>const born=Date.now(),go=()=>{const q=new URLSearchParams(
              "setInterval(go,120000);document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-born>60000)go()})</script>"
              if ON_GITHUB else "")
 page = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><link rel='apple-touch-icon' href='apple-touch-icon.png'><link rel='icon' type='image/png' sizes='32x32' href='favicon-32.png'><meta name='apple-mobile-web-app-title' content='Polywatch'><title>Polywatch · {clock(now.astimezone())}</title><style>{css}</style></head><body><div class='wrap'>"
-        f"<header><h1><span id='cnt'>{len(results)}</span> outcome<span id='cs'>{'' if len(results) == 1 else 's'}</span></h1><span class='stamp'>{clock(now.astimezone())}</span><span id='live' class='livestamp'></span></header><div id='held'></div>"
-        f"{''.join(body)}"
+        f"<header><h1><span id='cnt'>{n_by['main']}</span> outcome<span id='cs'>{'' if n_by['main'] == 1 else 's'}</span></h1><span class='stamp'>{clock(now.astimezone())}</span><span id='live' class='livestamp'></span></header><div id='held'></div>"
+        # the view strip sits under the positions bar (and its list); one view shows at a time, each its own container so day bars, sub-bars and drawers never mix
+        f"<div class='vs' id='vs'>{''.join(f'<button type=button data-v={k}' + (' class=on' if k == 'main' else '') + f'>{lb}<small id=n-{k}>{n_by[k]}</small></button>' for k, lb, _ in VIEWS)}</div>"
+        f"{''.join(f'<div class=vw data-v={k}' + ('' if k == 'main' else ' hidden') + '>' + ''.join(body_by[k]) + '</div>' for k, _, _ in VIEWS)}"
         + f"</div>{live_js}{reload_js}</body></html>")
 
 with open(HTML_FILE, "w", encoding="utf-8") as f: f.write(page)

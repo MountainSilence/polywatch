@@ -20,3 +20,4 @@ jobs:
           TZ: America/Los_Angeles
           HTML_FILE: /tmp/diag/index.html
           INCLUDE: ${{ inputs.include }}
+          DIAG: "1"

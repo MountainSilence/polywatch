@@ -9,11 +9,11 @@ os.makedirs(OUT, exist_ok=True)
 amt=lambda v:{"value":str(v),"currency":"USD"}
 now=datetime.now(timezone.utc)
 iso=lambda d:d.isoformat().replace("+00:00","Z")
-def ev(i,title,out,bid,ask,end,bq,aq):
+def ev(i,title,out,bid,ask,end,bq,aq,cat="culture",evx=None):
     slug=f"m{i}"
-    m={"slug":slug,"title":out,"question":title,"category":"culture","active":True,"closed":False,"endDate":iso(end),"bestBidQuote":amt(bid),"bestAskQuote":amt(ask)}
+    m={"slug":slug,"title":out,"question":title,"category":cat,"active":True,"closed":False,"endDate":iso(end),"bestBidQuote":amt(bid),"bestAskQuote":amt(ask)}
     BOOKS[slug]={"marketData":{"state":"MARKET_STATE_OPEN","transactTime":iso(now),"bids":[{"px":amt(bid),"qty":str(bq)},{"px":amt(round(bid-.03,2)),"qty":str(bq*2)}],"offers":[{"px":amt(ask),"qty":str(aq)},{"px":amt(round(ask+.02,2)),"qty":str(aq)}],"stats":{"sharesTraded":ST.get(slug,"100"),"openInterest":OI.get(slug,"5044.0000"),"notionalTraded":{"value":NT.get(slug,"20000"),"currency":"USD"},"lastTradeSetTime":iso(now-timedelta(minutes=LT.get(slug,90)))}}}
-    return {"id":i,"slug":"e"+slug,"title":title,"category":"culture","active":True,"closed":False,"endDate":iso(end),"markets":[m]}
+    return {"id":i,"slug":"e"+slug,"title":title,"category":cat,"active":True,"closed":False,"endDate":iso(end),"markets":[m],**(evx or {})}
 BOOKS={}
 NT={'m2':'1295','m3':'900000','m4':'150000'}
 ST={'m2':'1535.62','m3':'900000','m4':'150000'}
@@ -31,6 +31,11 @@ OI.update({'m6':'4000','m7':'4000','m8':'4000'})
 EV += [ev(6,"Near Miss Thin Book","Outcome X",.88,.90,h(40),100,100),   # in the price band but book too thin: goes to the Watching list
        ev(7,"Done Outcome","Outcome Y",.97,.99,h(41),50000,100),          # best price returns < 1%: dropped as "done"
        ev(8,"Near Miss In A Listed Group","Outcome Z",.86,.88,T55,100,100)]  # same end time as m4: lands in m4's group drawer
+# sports and short-cycle rows (own views): sports group by kickoff (event.startTime), the end date is the end of the game day
+OI.update({'m9':'6000','m10':'6000','m11':'3000'})
+EV += [ev(9,"Atalanta BC vs. SSC Napoli","Tie (Reg. Time)",.23,.24,h(20),5000,5000,cat="sports",evx={"startTime":iso(h(9))}),
+       ev(10,"Torino FC vs. Cagliari Calcio","Cagliari Calcio (Reg. Time)",.23,.24,h(20),5000,5000,cat="sports",evx={"startTime":iso(h(13))}),
+       ev(11,"BTC Up or Down Hourly","Dec 20, 1:00AM - 2:00AM",.80,.82,h(2),3000,3000,cat="crypto",evx={"tags":["up-or-down"]})]
 BOOKS["m4"]["marketData"]["offers"]=[{"px":amt(.83),"qty":"400"},{"px":amt(.97),"qty":"90000"}]
 BOOKS["m4"]["marketData"]["bids"]=[{"px":amt(.82),"qty":"3000"}]
 class R(io.BytesIO): headers={"Content-Encoding":"gzip"}

@@ -119,6 +119,9 @@ with sync_playwright() as p:
     ctx, pg, seen, errs = run(br, "ok")
     check("bearer header sent", seen.get("auth") == "Bearer " + TOKEN)
     sm = pg.locator("details.hd2 summary").inner_text(); check("summary: count, cash, at-risk status; no invested/win", "4 held" in sm and "$1,240 cash" in sm and "at risk" in sm and " in" not in sm.replace("held", "") and "win $" not in sm, sm)
+    import re as _re
+    pvm = _re.search(r"\$([\d,]+) value", sm); pvn = int(pvm.group(1).replace(",", "")) if pvm else None
+    check("summary: portfolio value (positions now + cash) sits left of cash", pvn is not None and abs(pvn - (21 + 5 + 480 + 1.15 + 1240)) <= 3 and sm.index("value") < sm.index("cash"), sm)
     check("3 on-page rows get inline %", pg.locator(".rw .hp").count() == 3, pg.locator(".rw .hp").count())
     check("opposite-side row is orange (m3: held NO)", pg.evaluate("()=>{const r=document.querySelector('.rw[data-s=\"m3\"]'),h=r.querySelector('.hp');return h.classList.contains('opp')===(r.dataset.side!=='NO')}"))
     rows = pg.evaluate("()=>[...document.querySelectorAll('.hv2 .hr')].map(r=>({od:r.querySelector('.od span').textContent,dl:(r.querySelector('.dl')||{}).textContent||'',name:r.querySelector('.nm').textContent,glued:[...r.querySelectorAll('.nm .tg')].every(t=>t.parentElement.classList.contains('nw')),sh:r.querySelector('.sh').textContent}))")
