@@ -236,12 +236,13 @@ def list_candidates(events, cfg):
             base_q = m.get("question") or m.get("title") or ev.get("title") or slug
             opt = get_outcome(m, ev.get("title"), base_q)
             qb, qa = num(m.get("bestBidQuote")), num(m.get("bestAskQuote"))
-            if qb or qa:
-                if not (qb and qa): drop[dk("one-sided quote")] += 1; continue
-                # a spread over 10c leaves nothing within 5c of the midpoint (2c slack for quote lag)
-                if qa - qb > LIQ_BAND * 2 + 0.02: drop[dk("spread too wide")] += 1; continue
-                mid = (qa + qb) / 2
-                if not (0.005 <= mid <= 0.27 or 0.73 <= mid <= 0.995): drop[dk("quote outside bands")] += 1; continue
+            # a market with no quote at all has no book worth fetching: measured 2026-12-20 (DIAG run, 566 books), 286 had no listing quotes and gave 261 one-sided/empty books, 22 outside the bands and 1 kept row
+            if not (qb or qa): drop[dk("no quotes")] += 1; continue
+            if not (qb and qa): drop[dk("one-sided quote")] += 1; continue
+            # a spread over 10c leaves nothing within 5c of the midpoint (2c slack for quote lag)
+            if qa - qb > LIQ_BAND * 2 + 0.02: drop[dk("spread too wide")] += 1; continue
+            mid = (qa + qb) / 2
+            if not (0.005 <= mid <= 0.27 or 0.73 <= mid <= 0.995): drop[dk("quote outside bands")] += 1; continue
             dates = {"market.endDate": m.get("endDate"), "event.endDate": ev.get("endDate"), "event.eventDate": ev.get("eventDate"), "event.startTime": ev.get("startTime")}
             candidates.append({"ev":ev.get("title") or base_q,"slug":slug,"eslug":eslug,"q":base_q,"opt":opt,"tag":f"{cat} - {sub}" if sub else (cat or "general"),"end_dt":end_dt,"v24":num(m.get("volume24hr")),"vtot":num(m.get("volume")),"oi":0.0,"fee":num(m.get("feeCoefficient")),"kind":flag_kind(m, ev),"cls":cls,"dates":{k:v for k,v in dates.items() if v}})
             raw[slug] = {"event":{k:v for k,v in ev.items() if k not in ("markets","description")},"market":{k:v for k,v in m.items() if k != "description"}}

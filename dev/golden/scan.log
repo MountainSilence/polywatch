@@ -1,6 +1,6 @@
 Fetching Polymarket US events (7d)...
-Events fetched: 29 in Ns
-Candidates: 21 | dropped: {'[short] endDate beyond window': 1, 'event closed/ended': 1, 'one-sided quote': 1, 'quote outside bands': 2, 'sports': 5, 'spread too wide': 1, "this outcome's own date beyond window": 1}
+Events fetched: 30 in Ns
+Candidates: 21 | dropped: {'[short] endDate beyond window': 1, 'event closed/ended': 1, 'no quotes': 1, 'one-sided quote': 1, 'quote outside bands': 2, 'sports': 5, 'spread too wide': 1, "this outcome's own date beyond window": 1}
 Checking 21 books...
 One-sided drops: {'bids only': 1} | with a price in band: 0 | of those, buy side pays >= $50: 0
 Found 15 markets within 7 days. Book drops: {'ERROR KeyError': 1, 'done (best return under 1%)': 1, 'never traded': 1, 'not open': 1, 'one-sided/empty': 1, 'price outside bands': 1, 'profit under floor': 2} | total Ns

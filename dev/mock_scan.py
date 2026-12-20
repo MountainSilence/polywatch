@@ -76,6 +76,7 @@ if os.environ.get("MOCK_EXTRA"):
     EV.append(ev(36, "One Sided Quote", "Nu", .80, .82, h(44), 1000, 1000, mx={"bestBidQuote": amt(0)}))
     EV.append(ev(37, "Closed Event", "Xi", .80, .82, h(45), 1000, 1000, evx={"closed": True}))
     EV.append(ev(38, "Wide Spread", "Omicron", .70, .90, h(46), 1000, 1000))
+    EV.append(ev(39, "No Quotes", "Pi", .80, .82, h(47), 1000, 1000, mx={"bestBidQuote": amt(0), "bestAskQuote": amt(0)}))  # neither listing quote: dropped before any book is fetched (it would be a row if it had quotes)
 class R(io.BytesIO): headers={"Content-Encoding":"gzip"}
 def fake(req, timeout=0):
     u = req.full_url
