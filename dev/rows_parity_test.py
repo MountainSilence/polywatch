@@ -26,4 +26,13 @@ def close(a, b):
     return a == b
 bad = [c["name"] for c, g in zip(fx["cases"], got) if not close(g, c["expected"])]
 check(f"page summarize() reproduces all {len(fx['cases'])} fixture cases", not bad, bad)
+# the scan's own row_summary (written into rows.json for every row) must reproduce them too: its source is cut out of the scan script, which cannot be imported (it runs on import)
+src = open(os.path.join(HERE, "..", "polymarket_scan_v2.py"), encoding="utf-8").read()
+ns = {}
+exec(src[:src.index("MIN_MARKET_OI = ")], ns)  # constants, cost, walk_ladder
+exec(src[src.index("def num(v):"):src.index("\n\n", src.index("def num(v):"))], ns)
+exec(src[src.index("def norm_px"):src.index("book_drop = Counter()")], ns)  # norm_px, parse_levels, ROW_TIERS, row_summary
+assert list(ns["ROW_TIERS"]) == fx["tiers"], (ns["ROW_TIERS"], fx["tiers"])
+bad = [c["name"] for c in fx["cases"] if not close(ns["row_summary"](c["md"], c["side"], c["fee"]), c["expected"])]
+check(f"scan row_summary() reproduces all {len(fx['cases'])} fixture cases", not bad, bad)
 sys.exit(0 if ok else 1)

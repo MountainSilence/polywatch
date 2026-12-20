@@ -184,6 +184,38 @@ def norm_px(v):
 def parse_levels(lvls):
     return [(p, q) for x in (lvls or []) for p, q in [(norm_px(x.get("px")), num(x.get("qty")))] if p and q > 0]
 
+ROW_TIERS = (5, 10, 20, 50, 100, 200, 500, 1000)  # every win size the page can show
+def row_summary(md, side, fee):
+    """One row's numbers from its public book, in the shape the relay serves from /rows and the page's summarize() makes: {o: open, p: YES probability, L: null|{p0, w:{size:[stake,contracts]}, T:[stake,profit]}, st: null|{oi,sh,lt}}.
+    Rounded to 6 decimals. dev/rows_parity_test.py holds it to the shared fixtures (dev/fixtures/rows.json)."""
+    r6 = lambda x: round(x, 6)
+    st = md.get("stats") if isinstance(md.get("stats"), dict) else None
+    is_open = 0 if (md.get("state") and md.get("state") != "MARKET_STATE_OPEN") else 1
+    bids, asks = parse_levels(md.get("bids")), parse_levels(md.get("offers"))
+    prob = None
+    if is_open:
+        lp = norm_px((st or {}).get("lastTradePx"))
+        px_only = lambda lv: [p for p in (norm_px(x.get("px")) for x in lv or []) if p]  # the probability looks at prices only (a level with no size still counts), as the page and the relay do
+        bpx, apx = px_only(md.get("bids")), px_only(md.get("offers"))
+        bb, ba = (max(bpx) if bpx else None), (min(apx) if apx else None)
+        if bb is not None and ba is not None: prob = lp if (ba - bb > 0.10 and lp is not None and bb <= lp <= ba) else (bb + ba) / 2
+        else: prob = lp if lp is not None else (bb if bb is not None else ba)
+    L = None
+    if is_open and bids and asks and side in ("YES", "NO") and fee is not None:
+        ladder = sorted((px, q, fee) for px, q in (asks if side == "YES" else [(1 - p, q) for p, q in bids]) if px <= PRICE_CAP + 1e-9)
+        if ladder:
+            sT, pT, _ = walk_ladder(ladder, float("inf"))
+            w = {}
+            for t in ROW_TIERS:
+                if t <= pT + 1e-6:
+                    s_, _, n_ = walk_ladder(ladder, t); w[str(t)] = [r6(s_), r6(n_)]
+            L = {"p0": r6(ladder[0][0]), "w": w, "T": [r6(sT), r6(pT)]}
+    stats = None
+    if st and st.get("openInterest") is not None:
+        lt, sh = st.get("lastTradeSetTime"), st.get("sharesTraded")
+        stats = {"oi": r6(num(st.get("openInterest"))), "sh": None if sh is None else r6(num(sh)), "lt": lt if isinstance(lt, str) else None}
+    return {"o": is_open, "p": None if prob is None else r6(prob), "L": L, "st": stats}
+
 book_drop = Counter()
 bk = lambda it, k: f"[{it['cls']}] {k}" if it.get("cls") else k
 onesided = []
@@ -532,11 +564,12 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .vs button small{font-weight:500;font-size:11px;color:#64748b;margin-left:3px}
 .vs button.on{background:#1c2b1a;color:#bef264;box-shadow:inset 0 0 0 1px #bef264}.vs button.on small{color:#a3b88a}
 .vw[hidden]{display:none}
+.jsrc:not(.built) .vs,.jsrc:not(.built) .vw{visibility:hidden}
 .vw.empty:not([data-v=main])::before{content:'Nothing here right now.';display:block;padding:22px 10px;color:#64748b;font-size:13px}
 """
 RELAY_URL = os.environ.get("RELAY_URL", "https://polywatch-relay-production.up.railway.app")  # public address; the bearer token lives only on Rob's phone
 LIVE_JS = r"""
-(()=>{
+(async()=>{
 const BASE='__BASE__',CAP=__CAP__,MINPX=0.75,RISKPX=0.70,SLOW=30000,FAST=5000,DIRECT=25000;
 // the view: a floor picks three consecutive win sizes out of 5, 10, 20, 50, 100, 200, 500, 1000 (floor 5: $5/$10/$20; 20: $20/$50/$100; default 50: $50/$100/$200). A row is listed when its book can pay the floor.
 // Only floors that leave three lines exist (5, 10, 20, 50, 100, 200). The header's "$N floor" button picks one; ?floor=N does the same, and any number snaps to the nearest size (below 5 -> 5, above 200 -> 200, in between by ratio, ties go up).
@@ -607,6 +640,69 @@ function setView(v,save){
   if(save)try{localStorage.setItem(VK,v)}catch(e){}
   tidy();
 }
+// ---- rows from rows.json instead of the scan's HTML rows (?src=json saves the choice on this device in pw_src; ?src=html goes back) ----
+// rows.json (written by the scan) lists every candidate row with its fixed fields plus its book summary at scan time (same shape as the relay's /rows). Grouping, the listed/Watching split at THIS floor and the sorting are done here.
+const SK='pw_src';let SRC='html',srcNote='';
+try{const q=new URLSearchParams(location.search).get('src');if(q==='json'||q==='html'){SRC=q;localStorage.setItem(SK,q)}else if(localStorage.getItem(SK)==='json')SRC='json'}catch(e){}
+const JDN=['SUN','MON','TUE','WED','THU','FRI','SAT'],JMN=['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+const jesc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#x27;');
+const jpad=n=>(n<10?'0':'')+n,jday=d=>d.getFullYear()+'-'+jpad(d.getMonth()+1)+'-'+jpad(d.getDate());
+const jclock=d=>{const h=d.getHours();return (h%12||12)+':'+jpad(d.getMinutes())+' '+(h<12?'AM':'PM')};
+const jspan=m=>m<60?m+'m':m<2880?Math.floor(m/60)+'h':Math.floor(m/1440)+'d';
+const jmult=(t,cls)=>{const slow=t===null||Math.round(t)<10;return `<span class='${cls||''}${slow?' warn':''}'>(${t===null?'n/a':t<1?'<1x':Math.round(t)+'x'})</span>`};
+function jsub(r,nowS){  // a group's sub-bar text: "5:29 PM \u00b7 30h"; sports: "7:15 AM \u00b7 kickoff in 9h", or "started 2h ago" once under way
+  const g=new Date(r.grp*1000);
+  if(r.cls==='sports'&&r.start){const m=Math.floor((r.grp-nowS)/60);return jclock(g)+' \u00b7 '+(m>0?'kickoff in '+jspan(m):'started '+jspan(-m)+' ago')}
+  return jclock(g)+' \u00b7 '+jspan(Math.max(0,Math.floor((r.grp-nowS)/60)));
+}
+function jhead(first,d){  // a day bar: the date only; TODAY / TONIGHT (first group at 5 PM or later) for today
+  if(jday(new Date())===d)return first.getHours()>=17?'TONIGHT':'TODAY';
+  return JDN[first.getDay()]+' '+JMN[first.getMonth()]+' '+first.getDate();
+}
+function jrow(x,nowS){
+  const r=x.r,S=x.S,st=S&&S.st,oi=st?st.oi:0,hasM=r.mo!=null,g=new Date(r.grp*1000);
+  const eurl='https://polymarket.us/event/'+encodeURIComponent(r.event),ourl=eurl+'?marketSlug='+encodeURIComponent(r.slug);
+  const t=oi?(st&&st.sh!=null?st.sh:0)/oi:null;
+  const lt=Date.parse(st&&st.lt),sec=Math.max(0,nowS-lt/1000),ago=isNaN(lt)?'?':sec<3600?Math.floor(sec/60)+'m':sec<86400?Math.floor(sec/3600)+'h':Math.floor(sec/86400)+'d';
+  const tail=r.out?`:<span class='out'> ${jesc(r.out)}</span>`:'';
+  const chip=r.chip==='n'?"<span class='chip n'>NARROWS</span>":r.chip==='d'?"<span class='chip d'>BY DATE</span>":'';
+  const left=(hasM?`<span class='mv${r.mo>1e5||r.mo<5e3?' warn':''}'>M:${usd(r.mo)}</span> ${jmult(r.mt==null?null:r.mt)} &nbsp;\u00b7&nbsp; `:'')+`<span class='ov${oi<1000||(!hasM&&oi<5000)?' warn':''}'>O:${usd(oi)}</span> ${jmult(t,'ot')}`;
+  return `<div class='rw' data-s='${jesc(r.slug)}' data-side='${r.side}' data-f='${r.fee}'${x.near?' data-near=1':''} data-d='${jday(g)}' data-m='${Math.floor(r.grp/60)}' data-g='${jesc(jsub(r,nowS))}' data-c='${x.c.toFixed(6)}' data-p='0' data-k='0' data-e='${r.end}' data-oi='${oi.toFixed(2)}' data-mi='${hasM?r.mo:''}'><div class='row'><a class='title' href='${jesc(eurl)}' target='_blank' rel='noopener noreferrer'><div><div>${jesc(r.title)}${tail} <span class='tg ${r.side.toLowerCase()}'>${r.side}</span> <span class='cat'>${jesc(r.cat)}</span>${chip}</div><div class='oi'><span class='l'>${left}</span><span class='r'>${ago}</span></div></div></a><a class='pick' href='${jesc(ourl)}' target='_blank' rel='noopener noreferrer'><div class='b2'><div class=pl></div></div></a></div></div>`;
+}
+function jbuild(j){
+  if(!j||!Array.isArray(j.rows))throw 0;
+  const nowS=Date.now()/1000,V={main:[],sports:[],short:[]},SM=new Map();
+  for(const r of j.rows){  // listed when its book can pay the floor, else Watching (near)
+    const S=r.s||null,wf=S&&S.L&&S.L.w[MIN],ok=!!(wf&&wf[1]>0);SM.set(r.slug,S);
+    (V[r.cls||'main']||V.main).push({r,S,near:!ok,c:ok?wf[0]/wf[1]:(S&&S.L?cost(S.L.p0,r.fee):1),p:S&&S.L?S.L.T[1]:0});
+  }
+  for(const k in V){
+    const days={};
+    for(const x of V[k]){const d=jday(new Date(x.r.grp*1000)),m=Math.floor(x.r.grp/60),D=days[d]=days[d]||{},G=D[m]=D[m]||{l:[],w:[]};G[x.near?'w':'l'].push(x)}
+    const out=[];
+    for(const d of Object.keys(days).sort()){
+      const D=days[d],ms=Object.keys(D).map(Number).sort((a,b)=>a-b),all=ms.flatMap(m=>[...D[m].l,...D[m].w]);
+      out.push(`<h2 data-d='${d}'>${jhead(new Date(Math.min(...all.map(x=>x.r.grp))*1000),d)}</h2>`);
+      for(const m of ms){
+        const G=D[m],any=G.l[0]||G.w[0];
+        out.push(`<h3 data-d='${d}' data-m='${m}'>${jsub(any.r,nowS)}</h3>`);
+        G.l.sort((a,b)=>a.c-b.c||a.r.end-b.r.end||b.p-a.p).forEach(x=>out.push(jrow(x,nowS)));  // best return first, as the scan sorts
+        if(G.w.length){
+          G.w.sort((a,b)=>b.p-a.p);const T=G.w[0].S&&G.w[0].S.L?G.w[0].S.L.T:null;  // nearest to qualifying first; the bar shows the best one's whole-book line
+          const best=T&&T[0]>0?`<div class='ln c4'><span class='pc'>${(T[1]/T[0]*100).toFixed(1)}%</span><span>${usd(T[0])}</span><span>${usd(T[1])}</span></div>`:'';
+          out.push(`<details class='wd' data-d='${d}' data-m='${m}'><summary><span class='cv'></span><b class='wc'>${G.w.length}</b> watching<span class='tt'> \u00b7 books too thin</span><span class='wb'><span class='bl'>best:</span><div class='pl'>${best}</div></span></summary>${G.w.map(x=>jrow(x,nowS)).join('')}</details>`);
+        }
+      }
+    }
+    if(k==='main'&&!out.length)out.push(`<p>No markets matched $${MIN} of profit by ${Math.round(CAP*100)}c in 1-25% or 75-99% over __DAYS__ days.</p>`);
+    document.querySelector(`.vw[data-v=${k}]`).innerHTML=out.join('');
+  }
+  document.querySelectorAll('.rw[data-s]').forEach(row=>paint(row,SM.get(row.dataset.s)));  // lines, whole-book numbers and the sort key from the same summary the live refresh uses
+}
+if(SRC==='json'){
+  try{const r=await fetch('rows.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw 0;jbuild(await r.json());srcNote='rows.json'}catch(e){srcNote='rows.json failed'}  // on failure the scan's own HTML rows stay
+}
+document.documentElement.classList.add('built');
 // each group's Watching drawer remembers whether it was left open (the page reloads every 2 minutes); stale keys are dropped on the next toggle
 const OK='pw_open',gk=d=>((d.closest('.vw')||{dataset:{}}).dataset.v||'')+'|'+d.dataset.d+'|'+d.dataset.m;
 try{const o=new Set(JSON.parse(localStorage.getItem(OK)||'[]'));document.querySelectorAll('.wd').forEach(d=>{if(o.has(gk(d)))d.open=true})}catch(e){}
@@ -813,7 +909,7 @@ function stamp(){
   const rl=$('rel');
   if(!last){el.textContent='live · loading';return}
   el.textContent='live · '+Math.round((Date.now()-last)/1000)+'s ago';
-  if(rl)rl.textContent=[nrel?(ndir?'relay+direct':'relay'):'',fails?fails+' failed':''].filter(Boolean).join(' · ');
+  if(rl)rl.textContent=[nrel?(ndir?'relay+direct':'relay'):'',SRC==='json'?srcNote:'',fails?fails+' failed':''].filter(Boolean).join(' · ');
   el.className=rl.className='livestamp'+(fails>total*0.2?' bad':'');
 }
 // the floor button (right of the live stamp) opens a row of the six sizes; picking one saves it on this device and reloads the page in that view
@@ -834,12 +930,12 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now(
 cycle();
 })();
 """
-live_js = "<script>" + LIVE_JS.replace("__RELAY__", RELAY_URL).replace("__BASE__", BASE).replace("__CAP__", str(PRICE_CAP)).replace("__MIN__", str(MIN_PROFIT)).replace("__WINS__", json.dumps(list(WINS))) + "</script>"
+live_js = "<script>" + LIVE_JS.replace("__RELAY__", RELAY_URL).replace("__BASE__", BASE).replace("__CAP__", str(PRICE_CAP)).replace("__MIN__", str(MIN_PROFIT)).replace("__WINS__", json.dumps(list(WINS))).replace("__DAYS__", str(DAYS_AHEAD)) + "</script>"
 # reload every 2 minutes, and on returning to the tab; the timestamp in the URL dodges the cached copy
 reload_js = ("<script>const born=Date.now(),go=()=>{const q=new URLSearchParams(location.search);q.set('t',Date.now());location.replace(location.pathname+'?'+q)};"
              "setInterval(go,120000);document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-born>60000)go()})</script>"
              if ON_GITHUB else "")
-page = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><link rel='apple-touch-icon' href='apple-touch-icon.png'><link rel='icon' type='image/png' sizes='32x32' href='favicon-32.png'><meta name='apple-mobile-web-app-title' content='Polywatch'><title>Polywatch · {clock(now.astimezone())}</title><style>{css}</style></head><body><div class='wrap'>"
+page = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><link rel='apple-touch-icon' href='apple-touch-icon.png'><link rel='icon' type='image/png' sizes='32x32' href='favicon-32.png'><meta name='apple-mobile-web-app-title' content='Polywatch'><title>Polywatch · {clock(now.astimezone())}</title><script>try{{var q=new URLSearchParams(location.search).get('src'),s=q||localStorage.getItem('pw_src');if(s==='json')document.documentElement.className='jsrc'}}catch(e){{}}</script><style>{css}</style></head><body><div class='wrap'>"
         f"<header><h1><svg viewBox='0 0 32 32' aria-hidden='true'><rect width='32' height='32' fill='#0f1626'/><circle cx='16' cy='16' r='10.2' fill='none' stroke='#2a3a55' stroke-width='3.2'/><circle cx='16' cy='16' r='10.2' fill='none' stroke='#bef264' stroke-width='3.2' stroke-linecap='round' stroke-dasharray='57.7 64.1' transform='rotate(-90 16 16)'/><path d='M18.8 12.9L13.2 19.1' stroke='#fff' stroke-width='1.4'/><circle cx='13.9' cy='13.9' r='1.1' fill='none' stroke='#fff' stroke-width='1.1'/><circle cx='18.1' cy='18.1' r='1.1' fill='none' stroke='#fff' stroke-width='1.1'/></svg>Polywatch</h1><span id='live' class='livestamp'></span><span id='rel' class='livestamp'></span></header><div id='held'></div>"
         # the view strip sits under the positions bar (and its list); one view shows at a time, each its own container so day bars, sub-bars and drawers never mix
         f"<div class='vs' id='vs'>{''.join(f'<button type=button data-v={k}' + (' class=on' if k == 'main' else '') + f'>{lb}<small id=n-{k}>{n_by[k]}</small></button>' for k, lb, _ in VIEWS)}</div>"
@@ -852,5 +948,18 @@ with open(os.path.join(os.path.dirname(os.path.abspath(HTML_FILE)), "candidates.
     json.dump({"generated": int(time.time()), "slugs": [m["slug"] for m in results + near],
                "ends": {m["slug"]: int(m["end_dt"].timestamp()) for m in results + near},  # ends: when each market ends (epoch s), the same time the rows carry as data-e
                "meta": {m["slug"]: [m["side"], m.get("fee") or TAKER_FEE] for m in results + near}}, f, separators=(",", ":"))  # meta: the side and fee each row uses, so the relay can read a book the way the page does
+# the row list: everything about each row that does not change second to second, plus the book summary at scan time ("s", the same shape the relay's /rows serves).
+# The page can draw itself from this instead of the HTML rows above (?src=json); the relay's candidates.json stays as it is.
+def row_json(m):
+    ev = m["ev"]; out = m["opt"] or (m["q"] if m["q"] != ev else "")
+    fee = m.get("fee") or TAKER_FEE
+    has_m = m["ev_n"] > 1 and m["ev_oi"] is not None
+    return {"slug": m["slug"], "event": m["eslug"], "title": ev, "out": out if out and out.lower() not in ev.lower() else "",
+            "side": m["side"], "fee": fee, "cls": m.get("cls") or "", "cat": m["tag"].upper(), "chip": m.get("kind") or "",
+            "end": int(m["end_dt"].timestamp()), "grp": int(m["grp_dt"].timestamp()), "start": int(m["start"].timestamp()) if m.get("start") else None,
+            "mo": m["ev_oi"] if has_m else None, "mt": m.get("ev_turn") if has_m else None,  # M: whole-market open interest and its turnover (only when the event has 2+ live outcomes)
+            "s": row_summary(raw[m["slug"]]["book"], m["side"], fee)}
+with open(os.path.join(os.path.dirname(os.path.abspath(HTML_FILE)), "rows.json"), "w", encoding="utf-8") as f:
+    json.dump({"v": 1, "generated": int(time.time()), "asof": now.timestamp(), "rows": [row_json(m) for m in results + near]}, f, separators=(",", ":"))  # asof: the scan's clock, which the countdowns and ages in the HTML are measured from
 if not ON_GITHUB:
     subprocess.run(["view", os.path.abspath(HTML_FILE)], check=False)
