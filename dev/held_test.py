@@ -13,9 +13,9 @@ shot = sys.argv[sys.argv.index("--shot") + 1] if "--shot" in sys.argv else None
 
 def payload(age=0):
     import time
-    P = {"m4": ("YES", 20, 4.3, "Top Netflix Movie This Week: Movie A"), "m3": ("NO", 30, 10.0, "Oracle Q2 FY2027 RPO: Above $717.5 Billion"),
-         "m2": ("YES", 10, 2.0, "The Voice S30 Winner: Connor Closs"), "off-page": ("YES", 500, 90.0, "Fed holds rates in January")}
-    return {"asOf": int(time.time()) - age, "positions": {k: {"side": s, "qty": q, "cost": c, "name": n} for k, (s, q, c, n) in P.items()}}
+    P = {"m4": ("YES", 20, 4.3, "Top Netflix Movie This Week", "Movie A"), "m3": ("NO", 30, 10.0, "Oracle Q2 FY2027 Remaining Performance Obligations (RPO)?", "Above $717.5 Billion"),
+         "m2": ("YES", 10, 2.0, "The Voice S30 Winner", "Connor Closs"), "off-page": ("YES", 500, 90.0, "Fed holds rates in January", "")}
+    return {"asOf": int(time.time()) - age, "positions": {k: {"side": s, "qty": q, "cost": c, "title": t, "outcome": o} for k, (s, q, c, t, o) in P.items()}}
 
 
 def run(br, mode, token=TOKEN):
@@ -29,7 +29,9 @@ def run(br, mode, token=TOKEN):
         route.fulfill(status=200, headers=h, content_type="application/json", body=json.dumps(payload(900 if mode == "old" else 0)))
     def book(route):
         u = route.request.url
-        route.fulfill(status=200, content_type="application/json", headers={"access-control-allow-origin": "*"}, body=json.dumps(BOOKS[u.split("/")[-2]]))
+        slug = u.split("/")[-2]
+        if slug not in BOOKS: return route.fulfill(status=404, headers={"access-control-allow-origin": "*"}, body="")
+        route.fulfill(status=200, content_type="application/json", headers={"access-control-allow-origin": "*"}, body=json.dumps(BOOKS[slug]))
     ctx = br.new_context(viewport={"width": 430, "height": 900}, device_scale_factor=2)
     if token: ctx.add_init_script("try{localStorage.setItem('pw_tok','%s')}catch(e){}" % token)
     pg = ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
@@ -48,12 +50,18 @@ with sync_playwright() as p:
     ctx, pg, seen, errs = run(br, "ok", token=""); check("no token: no bar, no markers, no request", pg.locator("#held").inner_text() == "" and pg.locator(".hp").count() == 0 and "auth" not in seen); ctx.close()
     ctx, pg, seen, errs = run(br, "ok")
     check("bearer header sent", seen.get("auth") == "Bearer " + TOKEN)
-    check("bar shows count and total win", "4 held" in pg.locator("details.hd2 summary").inner_text() and "win $" in pg.locator("details.hd2 summary").inner_text(), pg.locator("details.hd2 summary").inner_text())
+    sm = pg.locator("details.hd2 summary").inner_text(); check("summary: count, invested, win, at-risk status", "4 held" in sm and " in" in sm and "win $" in sm and ("at risk" in sm), sm)
     check("3 on-page rows get inline %", pg.locator(".rw .hp").count() == 3, pg.locator(".rw .hp").count())
     check("opposite-side row is orange (m3: held NO)", pg.evaluate("()=>{const r=document.querySelector('.rw[data-s=\"m3\"]'),h=r.querySelector('.hp');return h.classList.contains('opp')===(r.dataset.side!=='NO')}"))
-    pcts = pg.evaluate("()=>[...document.querySelectorAll('.hs .pc')].map(x=>x.textContent)"); check("list has 4 rows, off-page one included", len(pcts) == 4 and "Fed holds rates in January" in pg.locator(".hs").text_content(), pcts)
-    segs = pg.evaluate("()=>[...document.querySelectorAll('.hd2 .seg i')].map(i=>parseFloat(i.style.width))"); check("segments sum to 100", abs(sum(segs) - 100) < 0.01, segs)
-    check("sorted by win, biggest first", pg.evaluate("()=>{const w=[...document.querySelectorAll('.hs .wn')].map(x=>+x.textContent.replace(/[$,]/g,''));return w.every((v,i)=>!i||w[i-1]>=v)}"))
+    rows = pg.evaluate("()=>[...document.querySelectorAll('.hv2 .hr')].map(r=>({od:r.querySelector('.od span').textContent,dl:(r.querySelector('.dl')||{}).textContent||'',name:r.querySelector('.nm').textContent,glued:[...r.querySelectorAll('.nm .tg')].every(t=>t.parentElement.classList.contains('nw')),sh:r.querySelector('.sh').textContent}))")
+    check("4 list rows, off-page one included", len(rows) == 4 and any("Fed holds rates in January" in r["name"] for r in rows), rows)
+    check("unknown odds shown as a dash and sorted last", rows[-1]["od"] == "\u2013" and all(r["od"].endswith("%") for r in rows[:-1]), rows)
+    ods = [int(r["od"][:-1]) for r in rows[:-1]]; check("riskiest first", ods == sorted(ods), ods)
+    check("delta format +X% / -X%", all(__import__("re").fullmatch(r"[+\u2212\u00b1]\d+%", r["dl"]) for r in rows[:-1]), rows)
+    check("chip glued to the last word", all(r["glued"] for r in rows))
+    check("share column left-justified", pg.evaluate("()=>[...document.querySelectorAll('.hv2 .sh'),document.querySelector('.hv2 .hh2 span:last-child')].every(e=>getComputedStyle(e).textAlign==='left')"))
+    check("totals row with 100%", pg.locator(".hv2 .ht").text_content().endswith("100%") and "Total" in pg.locator(".hv2 .ht").text_content(), pg.locator(".hv2 .ht").text_content())
+    check("shares sum to ~100", abs(sum(float(x) for x in pg.evaluate("()=>[...document.querySelectorAll('.hv2 .hr .sh')].map(e=>e.textContent.replace('<1%','0.5').replace('%',''))")) - 100) <= 3)
     pg.locator("details.hd2 summary").click(); pg.wait_for_timeout(200)
     check("open state remembered", pg.evaluate("localStorage.getItem('pw_held_open')") == "1")
     if shot: pg.screenshot(path=shot, clip={"x": 0, "y": 0, "width": 430, "height": 760})

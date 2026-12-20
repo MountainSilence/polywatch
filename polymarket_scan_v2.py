@@ -450,17 +450,33 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .hd2 .cv::before{content:'\\25B8';display:inline-block;width:10px;color:#86efac}
 .hd2[open] .cv::before{content:'\\25BE'}
 .hd2 b{color:#86efac;font-weight:700}
-.hd2 .seg{flex:1;display:flex;height:8px;border-radius:4px;overflow:hidden;gap:1px}
-.hd2 .seg i{display:block;height:100%}
-.hd2 .tt{color:#bbf7d0;font-weight:700;white-space:nowrap;margin-left:auto}
-.hd2[open] .seg{display:none}
-.hs{background:#0d1320}
-.hs .pr{position:relative;display:grid;grid-template-columns:1fr auto 44px 62px;align-items:center;column-gap:8px;min-height:28px;padding:3px 10px;border-bottom:1px solid #162033}
-.hs .pr .nm{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#e2e8f0}
-.hs .pr .tg{margin-left:0}
-.hs .pr .pc{text-align:right;font-size:12px;font-weight:700;color:#22c55e}
-.hs .pr .wn{text-align:right;font-size:12px;font-weight:700;color:#cbd5e1}
-.hs .pr .bar{position:absolute;left:10px;bottom:0;height:2px;background:#22c55e;opacity:.55;border-radius:1px}
+.hd2 .sm{margin-left:auto;font-size:11px;font-weight:700;color:#bbf7d0;white-space:nowrap}
+.hd2 .sm s{text-decoration:none;color:#64748b;font-weight:600;margin:0 4px}
+.hd2 .sm .rk{color:#f59e0b}
+.hd2 .sm .ok{color:#4ade80}
+.hv2{background:#0d1320}
+.hv2 .g{display:grid;grid-template-columns:1fr 34px 50px 46px 34px;column-gap:6px;align-items:center;padding:0 10px}
+.hv2 .hh2{height:20px;font-size:9px;font-weight:700;letter-spacing:.05em;color:#64748b;border-bottom:1px solid #162033}
+.hv2 .hh2 span{text-align:right}
+.hv2 .hh2 span:last-child,.hv2 .sh{text-align:left;padding-left:4px}
+.hv2 .hr{padding-top:6px;padding-bottom:6px;border-bottom:1px solid #162033}
+.hv2 .hr.risk{box-shadow:inset 3px 0 0 #f59e0b}
+.hv2 .nm{font-size:13.5px;line-height:17px;font-weight:600;overflow-wrap:anywhere}
+.hv2 .nm .tg{font-size:8px;padding:0 4px;margin-left:4px;vertical-align:1px}
+.hv2 .nw{white-space:nowrap}
+.hv2 .od{display:flex;flex-direction:column;align-items:flex-end;font-size:12px;font-weight:700;color:#e2e8f0}
+.hv2 .od.lo{color:#f59e0b}
+.hv2 .dl{font-style:normal;font-size:10px;font-weight:700;line-height:11px;color:#64748b}
+.hv2 .dl.dn{color:#f59e0b}
+.hv2 .dl.up{color:#4ade80}
+.hv2 .iv{text-align:right;font-size:12px;font-weight:600;color:#94a3b8}
+.hv2 .wn{text-align:right;font-size:12px;font-weight:700;color:#cbd5e1}
+.hv2 .sh{font-size:10px;font-weight:700;color:#22c55e}
+.hv2 .ht{padding-top:7px;padding-bottom:7px;background:#111b2e;border-top:1px solid #26385a;border-bottom:1px solid #1e293b}
+.hv2 .ht .nm{font-size:12px;color:#cbd5e1}
+.hv2 .ht .od{color:#8290a8}
+.hv2 .ht .iv{color:#cbd5e1;font-weight:700}
+.hv2 .ht .wn{color:#e2e8f0}
 """
 RELAY_URL = os.environ.get("RELAY_URL", "https://polywatch-relay-production.up.railway.app")  # public address; the bearer token lives only on Rob's phone
 LIVE_JS = r"""
@@ -577,29 +593,65 @@ async function pull(){
   }catch(e){pos=null;hstate='bad'}finally{clearTimeout(to)}
 }
 const el=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e};
-const money=n=>'$'+Math.round(n).toLocaleString('en-US');
+const money=n=>'$'+Math.round(n).toLocaleString('en-US'),kfmt=n=>n>=1000?'$'+(n/1000).toFixed(1)+'K':money(n);
+// current odds of the side we hold (0..1), from the market's book: mid price, or the last trade when the spread is over 10c (same rule as the scan); null when unknown
+const odds={};
+async function oddsOne(slug,side){
+  const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),8000);
+  try{
+    const r=await fetch(BASE+'/markets/'+encodeURIComponent(slug)+'/book',{cache:'no-store',signal:ctl.signal});
+    if(!r.ok)throw 0;
+    const j=await r.json(),md=j.marketData||j;
+    if(md.state&&md.state!=='MARKET_STATE_OPEN'){odds[slug]=null;return}
+    const lv=a=>(a||[]).map(x=>pxv(x.px)).filter(Boolean),b=lv(md.bids),o=lv(md.offers),lp=pxv(md.stats&&md.stats.lastTradePx);
+    const bb=b.length?Math.max(...b):null,ba=o.length?Math.min(...o):null;
+    let y=null;
+    if(bb!==null&&ba!==null)y=(ba-bb>0.10&&lp!==null&&bb<=lp&&lp<=ba)?lp:(bb+ba)/2;
+    else y=lp!==null?lp:(bb!==null?bb:ba);
+    odds[slug]=y===null?null:(side==='YES'?y:1-y);
+  }catch(e){}finally{clearTimeout(to)}
+}
+async function pullOdds(){
+  const L=pos?Object.entries(pos):[];let i=0;
+  await Promise.all(Array.from({length:6},async()=>{while(i<L.length){const [s,p]=L[i++];await oddsOne(s,p.side)}}));
+}
+const nameEl=p=>{
+  const d=el('div','nm'),chip=el('span','tg '+p.side.toLowerCase(),p.side);
+  const tail=t=>{const i=t.lastIndexOf(' '),w=el('span','nw');w.append(t.slice(i+1),chip);return [t.slice(0,i+1),w]};  // the chip stays glued to the last word
+  if(p.outcome){d.append(p.title+': ');const o=el('span','out'),[a,w]=tail(p.outcome);o.append(a,w);d.append(o)}
+  else{const [a,w]=tail(p.title);d.append(a,w)}
+  return d;
+};
 function heldRender(){
   document.querySelectorAll('.hp').forEach(x=>x.remove());
   const box=$('held');if(!box)return;
-  const L=pos?Object.entries(pos).map(([slug,p])=>({slug,side:p.side,name:p.name||slug,win:(+p.qty)-(+p.cost)})).filter(p=>(p.side==='YES'||p.side==='NO')&&p.win>0.005):[];  // win = profit if it settles our way: contracts x $1 minus what we paid
+  const L=pos?Object.entries(pos).map(([slug,p])=>({slug,side:p.side,title:p.title||slug,outcome:p.outcome||'',cost:+p.cost,win:(+p.qty)-(+p.cost),qty:+p.qty,odds:odds[slug]==null?null:Math.round(odds[slug]*100)})).filter(p=>(p.side==='YES'||p.side==='NO')&&p.win>0.005):[];  // win = profit if it settles our way: contracts x $1 minus what we paid
   if(!L.length){box.replaceChildren();if(hstate==='bad')box.append(el('div','hoff','positions unavailable \u00b7 tap the title to relink'));return}
-  L.sort((a,b)=>b.win-a.win);
-  const tot=L.reduce((a,p)=>a+p.win,0);L.forEach(p=>p.pct=p.win/tot*100);
-  const pc=p=>p.pct<1?'<1%':Math.round(p.pct)+'%';
+  const wt=L.reduce((a,p)=>a+p.win,0),ct=L.reduce((a,p)=>a+p.cost,0);L.forEach(p=>p.pct=p.win/wt*100);
+  const pc=p=>p.pct<1?'<1%':Math.round(p.pct)+'%',risk=p=>p.odds!==null&&p.odds<MINPX*100;  // at risk: the side we hold has slipped below the scan's 75% window
   const rows={};document.querySelectorAll('.rw[data-s]').forEach(r=>rows[r.dataset.s]=r);
   for(const p of L){const r=rows[p.slug],l=r&&r.querySelector('.oi .l');if(l)l.prepend(el('span','hp'+(p.side!==r.dataset.side?' opp':''),pc(p)))}
+  const known=L.filter(p=>p.odds!==null),kc=known.reduce((a,p)=>a+p.cost,0),wodds=kc?Math.round(known.reduce((a,p)=>a+p.cost*p.odds,0)/kc):null;
+  const nrisk=L.filter(risk).length;
   let det=box.querySelector('details.hd2');
   if(!det){det=el('details','hd2');try{det.open=localStorage.getItem(HO)==='1'}catch(e){}
     det.addEventListener('toggle',()=>{try{localStorage.setItem(HO,det.open?'1':'0')}catch(e){}});box.replaceChildren(det)}
-  const sum=el('summary');sum.append(el('span','cv'),el('b',null,L.length+' held'));
-  const seg=el('span','seg');L.forEach((p,i)=>{const f=L.length>1?i/(L.length-1):0,c=el('i');c.style.width=p.pct+'%';c.style.background='hsl('+(142+30*f)+',65%,'+(72-34*f)+'%)';seg.append(c)});
-  sum.append(seg,el('span','tt','win '+money(tot)));
-  const list=el('div','hs');
-  for(const p of L){const r=el('div','pr');r.append(el('span','nm',p.name),el('span','tg '+p.side.toLowerCase(),p.side),el('span','pc',pc(p)),el('span','wn',money(p.win)));
-    const b=el('span','bar');b.style.width='calc((100% - 20px) * '+(p.pct/100)+')';r.append(b);list.append(r)}
+  const sum=el('summary'),sm=el('span','sm');sum.append(el('span','cv'),el('b',null,L.length+' held'),sm);
+  const dot=()=>el('s',null,'\u00b7');
+  sm.append(kfmt(ct)+' in',dot(),'win '+money(wt),dot(),nrisk?el('span','rk','\u26a0 '+nrisk+' at risk'):el('span','ok','\u2713 none at risk'));
+  const list=el('div','hv2'),g=(cls,...kids)=>{const d=el('div','g '+cls);d.append(...kids);return d};
+  list.append(g('hh2',el('span'),el('span',null,'ODDS'),el('span',null,'IN'),el('span',null,'WIN'),el('span',null,'SHARE')));
+  L.sort((a,b)=>(a.odds===null)-(b.odds===null)||a.odds-b.odds||b.win-a.win);  // riskiest first, unknown odds last
+  for(const p of L){
+    const od=el('span','od'+(risk(p)?' lo':'')),ent=Math.round(p.cost/p.qty*100);
+    od.append(el('span',null,p.odds===null?'\u2013':p.odds+'%'));
+    if(p.odds!==null){const d=p.odds-ent;od.append(el('em','dl'+(d<-1?' dn':d>1?' up':''),(d>0?'+':d<0?'\u2212':'\u00b1')+Math.abs(d)+'%'))}
+    list.append(g('hr'+(risk(p)?' risk':''),nameEl(p),od,el('span','iv',money(p.cost)),el('span','wn',money(p.win)),el('span','sh',pc(p))));
+  }
+  list.append(g('ht',el('span','nm','Total \u00b7 '+L.length+' position'+(L.length===1?'':'s')),el('span','od',wodds===null?'\u2013':wodds+'%'),el('span','iv',money(ct)),el('span','wn',money(wt)),el('span','sh','100%')));
   det.replaceChildren(sum,list);
 }
-const refreshHeld=()=>pull().then(heldRender);
+const refreshHeld=async()=>{await pull();heldRender();if(pos){await pullOdds();heldRender()}};
 // tap the title to paste or clear the relay token (typed on the phone only; blank clears it)
 const h1=document.querySelector('h1');
 if(h1)h1.addEventListener('click',()=>{const v=prompt('Relay token (leave blank to unlink)','');if(v===null)return;
