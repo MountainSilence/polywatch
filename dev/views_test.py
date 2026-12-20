@@ -1,5 +1,5 @@
 """Checks the Main / Sports / Short-cycle view strip on the mock page (no network): python3 dev/mock_scan.py first (TZ=America/Los_Angeles).
-Verifies: the strip sits under the positions area; Main shows by default; counts per view; switching shows only that view and updates the header count;
+Verifies: the strip sits under the positions area; Main shows by default; counts per view; switching shows only that view and updates the strip counts;
 sports sub-bars read kickoff times; the choice survives a reload (on the real https origin, where localStorage persists); a thin sports row promotes inside the sports view only.
 Usage: python3 dev/views_test.py"""
 import json, os, re, sys
@@ -19,7 +19,7 @@ def load(br, books=BOOKS, https=False):
     return ctx, pg, errs
 state = lambda pg: pg.evaluate("""()=>({vis:[...document.querySelectorAll('.vw')].filter(v=>!v.hidden).map(v=>v.dataset.v),
   counts:Object.fromEntries([...document.querySelectorAll('#vs button')].map(b=>[b.dataset.v,+b.querySelector('small').textContent])),
-  on:[...document.querySelectorAll('#vs button.on')].map(b=>b.dataset.v),head:document.getElementById('cnt').textContent+' '+document.getElementById('cs').textContent,
+  on:[...document.querySelectorAll('#vs button.on')].map(b=>b.dataset.v),head:document.querySelector('h1').textContent,stamp:!!document.querySelector('.stamp'),
   slugs:[...document.querySelectorAll('.vw:not([hidden]) .rw[data-s]')].map(r=>r.dataset.s),bars:[...document.querySelectorAll('.vw:not([hidden]) h3')].map(h=>h.textContent)})""")
 with sync_playwright() as p:
     br = p.chromium.launch()
@@ -27,15 +27,15 @@ with sync_playwright() as p:
     check("strip comes after the positions area and before the rows", pg.evaluate("()=>{const h=document.getElementById('held'),v=document.getElementById('vs'),w=document.querySelector('.vw');return !!(h.compareDocumentPosition(v)&4)&&!!(v.compareDocumentPosition(w)&4)}"))
     s = state(pg); check("default view is Main, alone", s["vis"] == ["main"] and s["on"] == ["main"], s)
     check("counts: Main 5, Sports 2, Short-cycle 1", s["counts"] == {"main": 5, "sports": 2, "short": 1}, s["counts"])
-    check("header counts the view shown", s["head"] == "5 s", s["head"])
+    check("header is just the logo and Polywatch (no count, no clock)", s["head"] == "Polywatch" and not s["stamp"], s["head"])
     check("main has no sports or short rows", not set(s["slugs"]) & {"m9", "m10", "m11"}, s["slugs"])
     pg.click("#vs button[data-v=sports]"); s = state(pg)
-    check("Sports view: only sports rows, header 2", s["vis"] == ["sports"] and sorted(s["slugs"]) == ["m10", "m9"] and s["head"] == "2 s", s)
+    check("Sports view: only sports rows", s["vis"] == ["sports"] and sorted(s["slugs"]) == ["m10", "m9"], s)
     check("sports sub-bars give kickoff times, one group per kickoff", len(s["bars"]) == 2 and all(re.search(r"kickoff in \d+h$", b) for b in s["bars"]), s["bars"])
     pg.click("#vs button[data-v=short]"); s = state(pg)
-    check("Short-cycle view: its one row, header 1", s["vis"] == ["short"] and s["slugs"] == ["m11"] and s["head"] == "1 ", s)
+    check("Short-cycle view: its one row", s["vis"] == ["short"] and s["slugs"] == ["m11"], s)
     check("short-cycle sub-bar is an end time countdown", len(s["bars"]) == 1 and "kickoff" not in s["bars"][0], s["bars"])
-    pg.click("#vs button[data-v=main]"); s = state(pg); check("back to Main", s["vis"] == ["main"] and s["head"] == "5 s", s)
+    pg.click("#vs button[data-v=main]"); s = state(pg); check("back to Main", s["vis"] == ["main"], s)
     check("no page errors", not errs, errs); ctx.close()
     # a thin book makes a sports row dim, and the Sports count drops while Main is unchanged
     import copy

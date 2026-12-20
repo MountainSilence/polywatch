@@ -427,10 +427,10 @@ if not body_by["main"]:
 css = """
 body{margin:0;background:#0b0f19;color:#f1f5f9;font-family:-apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums}
 .wrap{max-width:540px;margin:auto;padding-bottom:calc(140px + env(safe-area-inset-bottom))}
-header{display:flex;align-items:flex-end;gap:6px;padding:14px 10px 8px}
-h1{margin:0;font-size:18px}
-.stamp{font-size:11px;color:#94a3b8;margin-left:2px}
-#live{flex:1;margin-left:4px}  /* the live/age text sits left-justified right after the clock, so its changing width never moves anything; relay status stays at the right, by the floor button */
+header{display:flex;align-items:center;gap:6px;padding:12px 10px 8px}
+h1{margin:0;font-size:18px;display:flex;align-items:center;gap:7px}
+h1 svg{width:24px;height:24px;flex:none;border-radius:6px}
+#live{flex:1;margin-left:6px}  /* the live/age text sits left-justified right after the clock, so its changing width never moves anything; relay status stays at the right, by the floor button */
 .cols{width:142px;display:flex;justify-content:space-between;box-sizing:border-box;padding-left:14px;font-size:10px;font-weight:700;color:#94a3b8}
 h2{margin:0;height:26px;line-height:26px;padding:0 10px;background:#2f3a4d;font-size:12px;font-weight:500;color:#cbd5e1}
 p{padding:0 10px}
@@ -674,10 +674,9 @@ function tidy(){
     if(cur.length){const p=+s[0].dataset.p||0,k=+s[0].dataset.k||0;  // best row's whole-book line, same markup as a row's gray line
       d.querySelector('.wb .pl').innerHTML=k>0?`<div class='ln c4'><span class='pc'>${(p/k*100).toFixed(1)}%</span><span>${usd(k)}</span><span>${usd(p)}</span></div>`:''}
   });
-  const cn={};  // listed (not watching, not dimmed) rows per view: the strip's counts; the header counts the view being shown
+  const cn={};  // listed (not watching, not dimmed) rows per view: the strip's counts
   document.querySelectorAll('.vw').forEach(v=>{cn[v.dataset.v]=[...v.querySelectorAll('.rw[data-s]')].filter(r=>!r.closest('.wd')&&!r.classList.contains('dim')).length;v.classList.toggle('empty',!v.querySelector('.rw'))});
   for(const k in cn){const n=$('n-'+k);if(n)n.textContent=cn[k]}
-  const q=cn[VIEW]||0;$('cnt').textContent=q;$('cs').textContent=q===1?'':'s';
 }
 // ---- held positions (private): fetched from the token-protected relay with a bearer token kept only in this phone's localStorage ----
 const RELAY='__RELAY__',TK='pw_tok',HO='pw_held_open';
@@ -837,7 +836,7 @@ reload_js = ("<script>const born=Date.now(),go=()=>{const q=new URLSearchParams(
              "setInterval(go,120000);document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-born>60000)go()})</script>"
              if ON_GITHUB else "")
 page = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><link rel='apple-touch-icon' href='apple-touch-icon.png'><link rel='icon' type='image/png' sizes='32x32' href='favicon-32.png'><meta name='apple-mobile-web-app-title' content='Polywatch'><title>Polywatch · {clock(now.astimezone())}</title><style>{css}</style></head><body><div class='wrap'>"
-        f"<header><h1><span id='cnt'>{n_by['main']}</span> outcome<span id='cs'>{'' if n_by['main'] == 1 else 's'}</span></h1><span class='stamp'>{clock(now.astimezone())}</span><span id='live' class='livestamp'></span><span id='rel' class='livestamp'></span></header><div id='held'></div>"
+        f"<header><h1><svg viewBox='0 0 32 32' aria-hidden='true'><rect width='32' height='32' fill='#0f1626'/><circle cx='16' cy='16' r='10.2' fill='none' stroke='#2a3a55' stroke-width='3.2'/><circle cx='16' cy='16' r='10.2' fill='none' stroke='#bef264' stroke-width='3.2' stroke-linecap='round' stroke-dasharray='57.7 64.1' transform='rotate(-90 16 16)'/><path d='M18.8 12.9L13.2 19.1' stroke='#fff' stroke-width='1.4'/><circle cx='13.9' cy='13.9' r='1.1' fill='none' stroke='#fff' stroke-width='1.1'/><circle cx='18.1' cy='18.1' r='1.1' fill='none' stroke='#fff' stroke-width='1.1'/></svg>Polywatch</h1><span id='live' class='livestamp'></span><span id='rel' class='livestamp'></span></header><div id='held'></div>"
         # the view strip sits under the positions bar (and its list); one view shows at a time, each its own container so day bars, sub-bars and drawers never mix
         f"<div class='vs' id='vs'>{''.join(f'<button type=button data-v={k}' + (' class=on' if k == 'main' else '') + f'>{lb}<small id=n-{k}>{n_by[k]}</small></button>' for k, lb, _ in VIEWS)}</div>"
         f"{''.join(f'<div class=vw data-v={k}' + ('' if k == 'main' else ' hidden') + '>' + ''.join(body_by[k]) + '</div>' for k, _, _ in VIEWS)}"

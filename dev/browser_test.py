@@ -28,7 +28,7 @@ with sync_playwright() as p:
         pg.route("https://gateway.polymarket.us/**",serve(state))
         pg.goto('file://'+os.path.join(OUT,'watchlist.html')); pg.wait_for_function("document.getElementById('live').textContent.includes('ago')",timeout=15000)
         if open_watch: pg.evaluate("document.querySelectorAll('.wd').forEach(d=>d.open=true)")
-        r=rows(pg); head=pg.evaluate("[document.getElementById('cnt').textContent+' outcome'+document.getElementById('cs').textContent, document.getElementById('live').textContent, [...document.querySelectorAll('.wd')].map(d=>d.querySelector('.wc').textContent+' '+d.querySelector('.wb').textContent.replace(/\\s+/g,' ')+(d.style.display?' hidden':'')).join(' | ')]")
+        r=rows(pg); head=pg.evaluate("[document.querySelector('h1').textContent, document.getElementById('live').textContent, [...document.querySelectorAll('.wd')].map(d=>d.querySelector('.wc').textContent+' '+d.querySelector('.wb').textContent.replace(/\\s+/g,' ')+(d.style.display?' hidden':'')).join(' | ')]")
         if shot: pg.screenshot(path=shot,full_page=True)
         ctx.close(); return r,head
     same,head=run(books)
