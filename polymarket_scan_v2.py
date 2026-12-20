@@ -4,7 +4,7 @@ from collections import Counter
 import urllib.parse as up, urllib.request as ur
 from datetime import datetime, timedelta, timezone
 
-DAYS_AHEAD, MIN_PROFIT, HTML_FILE = 14, 50, os.environ.get("HTML_FILE", "watchlist.html")
+DAYS_AHEAD, MIN_PROFIT, HTML_FILE = 7, 50, os.environ.get("HTML_FILE", "watchlist.html")
 ON_GITHUB = bool(os.environ.get("GITHUB_ACTIONS"))
 LIQ_BAND = 0.05  # only used to skip quotes with a wide spread
 PRICE_CAP = 0.99  # never walk the book past this price per contract
@@ -485,32 +485,60 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 RELAY_URL = os.environ.get("RELAY_URL", "https://polywatch-relay-production.up.railway.app")  # public address; the bearer token lives only on Rob's phone
 LIVE_JS = r"""
 (()=>{
-const BASE='__BASE__',CAP=__CAP__,MIN=__MIN__,WINS=__WINS__,MINPX=0.75,RISKPX=0.70,EVERY=30000;
+const BASE='__BASE__',CAP=__CAP__,MINPX=0.75,RISKPX=0.70,SLOW=30000,FAST=5000;
+// the view: ?floor=50 (default; lines for $50/$100/$200) or ?floor=10 (lines for $10/$20/$50). A row is listed when its book can pay the floor. Saved on this device so the home-screen icon keeps it.
+const FLOORS={[__MIN__]:__WINS__,10:[10,20,50]},FK='pw_floor';
+let FL=__MIN__;
+try{const q=new URLSearchParams(location.search).get('floor');if(q&&FLOORS[q]){FL=+q;localStorage.setItem(FK,q)}else{const v=localStorage.getItem(FK);if(v&&FLOORS[v])FL=+v}}catch(e){}
+const WINS=FLOORS[FL],MIN=WINS[0],DEFLOOR=__MIN__;
+let every=SLOW;
 const num=v=>{if(v&&typeof v==='object')v=v.value;v=parseFloat(v);return isNaN(v)?0:v};
 const pxv=v=>{const p=num(v);return p>0&&p<1?p:null};
 const cost=(p,f)=>p+f*p*(1-p);
 function walk(L,t){let s=0,pr=0,n=0;for(const [p,q,f] of L){const c=cost(p,f),per=1-c;if(per<=0)break;const take=pr+per*q<t?q:(t-pr)/per;s+=c*take;pr+=per*take;n+=take;if(pr>=t-1e-9)break}return [s,pr,n]}
 const usd=v=>v>=1e6?'$'+(v/1e6).toFixed(2)+'M':v>=1e3?'$'+(v/1e3).toFixed(v>=1e5?0:1)+'K':'$'+Math.round(v).toLocaleString('en-US');
-function build(md,side,fee){
+// One row's numbers from its public book. The relay computes the same thing (rowmath.py) and serves it from /rows; this copy is used when the relay isn't available.
+// Both must reproduce dev/fixtures/rows.json (dev/rows_parity_test.py runs this one against it). Shape: {o: open, p: YES probability, L: null|{p0, w:{size:[stake,contracts]}, T:[stake,profit]}, st: null|{oi,sh,lt}}
+const rd=x=>Math.round(x*1e6)/1e6;
+function ladderFor(md,side,fee){
   if(md.state&&md.state!=='MARKET_STATE_OPEN')return null;
-  const lv=a=>(a||[]).map(x=>[pxv(x.px),num(x.qty)]).filter(x=>x[0]&&x[1]>0);
+  const lv=a=>(a||[]).map(x=>[pxv(x&&x.px),num(x&&x.qty)]).filter(x=>x[0]&&x[1]>0);
   const bids=lv(md.bids),asks=lv(md.offers);
   if(!bids.length||!asks.length)return null;
   const src=side==='YES'?asks:bids.map(x=>[1-x[0],x[1]]);
   return src.filter(x=>x[0]<=CAP+1e-9).sort((a,b)=>a[0]-b[0]).map(x=>[x[0],x[1],fee]);
 }
-function paint(row,L){
-  const pl=row.querySelector('.pl');
-  if(!L||!L.length){pl.innerHTML='';row.dataset.p='0';row.dataset.k='0';return false}
-  const [s50,p50,n50]=walk(L,MIN),[sT,pT]=walk(L,Infinity);
+function probOf(md){
+  if(md.state&&md.state!=='MARKET_STATE_OPEN')return null;
+  const lv=a=>(a||[]).map(x=>pxv(x&&x.px)).filter(Boolean),b=lv(md.bids),o=lv(md.offers),lp=pxv(md.stats&&md.stats.lastTradePx);
+  const bb=b.length?Math.max(...b):null,ba=o.length?Math.min(...o):null;
+  if(bb!==null&&ba!==null)return (ba-bb>0.10&&lp!==null&&bb<=lp&&lp<=ba)?lp:(bb+ba)/2;
+  return lp!==null?lp:(bb!==null?bb:ba);
+}
+function summarize(md,side,fee,tiers){
+  const open=md.state&&md.state!=='MARKET_STATE_OPEN'?0:1,p=probOf(md);
+  let L=null;const lad=(side==='YES'||side==='NO')&&fee!=null?ladderFor(md,side,fee):null;
+  if(lad&&lad.length){
+    const [sT,pT]=walk(lad,Infinity),w={};
+    for(const t of tiers)if(t<=pT+1e-6){const [s,,n]=walk(lad,t);w[t]=[rd(s),rd(n)]}
+    L={p0:rd(lad[0][0]),w,T:[rd(sT),rd(pT)]};
+  }
+  const s=md.stats;let st=null;
+  if(s&&typeof s==='object'&&s.openInterest!=null)st={oi:rd(num(s.openInterest)),sh:s.sharesTraded==null?null:rd(num(s.sharesTraded)),lt:typeof s.lastTradeSetTime==='string'?s.lastTradeSetTime:null};
+  return {o:open,p:p===null?null:rd(p),L,st};
+}
+function paint(row,S){
+  const pl=row.querySelector('.pl'),L=S&&S.L;
+  if(!L){pl.innerHTML='';row.dataset.p='0';row.dataset.k='0';return false}
+  const [sT,pT]=L.T,wf=L.w[MIN];
   row.dataset.p=pT.toFixed(2);row.dataset.k=sT.toFixed(2);  // the whole book (profit, stake): the drawer's "best:" line
-  if(p50>=MIN-1e-6&&n50>0)row.dataset.c=(s50/n50).toFixed(6);  // live $50-line cost per contract: the sort key (lower cost = higher return)
-  const shown=WINS.filter(w=>w<=pT+1e-6);
-  const pts=shown.map((w,i)=>[walk(L,w)[0],w,'c'+(i+1)]);
+  if(wf&&wf[1]>0)row.dataset.c=(wf[0]/wf[1]).toFixed(6);  // live cost per contract of the floor line ($50, or $10 in that view): the sort key (lower cost = higher return)
+  const shown=WINS.filter(w=>L.w[w]);
+  const pts=shown.map((w,i)=>[L.w[w][0],w,'c'+(i+1)]);
   if(!shown.length||pT-shown[shown.length-1]>=1)pts.push([sT,pT,'c4']);
   let prev=null;  // each line's average return, written only when it differs from the line above (same rule as the Python render)
   pl.innerHTML=pts.map(([st,wn,c])=>{const t=(wn/st*100).toFixed(1)+'%',h=`<div class='ln ${c}'><span class='pc'>${t===prev?'':t}</span><span>${usd(st)}</span><span>${usd(wn)}</span></div>`;prev=t;return h}).join('');
-  return p50>=MIN-1e-6&&L[0][0]>=MINPX-1e-9;
+  return !!wf&&L.p0>=MINPX-1e-9;
 }
 const $=id=>document.getElementById(id),wrap=document.querySelector('.wrap');
 // each group's Watching drawer remembers whether it was left open (the page reloads every 2 minutes); stale keys are dropped on the next toggle
@@ -551,18 +579,18 @@ function resort(){
     if(s.some((r,i)=>r!==seg[i])){const after=seg[seg.length-1].nextSibling;s.forEach(r=>wrap.insertBefore(r,after))}}seg=[]};
   for(const x of kids){if(x.classList&&x.classList.contains('rw'))seg.push(x);else flush()}flush();
 }
-// open interest, turnover and last-trade age come in the same book response (md.stats), so rewrite them live too; M moves by this outcome's change since the scan
+// open interest, turnover and last-trade age come in the same book (summary st), so rewrite them live too; M moves by this outcome's change since the scan
 function stats(row,s){
-  if(!s||s.openInterest==null)return;
-  const oi=num(s.openInterest),hasM=row.dataset.mi!=='';
+  if(!s)return;
+  const oi=s.oi,hasM=row.dataset.mi!=='';
   const ov=row.querySelector('.ov');
   if(ov){ov.textContent='O:'+usd(oi);ov.classList.toggle('warn',oi<1000||(!hasM&&oi<5000))}
   const ot=row.querySelector('.ot');
-  if(ot&&s.sharesTraded!=null){const t=oi?num(s.sharesTraded)/oi:null,slow=t===null||Math.round(t)<10;
+  if(ot&&s.sh!=null){const t=oi?s.sh/oi:null,slow=t===null||Math.round(t)<10;
     ot.textContent='('+(t===null?'n/a':t<1?'<1x':Math.round(t)+'x')+')';ot.classList.toggle('warn',slow)}
   const mv=row.querySelector('.mv');
   if(mv&&hasM){const m=+row.dataset.mi+(oi-+row.dataset.oi);mv.textContent='M:'+usd(m);mv.classList.toggle('warn',m>100000||m<5000)}
-  const r=row.querySelector('.oi .r'),lt=Date.parse(s.lastTradeSetTime);
+  const r=row.querySelector('.oi .r'),lt=Date.parse(s.lt);
   if(r&&!isNaN(lt)){const sec=Math.max(0,(Date.now()-lt)/1000);r.textContent=sec<3600?Math.floor(sec/60)+'m':sec<86400?Math.floor(sec/3600)+'h':Math.floor(sec/86400)+'d'}
 }
 function apply(row,ok){
@@ -586,7 +614,7 @@ const RELAY='__RELAY__',TK='pw_tok',HO='pw_held_open';
 let pos=null,bal=null,hstate='off';  // pos: slug -> {side, qty, cost, name}; null = hide every marker (no token, relay stale, or failing)
 const tok=()=>{try{return localStorage.getItem(TK)||''}catch(e){return ''}};
 async function pull(){
-  const t=tok();if(!t){pos=null;bal=null;hstate='off';return}
+  const t=tok();if(!t||rrScope==='public'){pos=null;bal=null;hstate='off';return}  // a public token (a view for someone else) has no positions to show
   const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),8000);
   try{
     const r=await fetch(RELAY+'/positions',{headers:{Authorization:'Bearer '+t},cache:'no-store',signal:ctl.signal});
@@ -598,40 +626,34 @@ async function pull(){
 }
 const el=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e};
 const money=n=>'$'+Math.round(n).toLocaleString('en-US'),kfmt=n=>n>=1000?'$'+(n/1000).toFixed(1)+'K':money(n);
-// books: one call to the relay returns every candidate's and held market's public book (kept fresh there); a book that is missing or older than staleAfter is fetched directly, as before
-let rb=null,rbAsOf=0,rbStale=90;
-async function pullBooks(){
-  const t=tok();rb=null;if(!t)return;
+// rows: one call to the relay returns every candidate's and held market's row summary (computed there from the live books); a row that is missing, older than staleAfter, or was summarized for a different side or fee is fetched directly and summarized here, as before
+let rr=null,rrAsOf=0,rrStale=90,rrScope='';
+async function pullRows(){
+  const t=tok();rr=null;rrScope='';if(!t)return;
   const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),10000);
   try{
-    const r=await fetch(RELAY+'/books',{headers:{Authorization:'Bearer '+t},cache:'no-store',signal:ctl.signal});
+    const r=await fetch(RELAY+'/rows',{headers:{Authorization:'Bearer '+t},cache:'no-store',signal:ctl.signal});
     if(!r.ok)throw 0;
     const j=await r.json();
-    if(j&&j.books&&typeof j.books==='object'){rb=j.books;rbAsOf=+j.asOf||0;rbStale=+j.staleAfter||90}
-  }catch(e){rb=null}finally{clearTimeout(to)}
+    if(j&&j.rows&&typeof j.rows==='object'){rr=j.rows;rrAsOf=+j.asOf||0;rrStale=+j.staleAfter||90;rrScope=j.scope||''}
+  }catch(e){rr=null}finally{clearTimeout(to)}
 }
-async function getBook(slug){
-  const c=rb&&rb[slug];
-  if(c&&c.d&&rbAsOf-c.at<=rbStale)return {md:c.d.marketData||c.d,via:'r'};
+async function getSum(slug,side,fee){
+  const c=rr&&rr[slug];
+  if(c&&c.s&&rrAsOf-c.at<=rrStale&&(!side||(c.m&&c.m[0]===side&&Math.abs(c.m[1]-fee)<1e-9)))return {S:c.s,via:'r'};
   const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),8000);
   try{
     const r=await fetch(BASE+'/markets/'+encodeURIComponent(slug)+'/book',{cache:'no-store',signal:ctl.signal});
     if(!r.ok)throw 0;
-    const j=await r.json();return {md:j.marketData||j,via:'d'};
+    const j=await r.json();return {S:summarize(j.marketData||j,side||null,side?fee:null,WINS),via:'d'};
   }finally{clearTimeout(to)}
 }
-// current odds of the side we hold (0..1), from the market's book: mid price, or the last trade when the spread is over 10c (same rule as the scan); null when unknown
+// current odds of the side we hold (0..1), from the row summary's probability (the book's mid price, or the last trade when the spread is over 10c: same rule as the scan); null when unknown
 const odds={};
 async function oddsOne(slug,side){
   try{
-    const {md}=await getBook(slug);
-    if(md.state&&md.state!=='MARKET_STATE_OPEN'){odds[slug]=null;return}
-    const lv=a=>(a||[]).map(x=>pxv(x.px)).filter(Boolean),b=lv(md.bids),o=lv(md.offers),lp=pxv(md.stats&&md.stats.lastTradePx);
-    const bb=b.length?Math.max(...b):null,ba=o.length?Math.min(...o):null;
-    let y=null;
-    if(bb!==null&&ba!==null)y=(ba-bb>0.10&&lp!==null&&bb<=lp&&lp<=ba)?lp:(bb+ba)/2;
-    else y=lp!==null?lp:(bb!==null?bb:ba);
-    odds[slug]=y===null?null:(side==='YES'?y:1-y);
+    const {S}=await getSum(slug);
+    odds[slug]=S.p==null?null:(side==='YES'?S.p:1-S.p);
   }catch(e){}
 }
 async function pullOdds(){
@@ -696,33 +718,34 @@ let last=0,busy=false,fails=0,total=0;
 let nrel=0,ndir=0;  // this cycle: rows served from the relay's books vs fetched directly
 async function one(row){
   try{
-    const {md,via}=await getBook(row.dataset.s);
-    apply(row,paint(row,build(md,row.dataset.side,parseFloat(row.dataset.f))));
-    stats(row,md.stats);
+    const {S,via}=await getSum(row.dataset.s,row.dataset.side,parseFloat(row.dataset.f));
+    apply(row,paint(row,S));
+    stats(row,S.st);
     via==='r'?nrel++:ndir++;
   }catch(e){fails++}
 }
 async function cycle(){
-  if(busy)return;busy=true;fails=0;nrel=0;ndir=0;await pullBooks();refreshHeld();
+  if(busy)return;busy=true;fails=0;nrel=0;ndir=0;await pullRows();refreshHeld();
   const rows=[...document.querySelectorAll('.rw[data-s]')];total=rows.length;let i=0;
   await Promise.all(Array.from({length:6},async()=>{while(i<rows.length)await one(rows[i++])}));
   last=Date.now();busy=false;resort();tidy();
+  every=nrel>0&&ndir<=5?FAST:SLOW;  // the relay's summaries are cheap to ask for: about every 5 s; direct fetching stays at 30 s
 }
 function stamp(){
   const el=$('live');if(!el)return;
   if(!last){el.textContent='live · loading';return}
-  el.textContent='live · '+Math.round((Date.now()-last)/1000)+'s ago'+(nrel?(ndir?' · relay+direct':' · relay'):'')+(fails?' · '+fails+' failed':'');
+  el.textContent='live · '+Math.round((Date.now()-last)/1000)+'s ago'+(nrel?(ndir?' · relay+direct':' · relay'):'')+(fails?' · '+fails+' failed':'')+(FL!==DEFLOOR?' · $'+FL+' floor':'');
   el.className='livestamp'+(fails>total*0.2?' bad':'');
 }
 setInterval(stamp,1000);
-setInterval(()=>{if(!document.hidden)cycle()},EVERY);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-last>EVERY)cycle()});
+setInterval(()=>{if(!document.hidden&&!busy&&Date.now()-last>=every)cycle()},1000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-last>every)cycle()});
 cycle();
 })();
 """
 live_js = "<script>" + LIVE_JS.replace("__RELAY__", RELAY_URL).replace("__BASE__", BASE).replace("__CAP__", str(PRICE_CAP)).replace("__MIN__", str(MIN_PROFIT)).replace("__WINS__", json.dumps(list(WINS))) + "</script>"
 # reload every 2 minutes, and on returning to the tab; the timestamp in the URL dodges the cached copy
-reload_js = ("<script>const born=Date.now(),go=()=>location.replace(location.pathname+'?t='+Date.now());"
+reload_js = ("<script>const born=Date.now(),go=()=>{const q=new URLSearchParams(location.search);q.set('t',Date.now());location.replace(location.pathname+'?'+q)};"
              "setInterval(go,120000);document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-born>60000)go()})</script>"
              if ON_GITHUB else "")
 page = (f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><link rel='apple-touch-icon' href='apple-touch-icon.png'><link rel='icon' type='image/png' sizes='32x32' href='favicon-32.png'><meta name='apple-mobile-web-app-title' content='Polywatch'><title>Polywatch · {clock(now.astimezone())}</title><style>{css}</style></head><body><div class='wrap'>"
@@ -734,6 +757,7 @@ with open(HTML_FILE, "w", encoding="utf-8") as f: f.write(page)
 # the relay reads this (public: slugs and end times only) to know which books to keep fresh: every row on the page, watching ones included
 with open(os.path.join(os.path.dirname(os.path.abspath(HTML_FILE)), "candidates.json"), "w", encoding="utf-8") as f:
     json.dump({"generated": int(time.time()), "slugs": [m["slug"] for m in results + near],
-               "ends": {m["slug"]: int(m["end_dt"].timestamp()) for m in results + near}}, f, separators=(",", ":"))  # ends: when each market ends (epoch s), the same time the rows carry as data-e
+               "ends": {m["slug"]: int(m["end_dt"].timestamp()) for m in results + near},  # ends: when each market ends (epoch s), the same time the rows carry as data-e
+               "meta": {m["slug"]: [m["side"], m.get("fee") or TAKER_FEE] for m in results + near}}, f, separators=(",", ":"))  # meta: the side and fee each row uses, so the relay can read a book the way the page does
 if not ON_GITHUB:
     subprocess.run(["view", os.path.abspath(HTML_FILE)], check=False)

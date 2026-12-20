@@ -2,13 +2,31 @@
 Relay responses are faked with Playwright routes. Verifies: no token -> nothing shown; token -> bar, list, inline %; shares sum to ~100;
 opposite side is orange; stale/failing relay hides everything; the token is sent as a bearer header only to the relay.
 Usage: python3 dev/held_test.py [--shot PATH]"""
-import json, os, sys
+import json, os, re, sys
 from playwright.sync_api import sync_playwright
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import make_fixtures as mf   # expect(): the row summary the relay serves, built from the scan's own Python
 
 HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.path.join(HERE, "out")
 PAGE = os.path.join(OUT, "watchlist.html"); BOOKS = json.load(open(os.path.join(OUT, "books.json")))
 RELAY = "https://polywatch-relay-production.up.railway.app"; TOKEN = "t" * 30
 shot = sys.argv[sys.argv.index("--shot") + 1] if "--shot" in sys.argv else None
+
+
+ROWMETA = {m[0]: (m[1], float(m[2])) for m in re.findall(r"data-s='([^']+)' data-side='(YES|NO)' data-f='([^']+)'", open(os.path.join(OUT, "watchlist.html"), encoding="utf-8").read())}
+
+
+def rows_body(at, scope="full", skip=()):
+    """What the relay's /rows sends for the mock books: a summary per slug (lines only where the scan's side and fee are known)."""
+    import time
+    rows = {}
+    for k, v in dict(BOOKS, **{"off-page": BOOKS["m1"]}).items():
+        if k in skip: continue
+        md = v.get("marketData", v); side, fee = ROWMETA.get(k, (None, None))
+        e = {"at": at, "s": mf.expect(md, side, fee)}
+        if side: e["m"] = [side, fee]
+        rows[k] = e
+    return {"asOf": int(time.time()), "staleAfter": 90, "scope": scope, "tiers": mf.TIERS, "rows": rows}
 
 
 def payload(age=0, extra=False):
@@ -24,19 +42,19 @@ def payload(age=0, extra=False):
     return {"asOf": now - age, "balance": {"buyingPower": 1240.0, "currentBalance": 1300.0}, "positions": {k: dict({"side": s, "qty": q, "cost": c, "title": t, "outcome": o}, **({"value": VAL[k]} if k in VAL else {}), **({"end": END[k]} if k in END else {})) for k, (s, q, c, t, o) in P.items()}}
 
 
-def run(br, mode, token=TOKEN):
+def run(br, mode, token=TOKEN, query=""):
     seen = {}
     def relay(route):
         req = route.request
         h = {"access-control-allow-origin": "*", "access-control-allow-headers": "authorization"}
         if req.method == "OPTIONS": return route.fulfill(status=204, headers=h)
-        if req.url.split("?")[0].endswith("/books"):
+        if req.url.split("?")[0].endswith("/rows"):
             seen.setdefault("books_auth", req.headers.get("authorization"))
-            if mode not in ("books", "books-stale", "books-partial"): return route.fulfill(status=404, headers=h, body="")  # an older relay without /books
+            if mode not in ("books", "books-stale", "books-partial", "books-public"): return route.fulfill(status=404, headers=h, body="")  # an older relay without /rows
             import time
             at = int(time.time()) - (1000 if mode == "books-stale" else 0)
-            b = {k: {"at": at, "d": v} for k, v in dict(BOOKS, **{"off-page": BOOKS["m1"]}).items() if not (mode == "books-partial" and k == "m2")}  # the relay also carries held markets that are not on the page
-            return route.fulfill(status=200, headers=h, content_type="application/json", body=json.dumps({"asOf": int(time.time()), "staleAfter": 90, "books": b}))
+            body = rows_body(at, "public" if mode == "books-public" else "full", skip=("m2",) if mode == "books-partial" else ())  # the relay also carries held markets that are not on the page
+            return route.fulfill(status=200, headers=h, content_type="application/json", body=json.dumps(body))
         seen["auth"] = req.headers.get("authorization")
         if mode == "503": return route.fulfill(status=503, headers=h, content_type="application/json", body='{"error":"stale"}')
         route.fulfill(status=200, headers=h, content_type="application/json", body=json.dumps(payload(900 if mode == "old" else 0, mode == "sort")))
@@ -50,7 +68,7 @@ def run(br, mode, token=TOKEN):
     if token: ctx.add_init_script("try{localStorage.setItem('pw_tok','%s')}catch(e){}" % token)
     pg = ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.route(RELAY + "/**", relay); pg.route("https://gateway.polymarket.us/**", book)
-    pg.goto("file://" + PAGE)
+    pg.goto("file://" + PAGE + query)
     pg.wait_for_function("document.getElementById('live').textContent.includes('ago')", timeout=15000); pg.wait_for_timeout(600)
     return ctx, pg, seen, errs
 
@@ -129,18 +147,39 @@ with sync_playwright() as p:
     # --- books via the relay ---
     box = lambda pg: pg.evaluate("()=>[...document.querySelectorAll('.rw[data-s]')].map(r=>r.dataset.s+'|'+(r.querySelector('.pl')||{}).textContent).sort().join('~')")
     ctx, pg, seen, errs = run(br, "ok"); direct_state = box(pg); n_direct = len(seen["gw"]); live_direct = pg.locator("#live").inner_text()
-    check("old relay without /books: page falls back to direct fetches and says nothing about the relay", n_direct > 5 and "relay" not in live_direct, (n_direct, live_direct)); ctx.close()
+    check("old relay without /rows: page falls back to direct fetches and says nothing about the relay", n_direct > 5 and "relay" not in live_direct, (n_direct, live_direct)); ctx.close()
     ctx, pg, seen, errs = run(br, "books")
-    check("relay books: bearer sent to /books", seen.get("books_auth") == "Bearer " + TOKEN)
-    check("relay books: no gateway book requests at all", not seen.get("gw"), seen.get("gw"))
-    check("relay books: header says relay", "relay" in pg.locator("#live").inner_text() and "direct" not in pg.locator("#live").inner_text(), pg.locator("#live").inner_text())
-    check("relay books: rows and held list identical to direct fetching", box(pg) == direct_state and pg.locator(".hv2 .hr").count() == 4, (box(pg), direct_state))
-    check("relay books: no page errors", not errs, errs); ctx.close()
+    check("relay rows: bearer sent to /rows", seen.get("books_auth") == "Bearer " + TOKEN)
+    check("relay rows: no gateway book requests at all", not seen.get("gw"), seen.get("gw"))
+    check("relay rows: header says relay", "relay" in pg.locator("#live").inner_text() and "direct" not in pg.locator("#live").inner_text(), pg.locator("#live").inner_text())
+    check("relay rows: rows and held list identical to direct fetching", box(pg) == direct_state and pg.locator(".hv2 .hr").count() == 4, (box(pg), direct_state))
+    check("relay rows: no page errors", not errs, errs); ctx.close()
     ctx, pg, seen, errs = run(br, "books-stale")
-    check("stale relay books are ignored: every book fetched directly", len(seen.get("gw", [])) >= n_direct - 1 and "relay" not in pg.locator("#live").inner_text(), (len(seen.get("gw", [])), n_direct)); ctx.close()
+    check("stale relay rows are ignored: every book fetched directly", len(seen.get("gw", [])) >= n_direct - 1 and "relay" not in pg.locator("#live").inner_text(), (len(seen.get("gw", [])), n_direct)); ctx.close()
     ctx, pg, seen, errs = run(br, "books-partial")
-    check("one book missing from the relay: only that one is fetched directly", set(seen.get("gw", [])) == {"m2"} and "relay+direct" in pg.locator("#live").inner_text(), (seen.get("gw"), pg.locator("#live").inner_text())); ctx.close()
-    ctx, pg, seen, errs = run(br, "books", token=""); check("no token: /books never called", "books_auth" not in seen and len(seen.get("gw", [])) > 5); ctx.close()
+    check("one row missing from the relay: only that one is fetched directly", set(seen.get("gw", [])) == {"m2"} and "relay+direct" in pg.locator("#live").inner_text(), (seen.get("gw"), pg.locator("#live").inner_text())); ctx.close()
+    ctx, pg, seen, errs = run(br, "books", token=""); check("no token: /rows never called", "books_auth" not in seen and len(seen.get("gw", [])) > 5); ctx.close()
+    # --- the floor view: ?floor=10 shows $10/$20/$50 lines and lists a row when its book can pay $10; the choice is remembered ---
+    lines = lambda pg: [tuple(x) for x in pg.evaluate("()=>[...document.querySelectorAll('.rw[data-s]:not(.dim) .ln')].map(l=>[l.className.replace('ln ',''),l.lastElementChild.textContent])")]
+    listed = lambda pg: pg.evaluate("()=>[...document.querySelectorAll('.rw[data-s]')].filter(r=>!r.closest('.wd')&&!r.classList.contains('dim')).map(r=>r.dataset.s).sort()")
+    ctx, pg, seen, errs = run(br, "books"); l50, rows50 = lines(pg), listed(pg)
+    check("floor 50 (default): the lines are $50 / $100 / $200", {w for c, w in l50 if c in ("c1", "c2", "c3")} <= {"$50", "$100", "$200"} and ("c1", "$50") in l50, l50[:6])
+    check("floor 50: no floor note in the header", "floor" not in pg.locator("#live").inner_text()); ctx.close()
+    ctx, pg, seen, errs = run(br, "books", query="?floor=10"); l10, rows10 = lines(pg), listed(pg)
+    check("floor 10: the lines are $10 / $20 / $50", {w for c, w in l10 if c in ("c1", "c2", "c3")} <= {"$10", "$20", "$50"} and ("c1", "$10") in l10, l10[:6])
+    check("floor 10: header says so", "$10 floor" in pg.locator("#live").inner_text(), pg.locator("#live").inner_text())
+    check("floor 10: every row listed at 50 is still listed, and rows paying $10-$49 join them", set(rows50) <= set(rows10), (rows50, rows10))
+    ctx.close()
+    ctx, pg, seen, errs = run(br, "books", query="?floor=10"); pg.goto("file://" + PAGE); pg.wait_for_function("document.getElementById('live').textContent.includes('ago')"); pg.wait_for_timeout(300)
+    check("floor 10 is remembered on this device (no parameter next time)", "$10 floor" in pg.locator("#live").inner_text() and ("c1", "$10") in lines(pg)); ctx.close()
+    ctx, pg, seen, errs = run(br, "books", query="?floor=25")
+    check("an unknown floor is ignored (stays 50)", "floor" not in pg.locator("#live").inner_text() and ("c1", "$50") in lines(pg)); ctx.close()
+    ctx, pg, seen, errs = run(br, "ok", query="?floor=10")
+    check("floor 10 also works without the relay (direct fetching)", ("c1", "$10") in lines(pg) and "$10 floor" in pg.locator("#live").inner_text()); ctx.close()
+    # --- a public token: rows only, positions are never requested ---
+    ctx, pg, seen, errs = run(br, "books-public")
+    check("public token: rows come from the relay, /positions is never requested, nothing about positions is shown", "auth" not in seen and not seen.get("gw") and pg.locator("details.hd2").count() == 0 and pg.locator(".hp").count() == 0 and "unavailable" not in pg.locator("#held").inner_text(), (seen.get("auth"), pg.locator("#held").inner_text()))
+    check("public token: no page errors", not errs, errs); ctx.close()
     for mode in ("503", "old"):
         ctx, pg, seen, errs = run(br, mode); check(f"relay {mode}: everything hidden", pg.locator(".hp").count() == 0 and pg.locator("details.hd2").count() == 0 and "unavailable" in pg.locator("#held").inner_text(), pg.locator("#held").inner_text()); ctx.close()
     br.close()
