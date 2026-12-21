@@ -1,7 +1,7 @@
 """Which row list the page draws: the relay's /rowlist when it has a complete one, the scan's rows.json otherwise (python3 dev/mock_scan.py first; TZ=America/Los_Angeles).
 The relay and the gateway are faked with Playwright routes. Verifies: with a saved token and a relay list, the page draws THAT list (a title marker only the relay's list has) and the header says
 "relay list"; with no token, ?list=scan, a 401, a 503 off/stale, an empty list, a malformed list, a network failure, or a slow relay (4 s) the page draws the scan's list and says "scan list";
-no token means the relay's /rowlist is never asked; a 503 "starting" makes the page ask for one reload in 30 s (bounded: 3 in a row); the scan's rows.json failing too shows the message.
+no token means the relay's /rowlist is never asked; a 503 "starting" makes the page look again in 30 s (bounded: 3 in a row), redrawing in place; the scan's rows.json failing too shows the message.
 Usage: TZ=America/Los_Angeles python3 dev/rowlist_page_test.py"""
 import json, os, sys
 from playwright.sync_api import sync_playwright
@@ -106,10 +106,15 @@ with sync_playwright() as p:
             return route.fulfill(status=200, headers=h, content_type="application/json", body=json.dumps(relay_list()))
         route.fulfill(status=404, headers=h, body="")
     pg.route(RELAY + "/**", relay); pg.route("https://gateway.polymarket.us/**", lambda r: r.abort()); route_site(pg)
-    pg.add_init_script("window.go=()=>{window.__reloads=(window.__reloads||0)+1;sessionStorage.setItem('pw_reloads',String(+(sessionStorage.getItem('pw_reloads')||0)+1))}")
     pg.goto(SITE); pg.wait_for_function("document.documentElement.classList.contains('built')", timeout=20000)
-    for _ in range(3): pg.clock.run_for(31000); pg.wait_for_timeout(300)
-    check("503 starting: the page asked for exactly one early reload in 30 s", pg.evaluate("()=>+(sessionStorage.getItem('pw_reloads')||0)") == 1, pg.evaluate("()=>sessionStorage.getItem('pw_reloads')"))
+    pg.evaluate("()=>{window.__same=1}")
+    state["asked"] = 0; state["mode"] = "starting"
+    pg.clock.run_for(31000); pg.wait_for_timeout(500)
+    check("503 starting: one early second look in 30 s", state["asked"] == 1, state["asked"])
+    state["mode"] = "ready"
+    pg.clock.run_for(121000); pg.wait_for_timeout(800)
+    head = pg.evaluate("()=>document.getElementById('live').textContent")
+    check("the list is redrawn in place: the relay's rows appear and the page did not reload", MARK in pg.evaluate("()=>document.body.textContent") and pg.evaluate("()=>window.__same") == 1 and "relay list" in head, head)
     close(ctx, pg)
 
     # the scan's rows.json failing too

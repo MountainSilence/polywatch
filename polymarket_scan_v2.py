@@ -1,5 +1,6 @@
 """Build the watchlist page. The screening itself (which markets are candidates, how each row's numbers are worked out) is in screen.py, which the relay will share;
 this file turns what it returns into the static page (watchlist.html), the row list (rows.json) and the relay's candidate list (candidates.json). GitHub Actions runs it about every 5 minutes."""
+import hashlib
 import json, os, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # screen.py sits next to this file (dev/mock_scan.py runs this file by path, which does not add its folder)
 import screen
@@ -205,7 +206,7 @@ function paint(row,S){
   return !!wf&&L.p0>=MINPX-1e-9;
 }
 const $=id=>document.getElementById(id),wrap=document.querySelector('.wrap');
-// views: Main / Short-cycle strip under the positions bar; one container shows at a time, the choice is saved on this device (the page reloads every 2 minutes)
+// views: Main / Short-cycle strip under the positions bar; one container shows at a time, the choice is saved on this device (kept across reloads)
 const VK='pw_view';let VIEW='main';
 function setView(v,save){
   if(![...document.querySelectorAll('.vw')].some(x=>x.dataset.v===v))v='main';
@@ -232,20 +233,22 @@ function jhead(first,d){  // a day bar: the date only; TODAY / TONIGHT (first gr
   return JDN[first.getDay()]+' '+JMN[first.getMonth()]+' '+first.getDate();
 }
 function jrow(x,nowS){
-  const r=x.r,S=x.S,st=S&&S.st,oi=st?st.oi:0,hasM=r.mo!=null,g=new Date(r.grp*1000);
+  const r=x.r,S=x.S,st=S&&S.st,oi=st?st.oi:0,oi0=r.s&&r.s.st?r.s.st.oi:0,hasM=r.mo!=null,g=new Date(r.grp*1000);
   const eurl='https://polymarket.us/event/'+encodeURIComponent(r.event),ourl=eurl+'?marketSlug='+encodeURIComponent(r.slug);
   const t=oi?(st&&st.sh!=null?st.sh:0)/oi:null;
   const lt=Date.parse(st&&st.lt),sec=Math.max(0,nowS-lt/1000),ago=isNaN(lt)?'?':sec<3600?Math.floor(sec/60)+'m':sec<86400?Math.floor(sec/3600)+'h':Math.floor(sec/86400)+'d';
   const tail=r.out?`:<span class='out'> ${jesc(r.out)}</span>`:'';
   const chip=r.chip==='n'?"<span class='chip n'>NARROWS</span>":r.chip==='d'?"<span class='chip d'>BY DATE</span>":'';
   const left=(hasM?`<span class='mv${r.mo>1e5||r.mo<5e3?' warn':''}'>M:${usd(r.mo)}</span> ${jmult(r.mt==null?null:r.mt)} &nbsp;\u00b7&nbsp; `:'')+`<span class='ov${oi<1000||(!hasM&&oi<5000)?' warn':''}'>O:${usd(oi)}</span> ${jmult(t,'ot')}`;
-  return `<div class='rw' data-s='${jesc(r.slug)}' data-side='${r.side}' data-f='${r.fee}'${x.near?' data-near=1':''} data-d='${jday(g)}' data-m='${Math.floor(r.grp/60)}' data-g='${jesc(jsub(r,nowS))}' data-c='${x.c.toFixed(6)}' data-p='0' data-k='0' data-e='${r.end}' data-oi='${oi.toFixed(2)}' data-mi='${hasM?r.mo:''}'><div class='row'><a class='title' href='${jesc(eurl)}' target='_blank' rel='noopener noreferrer'><div><div>${jesc(r.title)}${tail} <span class='tg ${r.side.toLowerCase()}'>${r.side}</span> <span class='cat'>${jesc(r.cat)}</span>${chip}</div><div class='oi'><span class='l'>${left}</span><span class='r'>${ago}</span></div></div></a><a class='pick' href='${jesc(ourl)}' target='_blank' rel='noopener noreferrer'><div class='b2'><div class=pl></div></div></a></div></div>`;
+  return `<div class='rw' data-s='${jesc(r.slug)}' data-side='${r.side}' data-f='${r.fee}'${x.near?' data-near=1':''} data-d='${jday(g)}' data-m='${Math.floor(r.grp/60)}' data-g='${jesc(jsub(r,nowS))}' data-c='${x.c.toFixed(6)}' data-p='0' data-k='0' data-e='${r.end}' data-oi='${oi0.toFixed(2)}' data-mi='${hasM?r.mo:''}'><div class='row'><a class='title' href='${jesc(eurl)}' target='_blank' rel='noopener noreferrer'><div><div>${jesc(r.title)}${tail} <span class='tg ${r.side.toLowerCase()}'>${r.side}</span> <span class='cat'>${jesc(r.cat)}</span>${chip}</div><div class='oi'><span class='l'>${left}</span><span class='r'>${ago}</span></div></div></a><a class='pick' href='${jesc(ourl)}' target='_blank' rel='noopener noreferrer'><div class='b2'><div class=pl></div></div></a></div></div>`;
 }
+// the newest summary this page has seen per row, so a redraw never steps back to the list's older numbers
+const liveS=new Map(),lkey=(slug,side,fee)=>slug+'|'+side+'|'+fee;
 function jbuild(j){
   if(!j||!Array.isArray(j.rows))throw 0;
   const nowS=Date.now()/1000,V={main:[],short:[]},SM=new Map();
   for(const r of j.rows){  // listed when its book can pay the floor, else Watching (near)
-    const S=r.s||null,wf=S&&S.L&&S.L.w[MIN],ok=!!(wf&&wf[1]>0);SM.set(r.slug,S);
+    const l=liveS.get(lkey(r.slug,r.side,r.fee)),S=(l&&Date.now()-l.at<90000?l.S:r.s)||null,wf=S&&S.L&&S.L.w[MIN],ok=!!(wf&&wf[1]>0);SM.set(r.slug,S);
     (V[r.cls||'main']||V.main).push({r,S,near:!ok,c:ok?wf[0]/wf[1]:(S&&S.L?cost(S.L.p0,r.fee):1),p:S&&S.L?S.L.T[1]:0});
   }
   for(const k in V){
@@ -269,7 +272,7 @@ function jbuild(j){
     if(k==='main'&&!out.length)out.push(`<p>No markets matched $${MIN} of profit by ${Math.round(CAP*100)}c in 1-25% or 75-99% over __DAYS__ days.</p>`);
     document.querySelector(`.vw[data-v=${k}]`).innerHTML=out.join('');
   }
-  document.querySelectorAll('.rw[data-s]').forEach(row=>paint(row,SM.get(row.dataset.s)));  // lines, whole-book numbers and the sort key from the same summary the live refresh uses
+  document.querySelectorAll('.rw[data-s]').forEach(row=>{const S=SM.get(row.dataset.s),ok=paint(row,S);if(S){stats(row,S.st);apply(row,ok)}});  // lines, whole-book numbers and the sort key from the same summary the live refresh uses
 }
 // Which list to draw: the relay's own (/rowlist, screened from its live books) when a token is saved and the relay has a complete, fresh one; otherwise the scan's rows.json (the fallback, always there). ?list=scan forces the scan's.
 async function pickList(){
@@ -285,16 +288,38 @@ async function pickList(){
   const r=await fetch('rows.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw 0;
   return {j:await r.json(),src:'scan list'};
 }
-let warm=false;
-try{const L=await pickList();jbuild(L.j);srcNote=L.src}
-catch(e){srcNote='rows.json failed';document.querySelector('.vw[data-v=main]').innerHTML="<p>Couldn't load the rows (rows.json). The page tries again at its next reload, within 2 minutes.</p>"}
-// the relay said it is still starting: reload once in 30 s to pick up its list (at most 3 times in a row, so a stuck relay does not make the page reload for ever)
-try{const n=+(sessionStorage.getItem('pw_warm')||0);if(warm&&n<3){sessionStorage.setItem('pw_warm',String(n+1));setTimeout(()=>{if(typeof go==='function')go()},30000)}else if(!warm)sessionStorage.removeItem('pw_warm')}catch(e){}
-document.documentElement.classList.add('built');
-// each group's Watching drawer remembers whether it was left open (the page reloads every 2 minutes); stale keys are dropped on the next toggle
+// The list is redrawn in place: the page does not reload, so nothing flashes. A full reload happens only when a new version of the page has been published (version.txt).
+const VER='__VER__',LIST=120000;
 const OK='pw_open',gk=d=>((d.closest('.vw')||{dataset:{}}).dataset.v||'')+'|'+d.dataset.d+'|'+d.dataset.m;
-try{const o=new Set(JSON.parse(localStorage.getItem(OK)||'[]'));document.querySelectorAll('.wd').forEach(d=>{if(o.has(gk(d)))d.open=true})}catch(e){}
+// each group's Watching drawer remembers whether it was left open; stale keys are dropped on the next toggle
+function reopen(){try{const o=new Set(JSON.parse(localStorage.getItem(OK)||'[]'));document.querySelectorAll('.wd').forEach(d=>{if(o.has(gk(d)))d.open=true})}catch(e){}}
 document.addEventListener('toggle',()=>{try{localStorage.setItem(OK,JSON.stringify([...document.querySelectorAll('.wd[open]')].map(gk)))}catch(e){}},true);
+let warm=false,warms=0,drawn=false,drawnAt=0,drawing=false;
+// the relay said it is still starting: look again once in 30 s for its list (at most 3 times in a row)
+function rewarm(){if(warm&&warms<3){warms++;setTimeout(refresh,30000)}else if(!warm)warms=0}
+async function draw(){
+  warm=false;drawnAt=Date.now();
+  try{
+    const L=await pickList();
+    // hold the reader's place: note the first row on screen, redraw, and put that row back where it was
+    const at=[...document.querySelectorAll('.rw[data-s]')].map(r=>[r.dataset.s,r.getBoundingClientRect()]).filter(x=>x[1].height&&x[1].bottom>0),y=scrollY;
+    const hot=new Set([...document.querySelectorAll('.rw.hot')].map(r=>r.dataset.s));
+    jbuild(L.j);drawn=true;srcNote=L.src;
+    document.querySelectorAll('.rw[data-s]').forEach(r=>{if(hot.has(r.dataset.s)&&!r.closest('.wd'))r.classList.add('hot')});
+    reopen();setView(VIEW);resort();tidy();heldRender();
+    if(y>0)for(const [s,was] of at){const r=document.querySelector(`.rw[data-s="${CSS.escape(s)}"]`),now=r&&r.getBoundingClientRect();if(now&&now.height){scrollBy(0,now.top-was.top);break}}
+  }catch(e){
+    if(!drawn){srcNote='rows.json failed';document.querySelector('.vw[data-v=main]').innerHTML="<p>Couldn't load the rows (rows.json). The page tries again within 2 minutes.</p>"}
+  }
+}
+async function refresh(){
+  if(drawing||document.hidden)return;drawing=true;
+  try{
+    try{const r=await fetch('version.txt?t='+Date.now(),{cache:'no-store'}),v=r.ok?(await r.text()).trim():'';
+      if(/^[0-9a-f]{12}$/.test(v)&&v!==VER&&typeof go==='function'){go();return}}catch(e){}
+    await draw();rewarm();
+  }finally{drawing=false}
+}
 // a Watching row whose book refilled moves out of its group's drawer into the listed rows of the same group, in its live return order, with the lime edge
 function place(row){
   const W=row.closest('.vw')||wrap,d=row.dataset.d,m=+row.dataset.m,c=+row.dataset.c,e=+row.dataset.e,top=()=>[...W.children].filter(x=>['H2','H3'].includes(x.tagName)||x.classList.contains('rw'));
@@ -480,6 +505,8 @@ async function one(row){
   try{
     const {S,via}=await getSum(row.dataset.s,row.dataset.side,parseFloat(row.dataset.f),true);
     if(!S){ndir++;return}
+    if(!row.isConnected)return;  // the list was redrawn while this book was on its way
+    liveS.set(lkey(row.dataset.s,row.dataset.side,parseFloat(row.dataset.f)),{S,at:Date.now()});
     apply(row,paint(row,S));
     stats(row,S.st);
     via==='r'?nrel++:ndir++;
@@ -509,17 +536,20 @@ function stamp(){
    const q=new URLSearchParams(location.search);q.delete('floor');q.set('t',Date.now());location.replace(location.pathname+'?'+q)};
   hd.after(d)}}
 {const vs=$('vs');if(vs)vs.onclick=e=>{const b=e.target.closest('button');if(b)setView(b.dataset.v,true)};
- let v='main';try{v=localStorage.getItem(VK)||'main'}catch(e){}setView(v)}
+ let v='main';try{v=localStorage.getItem(VK)||'main'}catch(e){}VIEW=v}
+drawing=true;await draw();drawing=false;setView(VIEW);document.documentElement.classList.add('built');rewarm();
+setInterval(refresh,LIST);
 setInterval(stamp,1000);
 setInterval(()=>{if(!document.hidden&&!busy&&Date.now()-last>=every)cycle()},1000);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-last>every)cycle()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)return;if(Date.now()-drawnAt>60000)refresh();if(Date.now()-last>every)cycle()});
 cycle();
 })();
 """
-live_js = "<script>" + LIVE_JS.replace("__RELAY__", RELAY_URL).replace("__BASE__", BASE).replace("__CAP__", str(PRICE_CAP)).replace("__MIN__", str(MIN_PROFIT)).replace("__WINS__", json.dumps(list(WINS))).replace("__DAYS__", str(DAYS_AHEAD)) + "</script>"
-# reload every 2 minutes, and on returning to the tab; the timestamp in the URL dodges the cached copy
-reload_js = ("<script>const born=Date.now(),go=()=>{const q=new URLSearchParams(location.search);q.set('t',Date.now());location.replace(location.pathname+'?'+q)};"
-             "setInterval(go,120000);document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-born>60000)go()})</script>"
+# the page's version: changes when this file changes; an open page reloads itself in full only then
+with open(__file__, "rb") as f: VER = hashlib.sha1(f.read()).hexdigest()[:12]
+live_js = "<script>" + LIVE_JS.replace("__RELAY__", RELAY_URL).replace("__BASE__", BASE).replace("__CAP__", str(PRICE_CAP)).replace("__MIN__", str(MIN_PROFIT)).replace("__WINS__", json.dumps(list(WINS))).replace("__DAYS__", str(DAYS_AHEAD)).replace("__VER__", VER) + "</script>"
+# go() is the full reload, used only for a new page version; the timestamp in the URL dodges the cached copy
+reload_js = ("<script>const go=()=>{const q=new URLSearchParams(location.search);q.set('t',Date.now());location.replace(location.pathname+'?'+q)};</script>"
              if ON_GITHUB else "")
 page = (f"<!doctype html><html class='jsrc'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><link rel='apple-touch-icon' href='apple-touch-icon.png'><link rel='icon' type='image/png' sizes='32x32' href='favicon-32.png'><meta name='apple-mobile-web-app-title' content='Polywatch'><title>Polywatch · {clock(now.astimezone())}</title><style>{css}</style></head><body><div class='wrap'>"
         f"<header><h1><svg viewBox='0 0 32 32' aria-hidden='true'><rect width='32' height='32' fill='#0f1626'/><circle cx='16' cy='16' r='10.2' fill='none' stroke='#2a3a55' stroke-width='3.2'/><circle cx='16' cy='16' r='10.2' fill='none' stroke='#bef264' stroke-width='3.2' stroke-linecap='round' stroke-dasharray='57.7 64.1' transform='rotate(-90 16 16)'/><path d='M18.8 12.9L13.2 19.1' stroke='#fff' stroke-width='1.4'/><circle cx='13.9' cy='13.9' r='1.1' fill='none' stroke='#fff' stroke-width='1.1'/><circle cx='18.1' cy='18.1' r='1.1' fill='none' stroke='#fff' stroke-width='1.1'/></svg>Polywatch</h1><span id='live' class='livestamp'></span></header><div id='held'></div>"
@@ -529,6 +559,7 @@ page = (f"<!doctype html><html class='jsrc'><head><meta charset='utf-8'><meta na
         + f"</div>{live_js}{reload_js}</body></html>")
 
 with open(HTML_FILE, "w", encoding="utf-8") as f: f.write(page)
+with open(os.path.join(os.path.dirname(os.path.abspath(HTML_FILE)), "version.txt"), "w", encoding="utf-8") as f: f.write(VER)
 # the relay reads this (public: slugs and end times only) to know which books to keep fresh: every row on the page, watching ones included
 with open(os.path.join(os.path.dirname(os.path.abspath(HTML_FILE)), "candidates.json"), "w", encoding="utf-8") as f:
     json.dump({"generated": int(time.time()), "slugs": [m["slug"] for m in results + near],
