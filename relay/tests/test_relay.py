@@ -926,7 +926,7 @@ class ScreenSwitchTests(unittest.TestCase):
 
 
 class RowsServeTheRelaysOwnListTests(unittest.IsolatedAsyncioTestCase):
-    """/rows also serves the rows of the relay's own list (a row the scan's candidates.json lacks), with the side and fee that list chose."""
+    """Cutover: while the relay's own list is fresh it decides what /rows serves (its rows with its side and fee, plus held markets); when it is missing or stale the scan's candidates.json does (the fallback)."""
     start = StreamBooksTests.start
     asyncTearDown = StreamBooksTests.asyncTearDown
     book = StreamBooksTests.book
@@ -935,8 +935,9 @@ class RowsServeTheRelaysOwnListTests(unittest.IsolatedAsyncioTestCase):
     rows = StreamBooksTests.rows
     push = StreamBooksTests.push
 
-    def own_list(self, *rows):
-        self.state.rowlist_doc = {"v": 1, "rows": [dict(slug=s, side=side, fee=fee) for s, side, fee in rows]}
+    def own_list(self, *rows, end=None, fresh=True):
+        self.state.rowlist_doc = {"v": 1, "rows": [dict(slug=s, side=side, fee=fee, **({"end": end} if end else {})) for s, side, fee in rows]}
+        self.state.rowlist_at = time.monotonic() - (0 if fresh else 10_000)
         relay._adopt_screen_rows(self.client.app)
 
     async def test_a_row_only_the_relays_list_has_is_served_with_its_side_and_fee(self):
@@ -980,9 +981,40 @@ class RowsServeTheRelaysOwnListTests(unittest.IsolatedAsyncioTestCase):
         await self.start()
         await self.books(["c1"])
         self.own_list(("fresh", "YES", 0.1))
-        await self.rows(want=["fresh"])
-        self.own_list()
+        await self.rows(want=["fresh"], until=lambda b: "c1" not in b["rows"])      # c1 (a scan candidate) is not in the relay's list: not served
+        self.state.shadow_books["c1"] = self.book(slug="c1")                         # the screening streams its own candidates, so a row that comes back gets its book at once
+        self.own_list(("c1", "YES", 0.1))
         await self.rows(want=["c1"], until=lambda b: "fresh" not in b["rows"])
+
+    async def test_while_the_relays_list_is_fresh_it_decides_and_the_scans_candidates_wait_as_the_fallback(self):
+        await self.start()
+        _, body = await self.rows(want=["c1", "c2", "c3", "one", "two"])        # no relay list yet: the scan's candidates and the held markets
+        self.assertEqual(body["rows"]["c1"]["m"], ["YES", 0.10])
+        self.own_list(("c1", "NO", 0.2), ("fresh", "YES", 0.1))                  # the relay's list: c1 and a market the scan lacks; c2 and c3 are not in it
+        _, body = await self.rows(want=["fresh"], until=lambda b: "c2" not in b["rows"] and "c3" not in b["rows"])
+        self.assertEqual(set(body["rows"]), {"c1", "fresh", "one", "two"})       # held markets stay
+        self.assertEqual(body["rows"]["c1"]["m"], ["NO", 0.2])                   # its side and fee, not the scan's
+        self.state.shadow_books["c2"] = self.book(slug="c2")                     # the screening holds c2's book too (it is subscribed)
+        self.own_list(("c1", "NO", 0.2), ("fresh", "YES", 0.1), fresh=False)     # the relay's list goes stale: back to the scan's
+        _, body = await self.rows(want=["c2"], until=lambda b: b["rows"]["c1"].get("m") == ["YES", 0.10] and "fresh" not in b["rows"])
+        self.assertEqual(body["rows"]["c2"]["m"], ["NO", 0.11])
+        self.assertIn("c2", self.state.books)                                    # seeded from the screening's copy: a quiet market sends no second snapshot
+
+    async def test_no_relay_list_means_the_scans_candidates_decide(self):
+        await self.start()
+        self.assertIsNone(self.state.rowlist_doc)
+        _, body = await self.rows(want=["c1", "c2", "c3", "one", "two"])
+        self.assertEqual(set(body["rows"]), {"c1", "c2", "c3", "one", "two"})
+
+    async def test_a_held_market_takes_its_end_time_from_the_relays_list_while_fresh(self):
+        await self.start()
+        self.own_list(("one", "YES", 0.1), end=1800000000)
+        r = await self.client.get("/positions", headers=self.auth)
+        self.assertEqual(r.status, 200)
+        self.assertEqual((await r.json())["positions"]["one"]["end"], 1800000000)
+        self.own_list(("one", "YES", 0.1), end=1800000000, fresh=False)
+        body = await (await self.client.get("/positions", headers=self.auth)).json()
+        self.assertNotEqual(body["positions"]["one"].get("end"), 1800000000)
 
     async def test_unreadable_rows_in_the_list_are_ignored(self):
         await self.start()

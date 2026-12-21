@@ -38,7 +38,7 @@ live order books. Today it only does REST polling.
 | `POLL_SECONDS` | no | Default 20. Positions and balances are polled only while a request with `RELAY_TOKEN` (`/positions`, `/books`, `/rows`) has arrived within `DEMAND_SECONDS` (the public token does not count); the first `/positions` after that waits (up to 6 s) for a fresh poll |
 | `STALE_SECONDS` | no | Default 300 |
 | `GATEWAY_BASE` | no | Default `https://gateway.polymarket.us/v1`; the public API used once per held market (cached) to get its outcome name, since the position metadata only has the shared question and a Yes/No flag |
-| `CANDIDATES_URL` | no | Default `https://mountainsilence.github.io/polywatch/candidates.json` (public; slugs only) |
+| `CANDIDATES_URL` | no | Default `https://mountainsilence.github.io/polywatch/candidates.json` (public; slugs only). The scan's candidate list: what `/rows` serves (with held markets) when the relay's own list (`RELAY_SCREEN`) is off, not ready yet or older than `ROWLIST_STALE_SECONDS`; while the relay's list is fresh it decides instead |
 | `BOOK_SECONDS` | no | Default 30: book refresh interval while the page is asking |
 | `DEMAND_SECONDS` | no | Default 120: keep refreshing this long after the last request |
 | `CANDIDATE_SECONDS` | no | Default 60: re-read the candidate list at most this often |

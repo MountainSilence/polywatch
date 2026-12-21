@@ -198,6 +198,7 @@ class State:
         self.cand_meta = {}          # slug -> (side, fee) the scan chose for each candidate: what the row summaries need to read a book
         self.screen_slugs = []       # slugs of the relay's own row list (the last complete pass): /rows serves these too, so a row only the relay's list has still gets live numbers
         self.screen_meta = {}        # slug -> (side, fee) from that list; read before the scan's meta
+        self.screen_ends = {}        # slug -> epoch end time of the rows of that list
         self.rows_cache = {}         # slug -> (book text it was computed from, meta, summary): a summary is recomputed only when its book changes
         self.rows_log = None         # row-summary counts, to log only on change
         self.books = {}              # slug -> (epoch fetched, JSON text of the public book); public data
@@ -640,7 +641,7 @@ async def _pace(state, gap):
 async def refresh_books(app, only=None):
     """One pass over candidates + held markets (or just `only`), a few at a time. Returns (wanted, stats)."""
     cfg, state, session = app["cfg"], app["state"], app["session"]
-    wanted = list(dict.fromkeys(state.cand + list(state.positions)))[: cfg.books_max]
+    wanted = _wanted(app)
     stats = {"ok": 0, "bad": 0, "throttled": 0, "bytes": 0, "codes": {}}
     queue = list(wanted if only is None else only)
     held = set(state.positions)
@@ -679,22 +680,42 @@ async def refresh_books(app, only=None):
     return wanted, stats
 
 
-def _wanted(app):
+def _relay_list_fresh(app):
+    """True while the relay's own row list (the last complete screening pass) is recent enough to decide what is served; otherwise the scan's candidates.json does (the fallback)."""
     cfg, state = app["cfg"], app["state"]
-    return list(dict.fromkeys(state.cand + list(state.positions) + state.screen_slugs))[: cfg.books_max]
+    return state.rowlist_doc is not None and state.rowlist_at is not None and time.monotonic() - state.rowlist_at <= cfg.rowlist_stale
 
 
-def _meta(state, slug):
-    """(side, fee) a row's book is read with: the relay's own list first, else the scan's."""
-    return state.screen_meta.get(slug) or state.cand_meta.get(slug)
+def _wanted(app):
+    """The markets whose books are kept and served: held markets plus the rows of the relay's own list while that is fresh (cutover, 2026-12-20), else the scan's candidates (no screening yet, or it stopped)."""
+    cfg, state = app["cfg"], app["state"]
+    base = (state.screen_slugs if _relay_list_fresh(app) else state.cand) + list(state.positions)
+    return list(dict.fromkeys(base))[: cfg.books_max]
+
+
+def _meta(app, slug):
+    """(side, fee) a row's book is read with: the relay's own list while it is fresh, else (or for a slug it lacks) the scan's."""
+    state = app["state"]
+    if _relay_list_fresh(app):
+        m = state.screen_meta.get(slug)
+        if m:
+            return m
+    return state.cand_meta.get(slug)
+
+
+def _seed_served_from_shadow(state):
+    """A market that is wanted now but has no served book yet, and that the screening already streams, gets that book at once: a quiet market sends no second snapshot."""
+    for k in state.wanted:
+        if k not in state.books and k in state.subscribed and k in state.shadow_books:
+            state.books[k] = (time.time(), json.dumps({"marketData": state.shadow_books[k]}, separators=(",", ":")))
 
 
 def _adopt_screen_rows(app):
-    """The relay's own row list decides what /rows serves too (besides the scan's candidates and held markets): remember its slugs and their side and fee, and give a market already streamed for the screening its book at once (a quiet market sends no second snapshot)."""
+    """Take the relay's own row list (just completed) as what is served: remember its slugs, side, fee and end times, and give each of its markets a book at once."""
     state = app["state"]
     doc = state.rowlist_doc
     rows_ = doc.get("rows") if isinstance(doc, dict) else None
-    slugs, meta = [], {}
+    slugs, meta, ends = [], {}, {}
     for r in rows_ or []:
         try:
             slug, side, fee = r["slug"], r["side"], float(r["fee"])
@@ -703,11 +724,12 @@ def _adopt_screen_rows(app):
         if side in ("YES", "NO") and 0 <= fee <= 1:
             slugs.append(slug)
             meta[slug] = (side, fee)
-    state.screen_slugs, state.screen_meta = slugs, meta
+            end = r.get("end")
+            if isinstance(end, int) and not isinstance(end, bool) and end > 0:
+                ends[slug] = end
+    state.screen_slugs, state.screen_meta, state.screen_ends = slugs, meta, ends
     state.wanted = set(_wanted(app))
-    for k in slugs:
-        if k in state.wanted and k not in state.books and k in state.subscribed and k in state.shadow_books:
-            state.books[k] = (time.time(), json.dumps({"marketData": state.shadow_books[k]}, separators=(",", ":")))
+    _seed_served_from_shadow(state)
 
 
 async def _subscribe_new(app, ws):
@@ -717,6 +739,7 @@ async def _subscribe_new(app, ws):
     state.wanted = set(wanted)
     for k in [k for k in state.books if k not in state.wanted]:
         del state.books[k]                 # dropped candidates stay subscribed (no unsubscribe) but are no longer kept or served
+    _seed_served_from_shadow(state)         # a market that came back into the served set (the relay's list went stale) gets the screening's copy of its book
     new = [x for x in wanted if x not in state.subscribed]
     seen = set(new)
     new += [x for x in sorted(state.shadow_wanted) if x not in state.subscribed and x not in seen]   # the shadow screening's markets (nothing when it is off)
@@ -1280,7 +1303,7 @@ def row_summaries(app):
     live = state.stream_state == "ok"
     out, bad = {}, 0
     for slug, (at, text) in list(state.books.items()):
-        meta = _meta(state, slug)
+        meta = _meta(app, slug)
         hit = state.rows_cache.get(slug)
         if hit is not None and hit[0] is text and hit[1] == meta:
             summ = hit[2]
@@ -1297,7 +1320,7 @@ def row_summaries(app):
         out[slug] = (int(now if live and slug in state.subscribed else at), summ)
     for k in [k for k in state.rows_cache if k not in state.books]:
         del state.rows_cache[k]
-    note = "rows: served=%d unreadable=%d with_meta=%d" % (len(out), bad, sum(1 for k in out if _meta(state, k)))
+    note = "rows: served=%d unreadable=%d with_meta=%d" % (len(out), bad, sum(1 for k in out if _meta(app, k)))
     if note != state.rows_log:
         state.rows_log = note
         log.info(note)
@@ -1313,7 +1336,7 @@ async def rows(request):
     _demand(state, mine=scope == "full")
     summ = row_summaries(request.app)
     body = {"asOf": int(time.time()), "staleAfter": int(cfg.book_stale_seconds), "scope": scope, "tiers": cfg.tiers,
-            "rows": {k: ({"at": at, "s": s, "m": list(_meta(state, k))} if _meta(state, k) else {"at": at, "s": s})
+            "rows": {k: ({"at": at, "s": s, "m": list(_meta(request.app, k))} if _meta(request.app, k) else {"at": at, "s": s})
                      for k, (at, s) in summ.items()}}
     resp = web.Response(text=json.dumps(body, separators=(",", ":")), content_type="application/json", headers={"Cache-Control": "no-store"})
     resp.enable_compression()
@@ -1351,7 +1374,9 @@ async def positions(request):
         # Never serve stale markers as if they were current.
         return web.json_response({"error": "stale"}, status=503, headers={"Cache-Control": "no-store"})
     cash_fresh = state.balance_at is not None and (time.monotonic() - state.balance_at) <= cfg.stale_seconds
-    ends = state.cand_ends   # the scan's end time for a market that is also a candidate; else the one looked up from the market record
+    ends = dict(state.cand_ends)   # the scan's end time for a market that is also a candidate; else the one looked up from the market record
+    if _relay_list_fresh(request.app):
+        ends.update(state.screen_ends)   # the relay's own list's end time (the same end_dt) for a held market that is one of its rows
     held = {}
     for k, p in state.positions.items():
         q = dict(p)
