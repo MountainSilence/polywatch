@@ -64,7 +64,7 @@ h3{margin:0;height:18px;line-height:18px;padding:0 10px;background:#17233b;borde
 .pl{display:grid;grid-template-columns:40px 52px 44px;column-gap:8px;row-gap:1px;align-items:center}
 .ln{display:contents;font-size:13px;line-height:17px}
 .pl span{text-align:right;white-space:nowrap}
-.pl span.pc{text-align:left;font-size:10px;font-weight:600;color:#94a3b8!important}
+.pl span.pc{text-align:left;font-size:10px;font-weight:600;color:#a9b6ca!important}
 .pl>.ln:first-child span.pc{color:#fff!important;font-size:11.5px;font-weight:700}
 .livestamp{font-size:10px;color:#64748b;white-space:nowrap}
 .livestamp.bad{color:#facc15}
@@ -89,7 +89,7 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .wd .bl{font-size:10px;font-weight:600}
 .wd .wb .pl>.ln:first-child span{color:#a9b6ca!important}  /* best: line, % / stake / win all one color */
 .wd .rw{border-left:2px dashed #334155;opacity:.7}
-.ln.c1 span{color:#bef264}.ln.c2 span{color:#22c55e}.ln.c3 span{color:#14b8a6}.ln.c4 span{color:#64748b}.ln.c4{font-size:10px;line-height:13px}
+.ln.c1 span{color:#bef264}.ln.c2 span{color:#22c55e}.ln.c3 span{color:#14b8a6}.ln.c4 span{color:#a9b6ca}.ln.c4{font-size:10px;line-height:13px}
 .ln.c4 span.pc{font-size:9px}
 .pl>.ln:first-child.c4 span.pc{font-size:10px}
 .hoff{padding:5px 10px;font-size:11px;color:#facc15;background:#0d1320;border-bottom:1px solid #1e293b}
