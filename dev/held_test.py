@@ -57,6 +57,7 @@ def run(br, mode, token=TOKEN, query="", https=False):
             at = int(time.time()) - (1000 if mode == "books-stale" else 0)
             body = rows_body(at, "public" if mode == "books-public" else "full", skip=("m2",) if mode == "books-partial" else ())  # the relay also carries held markets that are not on the page
             return route.fulfill(status=200, headers=h, content_type="application/json", body=json.dumps(body))
+        if req.url.split("?")[0].endswith("/rowlist"): return route.fulfill(status=404, headers=h, body="")  # the row list, not positions: answer none so the page draws the scan's rows.json
         seen["auth"] = req.headers.get("authorization")
         if mode == "503": return route.fulfill(status=503, headers=h, content_type="application/json", body='{"error":"stale"}')
         route.fulfill(status=200, headers=h, content_type="application/json", body=json.dumps(payload(900 if mode == "old" else 0, mode == "sort")))
