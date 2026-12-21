@@ -868,7 +868,7 @@ class ShadowStreamTests(unittest.IsolatedAsyncioTestCase):
     async def test_shadow_markets_are_subscribed_and_kept_apart_from_the_served_books(self):
         await self.start()
         await self.books(["c1", "c2", "c3", "one", "two"])
-        self.assertIsNone(self.state.screener)                     # SCREEN_SHADOW is off by default
+        self.assertIsNone(self.state.screener)                     # RELAY_SCREEN is off by default
         self.state.shadow_keep = self.state.shadow_wanted = {"s1", "s2"}
         self.state.shadow_dirty = True
         await self.push("c1", "0.88")                              # any stream message lets the loop notice
@@ -907,6 +907,22 @@ class ShadowStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("s1", self.state.shadow_books)
         await stop_demand(self)
         self.assertEqual(self.state.shadow_books, {})
+
+
+class ScreenSwitchTests(unittest.TestCase):
+    """RELAY_SCREEN turns the relay's own screening and /rowlist on; the old name SCREEN_SHADOW still works until RELAY_SCREEN is set."""
+    BASE = {"PM_KEY_ID": "kid", "PM_SECRET": SECRET_32, "RELAY_TOKEN": TOKEN}
+
+    def on(self, **extra):
+        return relay.Config(dict(self.BASE, **extra)).screen_on
+
+    def test_the_switch(self):
+        self.assertFalse(self.on())
+        self.assertTrue(self.on(RELAY_SCREEN="1"))
+        self.assertTrue(self.on(SCREEN_SHADOW="1"))                       # the old name
+        self.assertFalse(self.on(RELAY_SCREEN="0", SCREEN_SHADOW="1"))   # the new name wins when both are set
+        self.assertTrue(self.on(RELAY_SCREEN=" 1 ", SCREEN_SHADOW="0"))
+        self.assertFalse(self.on(RELAY_SCREEN="yes"))
 
 
 class RowsServeTheRelaysOwnListTests(unittest.IsolatedAsyncioTestCase):
@@ -977,7 +993,7 @@ class RowsServeTheRelaysOwnListTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ShadowLoopTests(unittest.IsolatedAsyncioTestCase):
-    """The whole shadow loop with SCREEN_SHADOW=1: events from a fake gateway, books from the fake stream, a row list comes out and is compared with the scan's."""
+    """The whole shadow loop with RELAY_SCREEN=1: events from a fake gateway, books from the fake stream, a row list comes out and is compared with the scan's."""
     start = StreamBooksTests.start
     asyncTearDown = StreamBooksTests.asyncTearDown
     book = StreamBooksTests.book
@@ -991,7 +1007,7 @@ class ShadowLoopTests(unittest.IsolatedAsyncioTestCase):
         real_config = relay.rowlist.screen.Config
         with mock.patch.object(relay.rowlist.screen, "get_json", trl.fake_get_json), \
                 mock.patch.object(relay.rowlist.screen, "Config", lambda **kw: real_config(now=trl.NOW)):
-            await self.start(cands=["c1"], SCREEN_SHADOW="1", SCREEN_SECONDS="0.05", EVENTS_SECONDS="1000", COMPARE_SECONDS="0.1", SCREEN_TTL_SECONDS="1000")
+            await self.start(cands=["c1"], RELAY_SCREEN="1", SCREEN_SECONDS="0.05", EVENTS_SECONDS="1000", COMPARE_SECONDS="0.1", SCREEN_TTL_SECONDS="1000")
             with self.assertLogs("relay", level="INFO") as logs:
                 await self.books(["c1"])
                 for _ in range(300):
@@ -1028,7 +1044,7 @@ class RowlistEndpointTests(unittest.IsolatedAsyncioTestCase):
     async def test_serves_the_complete_list_with_either_token_and_refuses_the_rest(self):
         trl, (p1, p2) = self._patched()
         with p1, p2:
-            await self.start(cands=["c1"], SCREEN_SHADOW="1", SCREEN_SECONDS="0.05", EVENTS_SECONDS="1000", COMPARE_SECONDS="1000", SCREEN_TTL_SECONDS="1000", PUBLIC_TOKEN=self.PUB)
+            await self.start(cands=["c1"], RELAY_SCREEN="1", SCREEN_SECONDS="0.05", EVENTS_SECONDS="1000", COMPARE_SECONDS="1000", SCREEN_TTL_SECONDS="1000", PUBLIC_TOKEN=self.PUB)
             self.assertEqual((await self.client.get("/rowlist")).status, 401)
             self.assertEqual((await self.client.get("/rowlist", headers={"Authorization": "Bearer nope"})).status, 401)
             seen = set()

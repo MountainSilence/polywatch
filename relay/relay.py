@@ -160,7 +160,8 @@ class Config:
         self.stats_seconds = float(env.get("STREAM_STATS_SECONDS", "60"))    # how often the stream's counts are logged
         self.ws_probe_delay = float(env.get("WS_PROBE_DELAY", "30"))
         self.ws_probe_seconds = float(env.get("WS_PROBE_SECONDS", "90"))
-        self.screen_shadow = env.get("SCREEN_SHADOW", "0").strip() == "1"   # shadow run of the relay's own screening (off by default; logs counts only, serves nothing)
+        screen = env.get("RELAY_SCREEN")                                   # the relay's own screening and its /rowlist (off by default); RELAY_SCREEN wins when set, else the old name SCREEN_SHADOW still works
+        self.screen_on = (screen if screen is not None else env.get("SCREEN_SHADOW", "0")).strip() == "1"
         self.rows_url = env.get("ROWS_URL", "https://mountainsilence.github.io/polywatch/rows.json").strip()   # the scan's row list, to compare with
         self.events_seconds = float(env.get("EVENTS_SECONDS", "300"))      # shadow: how often the events pages are fetched (while a page is asking)
         self.rowlist_stale = float(env.get("ROWLIST_STALE_SECONDS", "120"))  # /rowlist refuses a list older than this (the page then uses the scan's)
@@ -1388,9 +1389,9 @@ async def on_startup(app):
         log.error("PM_SECRET could not be loaded: %s", e)
         return
     app["poller"] = asyncio.create_task(poll_loop(app))
-    if cfg.screen_shadow:
+    if cfg.screen_on:
         if rowlist is None:
-            log.error("SCREEN_SHADOW is on but rowlist could not be imported (%s); the shadow run is off", _ROWLIST_ERROR)
+            log.error("RELAY_SCREEN is on but rowlist could not be imported (%s); the relay screening is off", _ROWLIST_ERROR)
         else:
             app["shadow"] = asyncio.create_task(shadow_loop(app))
             log.info("shadow screening is on")
