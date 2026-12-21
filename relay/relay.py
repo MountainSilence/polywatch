@@ -158,6 +158,8 @@ class Config:
         self.reconcile_sample = int(env.get("RECONCILE_SAMPLE", "20"))        # books compared per reconcile (rotating, so all get covered over time)
         self.rest_gap = float(env.get("REST_GAP_SECONDS", "0.25"))           # minimum spacing between our REST book requests (the gateway throttles bursts)
         self.stats_seconds = float(env.get("STREAM_STATS_SECONDS", "60"))    # how often the stream's counts are logged
+        self.ws_private_probe = env.get("WS_PRIVATE_PROBE", "0").strip() == "1"   # a read-only listener on the PRIVATE stream (positions, balances) to learn its messages; logs counts, timings, field names and types only; off by default
+        self.ws_private_seconds = float(env.get("WS_PRIVATE_SECONDS", "86400"))   # how long that listener runs after a start
         self.ws_probe_delay = float(env.get("WS_PROBE_DELAY", "30"))
         self.ws_probe_seconds = float(env.get("WS_PROBE_SECONDS", "90"))
         screen = env.get("RELAY_SCREEN")                                   # the relay's own screening and its /rowlist (off by default); RELAY_SCREEN wins when set, else the old name SCREEN_SHADOW still works
@@ -1175,6 +1177,81 @@ async def ws_probe(app):
         log.info(await _compare_with_rest(app, probe))
 
 
+# ---- private WebSocket listener (probe): what do the position and balance messages look like, and how fast do they come? Read-only; logs counts, timings, field names and types, never values ----
+
+PRIVATE_TYPES = ("SUBSCRIPTION_TYPE_POSITION", "SUBSCRIPTION_TYPE_ACCOUNT_BALANCE")
+
+
+async def private_probe(app):
+    cfg, key = app["cfg"], app["key"]
+    url = cfg.api_base.replace("https://", "wss://", 1).replace("http://", "ws://", 1) + "/v1/ws/private"
+    probe = WsProbe()
+    end = time.monotonic() + cfg.ws_private_seconds
+    failures, reported, tries = 0, -1, 0
+    log.info("private probe: listening for up to %.0f s", cfg.ws_private_seconds)
+
+    def report(force=False):
+        nonlocal reported
+        total = sum(k["n"] for k in probe.kinds.values())
+        if total != reported or force:
+            reported = total
+            log.info("private probe counts: %s", ", ".join("%s=%d" % (k, v["n"]) for k, v in sorted(probe.kinds.items())) or "no messages yet")
+
+    while time.monotonic() < end:
+        tries += 1
+        t_conn = time.monotonic()
+        try:
+            async with ClientSession(timeout=ClientTimeout(total=None, sock_connect=15)) as ws_session, \
+                    ws_session.ws_connect(url, headers=sign_headers(cfg.key_id, key, "GET", "/v1/ws/private"), heartbeat=20) as ws:
+                log.info("private probe: connected (attempt %d)", tries)
+                for i, typ in enumerate(PRIVATE_TYPES):
+                    sub = {"requestId": f"priv-{tries}-{i}", "subscriptionType": typ}
+                    if typ == "SUBSCRIPTION_TYPE_POSITION":
+                        sub["marketSlugs"] = []          # empty = every market
+                    await ws.send_json({"subscribe": sub})
+                next_report = time.monotonic() + 600
+                while (left := end - time.monotonic()) > 0:
+                    try:
+                        msg = await ws.receive(timeout=min(left, 60))
+                    except asyncio.TimeoutError:
+                        if time.monotonic() >= next_report:
+                            next_report = time.monotonic() + 600
+                            report()
+                        continue
+                    if msg.type == WSMsgType.TEXT:
+                        try:
+                            obj = json.loads(msg.data)
+                        except ValueError:
+                            obj = "not json"
+                        known = set(probe.kinds)
+                        probe.add(obj)
+                        for kind in set(probe.kinds) - known:
+                            k = probe.kinds[kind]
+                            log.info("private probe first %s message %.1fs after connect: shape=%s enums=%s", kind, time.monotonic() - t_conn, k["shape"], sorted(k["enums"]))
+                        if isinstance(obj, dict) and isinstance(obj.get("error"), str):
+                            log.info("private probe error message: %s", obj["error"][:100])
+                        if time.monotonic() >= next_report:
+                            next_report = time.monotonic() + 600
+                            report()
+                    elif msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.CLOSED, WSMsgType.ERROR):
+                        log.warning("private probe: closed by server (code %s) after %.0f s", ws.close_code, time.monotonic() - t_conn)
+                        break
+        except asyncio.CancelledError:
+            raise
+        except WSServerHandshakeError as e:
+            log.warning("private probe: handshake refused with status %s", e.status)
+        except Exception as e:
+            log.warning("private probe: failed: %s", type(e).__name__)
+        if time.monotonic() >= end:
+            break
+        failures = 0 if time.monotonic() - t_conn > 60 else failures + 1
+        await asyncio.sleep(min(cfg.ws_backoff * 2 ** failures, 60.0))
+    report(force=True)
+    for line in probe.lines():
+        log.info(line.replace("ws probe", "private probe", 1))
+    log.info("private probe: finished")
+
+
 def _book_sig(md):
     return tuple(_px_qty(x) for x in md.get("bids", [])) + (None,) + tuple(_px_qty(x) for x in md.get("offers", []))
 
@@ -1422,11 +1499,13 @@ async def on_startup(app):
             log.info("shadow screening is on")
     if cfg.ws_probe:
         app["wsprobe"] = asyncio.create_task(ws_probe(app))
+    if cfg.ws_private_probe and app["key"] is not None:
+        app["privprobe"] = asyncio.create_task(private_probe(app))
 
 
 async def on_cleanup(app):
     await stop_stream(app)
-    for name in ("poller", "booker", "wsprobe", "shadow"):
+    for name in ("poller", "booker", "wsprobe", "privprobe", "shadow"):
         task = app.get(name)
         if task:
             task.cancel()

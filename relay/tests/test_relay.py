@@ -475,6 +475,86 @@ class WsProbeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("handshake refused with status 401", text)
 
 
+class PrivateProbeTests(unittest.IsolatedAsyncioTestCase):
+    """The private-stream listener against a fake stream: signed handshake, a position and a balance subscription, and logs that hold counts, timings, field names and types but never a value."""
+    SECRET_BITS = ("secret-market-slug", "12.3456", "987.65", "Rob-Title")
+
+    async def run_probe(self, refuse=False):
+        self.seen = {"subs": [], "connections": 0}
+        up = upstream_app([])
+
+        async def ws_private(request):
+            h = request.headers
+            PUB.verify(base64.b64decode(h["X-PM-Signature"]), f'{h["X-PM-Timestamp"]}GET{request.path}'.encode())
+            self.seen["key"] = h["X-PM-Access-Key"]
+            self.seen["connections"] += 1
+            if refuse:
+                return web.Response(status=401)
+            ws = web.WebSocketResponse()
+            await ws.prepare(request)
+            self.seen["subs"] += [await ws.receive_json() for _ in range(2)]
+            px = lambda v: {"value": v, "currency": "USD"}
+            await ws.send_json({"heartbeat": {}})
+            await ws.send_json({"accountBalancesSnapshot": {"balances": [{"currentBalance": 987.65, "currency": "USD", "buyingPower": 900.0}]},
+                                "requestId": "priv-1-1", "subscriptionType": "SUBSCRIPTION_TYPE_ACCOUNT_BALANCE"})
+            await ws.send_json({"positionSubscription": {"marketSlug": "secret-market-slug", "beforePosition": {"netPositionDecimal": "10.0", "cost": px("12.3456")},
+                                                         "afterPosition": {"netPositionDecimal": "12.0", "cost": px("14.0000")}, "updateTime": "2026-12-20T00:00:00Z",
+                                                         "entryType": "ENTRY_TYPE_TRADE", "title": "Rob-Title"},
+                                "requestId": "priv-1-0", "subscriptionType": "SUBSCRIPTION_TYPE_POSITION"})
+            await ws.send_json({"error": "bad subscription", "requestId": "x"})
+            async for _ in ws:
+                pass
+            return ws
+
+        up.router.add_get("/v1/ws/private", ws_private)
+        server = TestServer(up)
+        await server.start_server()
+        base = str(server.make_url("")).rstrip("/")
+        env = {"PM_KEY_ID": "kid", "PM_SECRET": SECRET_32, "RELAY_TOKEN": TOKEN, "PM_API_BASE": base, "POLL_SECONDS": "5", "WS_BOOKS": "0",
+               "WS_PRIVATE_PROBE": "1", "WS_PRIVATE_SECONDS": "0.8", "WS_BACKOFF_SECONDS": "0.05"}
+        try:
+            with self.assertLogs("relay", level="INFO") as cm:
+                client = TestClient(TestServer(relay.make_app(relay.Config(env))))
+                await client.start_server()
+                await asyncio.wait_for(client.app["privprobe"], timeout=10)
+                await client.close()
+        finally:
+            await server.close()
+        return "\n".join(x for x in cm.output if "private probe" in x)
+
+    async def test_it_subscribes_to_positions_and_balances_and_logs_shapes_only(self):
+        text = await self.run_probe()
+        self.assertEqual(self.seen["key"], "kid")
+        subs = [m["subscribe"] for m in self.seen["subs"]][:2]
+        self.assertEqual([s["subscriptionType"] for s in subs], list(relay.PRIVATE_TYPES))
+        self.assertEqual(subs[0]["marketSlugs"], [])                    # every market
+        self.assertNotIn("marketSlugs", subs[1])
+        self.assertIn("private probe first accountBalancesSnapshot+requestId+subscriptionType message", text)
+        self.assertIn("private probe first positionSubscription+requestId+subscriptionType message", text)
+        self.assertIn("beforePosition:dict{", text)                     # the nested field names with their types
+        self.assertIn("ENTRY_TYPE_TRADE", text)                         # protocol constants only
+        self.assertIn("private probe error message: bad subscription", text)
+        self.assertIn("private probe counts:", text)
+        self.assertIn("private probe: finished", text)
+        for bit in self.SECRET_BITS:
+            self.assertNotIn(bit, text)                                 # no slug, title, amount or balance ever reaches the log
+
+    async def test_a_refused_handshake_is_logged_and_retried_until_the_time_is_up(self):
+        text = await self.run_probe(refuse=True)
+        self.assertIn("handshake refused with status 401", text)
+        self.assertGreater(self.seen["connections"], 1)
+        self.assertIn("private probe: finished", text)
+
+    async def test_it_is_off_by_default(self):
+        env = {"PM_KEY_ID": "kid", "PM_SECRET": SECRET_32, "RELAY_TOKEN": TOKEN, "POLL_SECONDS": "5"}
+        client = TestClient(TestServer(relay.make_app(relay.Config(env))))
+        await client.start_server()
+        try:
+            self.assertNotIn("privprobe", client.app)
+        finally:
+            await client.close()
+
+
 class RowMathFixtureTests(unittest.TestCase):
     """rowmath.summarize must reproduce dev/fixtures/rows.json (generated from the scan's own Python, screen.py)."""
 
