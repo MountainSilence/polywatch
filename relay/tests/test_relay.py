@@ -555,6 +555,74 @@ class PrivateProbeTests(unittest.IsolatedAsyncioTestCase):
             await client.close()
 
 
+class SecondAccountTests(unittest.IsolatedAsyncioTestCase):
+    """Each account's token sees its own positions and held markets, never the other's."""
+    RYAN, PUB = "r" * 30, "p" * 30
+
+    async def asyncSetUp(self):
+        self.calls = []
+        self.up = TestServer(upstream_app(self.calls))
+        await self.up.start_server()
+        self.base = str(self.up.make_url("")).rstrip("/")
+
+    async def asyncTearDown(self):
+        await self.client.close()
+        await self.up.close()
+
+    async def start(self, **extra):
+        env = {"PM_KEY_ID": "kid", "PM_SECRET": SECRET_32, "RELAY_TOKEN": TOKEN, "PUBLIC_TOKEN": self.PUB,
+               "PM_KEY_ID_RYAN": "kid2", "PM_SECRET_RYAN": SECRET_32, "RYAN_TOKEN": self.RYAN,
+               "PM_API_BASE": self.base, "POLL_SECONDS": "0.05", "GATEWAY_BASE": self.base + "/gw",
+               "CANDIDATES_URL": self.base + "/none", "WS_BOOKS": "0"}
+        env.update(extra)
+        self.client = TestClient(TestServer(relay.make_app(relay.Config(env))))
+        await self.client.start_server()
+        self.state = self.client.app["state"]
+
+    async def get(self, path, token):
+        return await self.client.get(path, headers={"Authorization": "Bearer " + token})
+
+    async def wait_for(self, token):
+        for _ in range(100):
+            r = await self.get("/positions", token)
+            if r.status == 200:
+                return await r.json()
+            await asyncio.sleep(0.02)
+        self.fail("never became fresh")
+
+    async def test_second_token_is_polled_with_the_second_key_and_is_full_scope(self):
+        ids, real = [], relay.sign_headers
+        relay.sign_headers = lambda key_id, *a: (ids.append(key_id), real(key_id, *a))[1]
+        self.addCleanup(setattr, relay, "sign_headers", real)
+        await self.start()
+        await self.wait_for(self.RYAN)
+        self.assertEqual(set(ids), {"kid2"})
+        self.assertIsNone(self.state.pos_demand_at)          # the first account was not touched
+        self.assertEqual((await (await self.get("/rows", self.RYAN)).json())["scope"], "full")
+        self.assertEqual((await self.get("/books", self.RYAN)).status, 401)
+        self.assertEqual((await self.get("/positions", self.PUB)).status, 401)
+
+    async def test_neither_token_sees_the_others_holdings(self):
+        await self.start(POLL_SECONDS="1000")
+        await self.wait_for(TOKEN)
+        await self.wait_for(self.RYAN)
+        self.state.positions = {"mine": {"side": "YES", "qty": 1, "cost": 1}}
+        self.state.ryan.positions = {"hers": {"side": "NO", "qty": 2, "cost": 1}}
+        self.state.cand = ["listed"]
+        book = '{"marketData":{"state":"MARKET_STATE_OPEN","bids":[{"px":{"value":"0.88"},"qty":"500"}],"offers":[{"px":{"value":"0.90"},"qty":"500"}]}}'
+        for slug in ("mine", "hers", "listed"):
+            self.state.books[slug] = (time.time(), book)
+        for token, held, rows in ((TOKEN, ["mine"], {"mine", "listed"}), (self.RYAN, ["hers"], {"hers", "listed"})):
+            self.assertEqual(list((await (await self.get("/positions", token)).json())["positions"]), held)
+            self.assertEqual(set((await (await self.get("/rows", token)).json())["rows"]), rows)
+        self.assertEqual(set((await (await self.get("/rows", self.PUB)).json())["rows"]), {"listed"})
+        self.assertEqual(set((await (await self.get("/books", TOKEN)).json())["books"]), {"mine", "listed"})
+
+    async def test_a_second_token_equal_to_the_public_one_is_refused(self):
+        await self.start(RYAN_TOKEN=self.PUB)
+        self.assertEqual((await self.get("/positions", self.PUB)).status, 401)
+
+
 class RowMathFixtureTests(unittest.TestCase):
     """rowmath.summarize must reproduce dev/fixtures/rows.json (generated from the scan's own Python, screen.py)."""
 

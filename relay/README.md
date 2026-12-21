@@ -32,6 +32,8 @@ live order books. Today it only does REST polling.
 | `PM_SECRET` | yes | base64 Ed25519 secret (32 or 64 bytes). Seal it in Railway |
 | `RELAY_TOKEN` | yes | Long random string (24+ chars) the page sends as a bearer token. Seal it |
 | `PUBLIC_TOKEN` | no | A second long random string (24+ chars) that may read `/rows` (public market data) but never `/positions` or `/books`; for a phone that should not see your positions. Seal it |
+| `PM_KEY_ID_RYAN`, `PM_SECRET_RYAN` | no | A second account's API key ID and secret. Seal the secret |
+| `RYAN_TOKEN` | no | The second account's page token (24+ chars, different from the other two): `/positions` and `/rows` then serve that account only, never the first one's positions or held markets (and the reverse). `/books` stays with `RELAY_TOKEN`. `/health` reports the first account only. Seal it |
 | `TIERS` | no | Default `5,10,20,50,100,200,500,1000`: the win sizes ($) every row summary carries |
 | `PM_API_BASE` | no | Default `https://api.polymarket.us` |
 | `ALLOWED_ORIGIN` | no | Default `https://mountainsilence.github.io` |

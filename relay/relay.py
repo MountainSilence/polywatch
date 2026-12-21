@@ -138,6 +138,10 @@ class Config:
         self.secret = env.get("PM_SECRET", "").strip()
         self.token = env.get("RELAY_TOKEN", "").strip()
         self.public_token = env.get("PUBLIC_TOKEN", "").strip()            # optional second token: may read /rows (public market data) but never /positions or /books
+        # optional second account: its own token sees only its own positions and cash, never the first account's
+        self.ryan_key_id = env.get("PM_KEY_ID_RYAN", "").strip()
+        self.ryan_secret = env.get("PM_SECRET_RYAN", "").strip()
+        self.ryan_token = env.get("RYAN_TOKEN", "").strip()
         self.tiers = _parse_tiers(env.get("TIERS", "5,10,20,50,100,200,500,1000"))      # win sizes every row summary carries ($)
         self.api_base = env.get("PM_API_BASE", "https://api.polymarket.us").rstrip("/")
         self.allowed_origin = env.get("ALLOWED_ORIGIN", "https://mountainsilence.github.io").strip()
@@ -174,8 +178,11 @@ class Config:
         self.port = int(env.get("PORT", "8080"))
 
 
-class State:
-    def __init__(self):
+class Account:
+    """What is private to one Polymarket account. State is itself the first account's; State.ryan is the second's."""
+    def __init__(self, label="", task="poller"):
+        self.label = label           # prefix for this account's log lines
+        self.task = task             # app key of its poll loop
         self.positions = {}          # slug -> {side, qty, cost, value, title, outcome}
         self.ok_at = None            # monotonic time of last successful poll
         self.ok_epoch = None         # wall-clock time of last successful poll
@@ -183,16 +190,25 @@ class State:
         self.shape = None            # field names seen, to log only on change
         self.summary = None          # count summary, to log only on change
         self.probe = None            # type diagnostic, to log only on change
-        self.event_of = {}           # held market slug -> its event slug (from the position's metadata)
-        self.event_end = {}          # event slug -> (end epoch, fetched at monotonic): the event's own endDate is the real one; markets' are padded
-        self.event_miss = {}         # event slug -> monotonic time of the last failed lookup
         self.event_log = None
-        self.names = {}              # slug -> (title, outcome, end epoch|None), from the public market record; never changes, cached
-        self.name_miss = {}          # slug -> monotonic time of a failed lookup (retried after NAME_RETRY_SECONDS)
         self.names_log = None        # name-lookup counts, to log only on change
         self.balance = None          # {field: dollars} for the USD entry of /v1/account/balances
         self.balance_at = None       # monotonic time of the last successful balance fetch
         self.balance_log = None      # balance types / errors, to log only on change
+        self.pos_demand_at = None    # monotonic time of the last full-token request: the account is polled only while one is recent
+        self.pos_wake = None         # asyncio.Event set by such a request so the idle poll loop starts at once
+        self.pos_fresh = None        # asyncio.Event: clear while the poll loop is idle or has not finished its first poll since waking
+
+
+class State(Account):
+    def __init__(self):
+        super().__init__()
+        self.ryan = Account("second account: ", "poller_ryan")
+        self.event_of = {}           # held market slug -> its event slug (from the position's metadata)
+        self.event_end = {}          # event slug -> (end epoch, fetched at monotonic): the event's own endDate is the real one; markets' are padded
+        self.event_miss = {}         # event slug -> monotonic time of the last failed lookup
+        self.names = {}              # slug -> (title, outcome, end epoch|None), from the public market record; never changes, cached
+        self.name_miss = {}          # slug -> monotonic time of a failed lookup (retried after NAME_RETRY_SECONDS)
         self.cand = []               # candidate slugs from the scan's public candidates.json
         self.cand_ends = {}          # slug -> epoch end time the scan published for each candidate (accurate; preferred over the market-record lookup)
         self.cand_ends = {}          # slug -> epoch end time the scan published for each candidate (accurate; beats a market-record lookup)
@@ -206,9 +222,6 @@ class State:
         self.books = {}              # slug -> (epoch fetched, JSON text of the public book); public data
         self.demand_at = None        # monotonic time of the last /positions or /books request
         self.wake = None             # asyncio.Event set by a request so the book loop starts at once
-        self.pos_demand_at = None    # monotonic time of the last full-token request: the account is polled only while one is recent
-        self.pos_wake = None         # asyncio.Event set by such a request so the idle poll loop starts at once
-        self.pos_fresh = None        # asyncio.Event: clear while the poll loop is idle or has not finished its first poll since waking
         self.book_log = None         # last candidate-read problem, to log only on change
         self.stream_state = "off"    # off | starting | ok | backoff  (the markets WebSocket that feeds the books)
         self.stream_task = None
@@ -297,14 +310,14 @@ def parse_positions(payload):
     return out, {"unparsed": unparsed, "expired": expired}, sorted(payload.keys()), sorted(pos_keys)
 
 
-async def fetch_positions(cfg, key, session):
+async def fetch_positions(cfg, key, session, key_id=None):
     """Return (positions, stats, top_keys, pos_keys); stats are counts/flags only."""
     merged = {}
     stats = {"unparsed": 0, "expired": 0, "pages": 0, "eof": None, "truncated": False, "probe": None}
     top_keys, pos_keys = [], []
     cursor, seen = None, set()
     for _ in range(MAX_PAGES):
-        headers = sign_headers(cfg.key_id, key, "GET", POSITIONS_PATH)
+        headers = sign_headers(key_id or cfg.key_id, key, "GET", POSITIONS_PATH)
         params = {"cursor": cursor} if cursor else None
         async with session.get(cfg.api_base + POSITIONS_PATH, headers=headers, params=params) as r:
             if r.status != 200:
@@ -427,8 +440,9 @@ async def lookup_event_end(cfg, session, event_slug):
     return None
 
 
-async def resolve_event_ends(app, slugs):
+async def resolve_event_ends(app, slugs, acct=None):
     cfg, state, session = app["cfg"], app["state"], app["session"]
+    acct = acct or state
     now, done = time.monotonic(), 0
     for ev in dict.fromkeys(state.event_of[s] for s in slugs if s in state.event_of):
         cached = state.event_end.get(ev)
@@ -450,13 +464,14 @@ async def resolve_event_ends(app, slugs):
             state.event_miss[ev] = now
     evs = [state.event_of[s] for s in slugs if s in state.event_of]
     counts = (sum(1 for e in evs if e in state.event_end), sum(1 for e in evs if e not in state.event_end))
-    if counts != state.event_log:
-        state.event_log = counts
-        log.info("event end lookup: resolved=%d unresolved=%d", *counts)
+    if counts != acct.event_log:
+        acct.event_log = counts
+        log.info("%sevent end lookup: resolved=%d unresolved=%d", acct.label, *counts)
 
 
-async def resolve_names(app, slugs):
+async def resolve_names(app, slugs, acct=None):
     cfg, state, session = app["cfg"], app["state"], app["session"]
+    acct = acct or state
     now, done = time.monotonic(), 0
     for slug in slugs:
         if slug in state.names or now - state.name_miss.get(slug, -1e9) < NAME_RETRY_SECONDS:
@@ -476,13 +491,13 @@ async def resolve_names(app, slugs):
         else:
             state.name_miss[slug] = now
     counts = (sum(1 for s in slugs if s in state.names), sum(1 for s in slugs if s not in state.names))
-    if counts != state.names_log:
-        state.names_log = counts
-        log.info("name lookup: resolved=%d unresolved=%d", *counts)
+    if counts != acct.names_log:
+        acct.names_log = counts
+        log.info("%sname lookup: resolved=%d unresolved=%d", acct.label, *counts)
 
 
-async def fetch_balances(cfg, key, session):
-    headers = sign_headers(cfg.key_id, key, "GET", BALANCES_PATH)
+async def fetch_balances(cfg, key, session, key_id=None):
+    headers = sign_headers(key_id or cfg.key_id, key, "GET", BALANCES_PATH)
     async with session.get(cfg.api_base + BALANCES_PATH, headers=headers) as r:
         if r.status != 200:
             raise UpstreamError(r.status)
@@ -511,26 +526,29 @@ def parse_balances(payload):
 POSITIONS_WAIT_SECONDS = 6.0
 
 
-async def poll_loop(app):
-    cfg, state, key = app["cfg"], app["state"], app["key"]
+async def poll_loop(app, acct=None, key=None, key_id=None):
+    """Poll one account's positions and cash (the first account unless given) into its own Account."""
+    cfg, state = app["cfg"], app["state"]
+    acct = acct or state
+    key = key or app["key"]
     session = app["session"]
     failures = 0
     while True:
         # on demand only: with no recent full-token request the account is not read at all
-        if state.pos_demand_at is None or time.monotonic() - state.pos_demand_at > cfg.demand_seconds:
-            state.pos_fresh.clear()
-            state.pos_wake.clear()
-            await state.pos_wake.wait()
+        if acct.pos_demand_at is None or time.monotonic() - acct.pos_demand_at > cfg.demand_seconds:
+            acct.pos_fresh.clear()
+            acct.pos_wake.clear()
+            await acct.pos_wake.wait()
             continue
         delay = cfg.poll_seconds
         try:
-            positions, stats, top_keys, pos_keys = await fetch_positions(cfg, key, session)
+            positions, stats, top_keys, pos_keys = await fetch_positions(cfg, key, session, key_id)
             for slug, p in positions.items():
                 ev = p.pop("eventSlug", None)
                 if ev:
                     state.event_of[slug] = ev
-            await resolve_names(app, list(positions))
-            await resolve_event_ends(app, list(positions))
+            await resolve_names(app, list(positions), acct)
+            await resolve_event_ends(app, list(positions), acct)
             for slug, p in positions.items():
                 market_end_at = None
                 if slug in state.names:
@@ -539,50 +557,50 @@ async def poll_loop(app):
                 ends = [e for e in (market_end_at, ev_end) if e]
                 if ends:
                     p["end"] = min(ends)          # the event's own end date beats a market's padded one
-            state.positions = positions
+            acct.positions = positions
             try:  # cash is separate: a failure here must not take the positions down
-                bal = await fetch_balances(cfg, key, session)
-                state.balance, state.balance_at = parse_balances(bal), time.monotonic()
-                note = "balances types (no values): %s | numeric fields=%s" % (_describe(bal), sorted(state.balance or {}))
+                bal = await fetch_balances(cfg, key, session, key_id)
+                acct.balance, acct.balance_at = parse_balances(bal), time.monotonic()
+                note = "balances types (no values): %s | numeric fields=%s" % (_describe(bal), sorted(acct.balance or {}))
             except asyncio.CancelledError:
                 raise
             except Exception as e:
-                state.balance = None
+                acct.balance = None
                 note = "balances unavailable: %s" % (f"status {e.status}" if isinstance(e, UpstreamError) else type(e).__name__)
-            if note != state.balance_log:
-                state.balance_log = note
-                log.info(note)
-            state.ok_at = time.monotonic()
-            state.ok_epoch = time.time()
-            state.last_error = None
+            if note != acct.balance_log:
+                acct.balance_log = note
+                log.info("%s%s", acct.label, note)
+            acct.ok_at = time.monotonic()
+            acct.ok_epoch = time.time()
+            acct.last_error = None
             failures = 0
             shape = (tuple(top_keys), tuple(pos_keys))
-            if shape != state.shape:
-                state.shape = shape
-                log.info("positions shape: top-level fields=%s position fields=%s", top_keys, pos_keys)
+            if shape != acct.shape:
+                acct.shape = shape
+                log.info("%spositions shape: top-level fields=%s position fields=%s", acct.label, top_keys, pos_keys)
             probe = repr(stats.get("probe"))
-            if probe != state.probe:
-                state.probe = probe
-                log.info("positions types (diagnostic, no values): %s", probe)
+            if probe != acct.probe:
+                acct.probe = probe
+                log.info("%spositions types (diagnostic, no values): %s", acct.label, probe)
             summary = (len(positions), stats["expired"], stats["unparsed"], stats["pages"],
                        stats["eof"], stats["truncated"])
-            if summary != state.summary:
-                state.summary = summary
-                log.info("poll summary: held=%d expired_skipped=%d unparsed=%d pages=%d eof=%s truncated=%s",
-                         *summary)
+            if summary != acct.summary:
+                acct.summary = summary
+                log.info("%spoll summary: held=%d expired_skipped=%d unparsed=%d pages=%d eof=%s truncated=%s",
+                         acct.label, *summary)
         except asyncio.CancelledError:
             raise
         except UpstreamError as e:
             failures += 1
-            state.last_error = f"upstream {e.status}"
-            log.warning("poll failed: %s", state.last_error)
+            acct.last_error = f"upstream {e.status}"
+            log.warning("%spoll failed: %s", acct.label, acct.last_error)
             delay = max(e.retry_after or 0, min(cfg.poll_seconds * 2 ** failures, 300))
         except Exception as e:  # network error, bad JSON, unexpected shape
             failures += 1
-            state.last_error = type(e).__name__
-            log.warning("poll failed: %s", state.last_error)
+            acct.last_error = type(e).__name__
+            log.warning("%spoll failed: %s", acct.label, acct.last_error)
             delay = min(cfg.poll_seconds * 2 ** failures, 300)
-        state.pos_fresh.set()   # this attempt is over (good or bad): answer whoever is waiting
+        acct.pos_fresh.set()   # this attempt is over (good or bad): answer whoever is waiting
         await asyncio.sleep(delay)
 
 
@@ -646,7 +664,7 @@ async def refresh_books(app, only=None):
     wanted = _wanted(app)
     stats = {"ok": 0, "bad": 0, "throttled": 0, "bytes": 0, "codes": {}}
     queue = list(wanted if only is None else only)
-    held = set(state.positions)
+    held = set(state.positions) | set(state.ryan.positions)
     queue = [x for x in queue if x not in held] + [x for x in queue if x in held]   # popped from the end: held markets first
     t_start = time.time()
 
@@ -691,8 +709,25 @@ def _relay_list_fresh(app):
 def _wanted(app):
     """The markets whose books are kept and served: held markets plus the rows of the relay's own list while that is fresh (cutover, 2026-12-20), else the scan's candidates (no screening yet, or it stopped)."""
     cfg, state = app["cfg"], app["state"]
-    base = (state.screen_slugs if _relay_list_fresh(app) else state.cand) + list(state.positions)
+    base = _list_slugs(app) + list(state.positions) + list(state.ryan.positions)
     return list(dict.fromkeys(base))[: cfg.books_max]
+
+
+def _list_slugs(app):
+    """The public row list: the relay's own while fresh, else the scan's candidates."""
+    state = app["state"]
+    return state.screen_slugs if _relay_list_fresh(app) else state.cand
+
+
+def _visible(app, acct):
+    """Which held-or-listed markets a caller may see: the public list plus its own account's held markets (acct None: the list only).
+    Books are kept for both accounts' holdings, so without this a reply would reveal what the other one holds."""
+    state = app["state"]
+    others = set()
+    for a in (state, state.ryan):
+        if a is not acct:
+            others.update(a.positions)
+    return lambda slug: slug not in others or slug in _list_slugs(app) or (acct is not None and slug in acct.positions)
 
 
 def _meta(app, slug):
@@ -917,7 +952,8 @@ async def book_loop(app):
             state.wake.clear()
             await state.wake.wait()
             continue
-        await _wait_for_poll(app)   # so the first pass knows which markets are held
+        for acct in (state, state.ryan):
+            await _wait_for_poll(app, acct)   # so the first pass knows which markets are held
         started = time.monotonic()
         try:
             await read_candidates(app)
@@ -1325,24 +1361,23 @@ async def health(request):
                              headers={"Cache-Control": "no-store"})
 
 
-def _demand(state, mine=False):
-    """A request arrived. mine: it carried the full token, so the account is worth polling too."""
+def _demand(state, acct=None):
+    """A request arrived. acct: the account whose token it carried, which is then worth polling."""
     state.demand_at = time.monotonic()
-    if mine:
-        state.pos_demand_at = state.demand_at
-        if state.pos_wake is not None:
-            state.pos_wake.set()
+    if acct is not None:
+        acct.pos_demand_at = state.demand_at
+        if acct.pos_wake is not None:
+            acct.pos_wake.set()
     if state.wake is not None:
         state.wake.set()
 
 
-async def _wait_for_poll(app):
+async def _wait_for_poll(app, acct):
     """After an idle spell, wait for the first fresh poll (bounded; the page gives up at 8 s)."""
-    state = app["state"]
-    if "poller" not in app or state.pos_demand_at is None or time.monotonic() - state.pos_demand_at > app["cfg"].demand_seconds:
+    if acct.task not in app or acct.pos_demand_at is None or time.monotonic() - acct.pos_demand_at > app["cfg"].demand_seconds:
         return
     try:
-        await asyncio.wait_for(state.pos_fresh.wait(), POSITIONS_WAIT_SECONDS)
+        await asyncio.wait_for(acct.pos_fresh.wait(), POSITIONS_WAIT_SECONDS)
     except asyncio.TimeoutError:
         pass
 
@@ -1352,21 +1387,38 @@ async def books(request):
     cfg, state = request.app["cfg"], request.app["state"]
     if not _bearer_ok(request, cfg.token):
         return web.json_response({"error": "unauthorized"}, status=401, headers={"Cache-Control": "no-store"})
-    _demand(state, mine=True)
+    _demand(state, state)
+    visible = _visible(request.app, state)
     now = int(time.time())
     live = state.stream_state == "ok"   # a quiet market's last message may be old, but its book is current while the stream is up
     parts = ['"%s":{"at":%d,"d":%s}' % (json.dumps(k)[1:-1], int(now if live and k in state.subscribed else at), text)
-             for k, (at, text) in state.books.items()]
+             for k, (at, text) in state.books.items() if visible(k)]
     body = '{"asOf":%d,"staleAfter":%d,"books":{%s}}' % (now, int(cfg.book_stale_seconds), ",".join(parts))
     resp = web.Response(text=body, content_type="application/json", headers={"Cache-Control": "no-store"})
     resp.enable_compression()
     return resp
 
 
-def _rows_scope(request):
-    """'full' for the relay token, 'public' for the optional public token, else None."""
-    cfg = request.app["cfg"]
+def _account(request):
+    """The account whose full token the request carries, or None."""
+    cfg, state = request.app["cfg"], request.app["state"]
     if _bearer_ok(request, cfg.token):
+        return state
+    if _ryan_token(cfg) and _bearer_ok(request, cfg.ryan_token):
+        return state.ryan
+    return None
+
+
+def _ryan_token(cfg):
+    """RYAN_TOKEN if usable: 24+ chars and different from the other two (a shared one would show positions to the wrong holder)."""
+    t = cfg.ryan_token
+    return t if len(t) >= 24 and t not in (cfg.token, cfg.public_token) else ""
+
+
+def _rows_scope(request):
+    """'full' for an account's token, 'public' for the optional public token, else None."""
+    cfg = request.app["cfg"]
+    if _account(request) is not None:
         return "full"
     if cfg.public_token and _bearer_ok(request, cfg.public_token):
         return "public"
@@ -1410,8 +1462,10 @@ async def rows(request):
     scope = _rows_scope(request)
     if scope is None:
         return web.json_response({"error": "unauthorized"}, status=401, headers={"Cache-Control": "no-store"})
-    _demand(state, mine=scope == "full")
-    summ = row_summaries(request.app)
+    acct = _account(request)
+    _demand(state, acct)
+    visible = _visible(request.app, acct)
+    summ = {k: v for k, v in row_summaries(request.app).items() if visible(k)}
     body = {"asOf": int(time.time()), "staleAfter": int(cfg.book_stale_seconds), "scope": scope, "tiers": cfg.tiers,
             "rows": {k: ({"at": at, "s": s, "m": list(_meta(request.app, k))} if _meta(request.app, k) else {"at": at, "s": s})
                      for k, (at, s) in summ.items()}}
@@ -1441,21 +1495,22 @@ async def rowlist_endpoint(request):
 
 async def positions(request):
     cfg, state = request.app["cfg"], request.app["state"]
-    if not _bearer_ok(request, cfg.token):
+    acct = _account(request)
+    if acct is None:
         return web.json_response({"error": "unauthorized"}, status=401,
                                  headers={"Cache-Control": "no-store"})
-    _demand(state, mine=True)
-    await _wait_for_poll(request.app)   # rather than answer "stale" on the first request
-    fresh = state.ok_at is not None and (time.monotonic() - state.ok_at) <= cfg.stale_seconds
+    _demand(state, acct)
+    await _wait_for_poll(request.app, acct)   # rather than answer "stale" on the first request
+    fresh = acct.ok_at is not None and (time.monotonic() - acct.ok_at) <= cfg.stale_seconds
     if not fresh:
         # Never serve stale markers as if they were current.
         return web.json_response({"error": "stale"}, status=503, headers={"Cache-Control": "no-store"})
-    cash_fresh = state.balance_at is not None and (time.monotonic() - state.balance_at) <= cfg.stale_seconds
+    cash_fresh = acct.balance_at is not None and (time.monotonic() - acct.balance_at) <= cfg.stale_seconds
     ends = dict(state.cand_ends)   # the scan's end time for a market that is also a candidate; else the one looked up from the market record
     if _relay_list_fresh(request.app):
         ends.update(state.screen_ends)   # the relay's own list's end time (the same end_dt) for a held market that is one of its rows
     held = {}
-    for k, p in state.positions.items():
+    for k, p in acct.positions.items():
         q = dict(p)
         if k in ends:
             q["end"] = ends[k]
@@ -1463,8 +1518,8 @@ async def positions(request):
         if isinstance(ev, str) and ev:
             q["event"] = ev   # the event's slug (public): the page links a position to its market page with it
         held[k] = q
-    return web.json_response({"asOf": int(state.ok_epoch), "positions": held,
-                              "balance": state.balance if cash_fresh else None},
+    return web.json_response({"asOf": int(acct.ok_epoch), "positions": held,
+                              "balance": acct.balance if cash_fresh else None},
                              headers={"Cache-Control": "no-store"})
 
 
@@ -1482,6 +1537,7 @@ async def on_startup(app):
     app["state"].pos_fresh = asyncio.Event()
     app["booker"] = asyncio.create_task(book_loop(app))
     app["key"] = None
+    start_second_account(app)
     if not (cfg.key_id and cfg.secret):
         log.error("PM_KEY_ID / PM_SECRET not set; not polling")
         return
@@ -1503,9 +1559,29 @@ async def on_startup(app):
         app["privprobe"] = asyncio.create_task(private_probe(app))
 
 
+def start_second_account(app):
+    cfg, acct = app["cfg"], app["state"].ryan
+    if not (cfg.ryan_key_id or cfg.ryan_secret or cfg.ryan_token):
+        return
+    acct.pos_wake = asyncio.Event()
+    acct.pos_fresh = asyncio.Event()
+    if not _ryan_token(cfg):
+        log.error("second account: RYAN_TOKEN missing, shorter than 24 characters or equal to another token; it cannot be used")
+    if not (cfg.ryan_key_id and cfg.ryan_secret):
+        log.error("second account: PM_KEY_ID_RYAN / PM_SECRET_RYAN not set; not polling")
+        return
+    try:
+        key = load_private_key(cfg.ryan_secret)
+    except Exception as e:
+        log.error("second account: PM_SECRET_RYAN could not be loaded: %s", type(e).__name__)
+        return
+    app[acct.task] = asyncio.create_task(poll_loop(app, acct, key, cfg.ryan_key_id))
+    log.info("second account: ready")
+
+
 async def on_cleanup(app):
     await stop_stream(app)
-    for name in ("poller", "booker", "wsprobe", "privprobe", "shadow"):
+    for name in ("poller", "poller_ryan", "booker", "wsprobe", "privprobe", "shadow"):
         task = app.get(name)
         if task:
             task.cancel()
