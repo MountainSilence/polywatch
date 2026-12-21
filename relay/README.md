@@ -1,7 +1,7 @@
 # polywatch relay
 
 Small always-on service for [Polywatch](https://github.com/MountainSilence/polywatch). It lives in the `relay/` folder of that repo (it used to be the separate repo `polywatch-relay`), so it can share code with the scan (`screen.py`) instead of copying it. It holds the
-Polymarket US API key server-side, polls the account's positions, and serves a minimal,
+Polymarket US API key server-side, polls the account's positions while a page is asking, and serves a minimal,
 token-protected `GET /positions` to the Polywatch page so rows can show a HELD marker.
 Positions never go into the public page or repo.
 
@@ -35,7 +35,7 @@ live order books. Today it only does REST polling.
 | `TIERS` | no | Default `5,10,20,50,100,200,500,1000`: the win sizes ($) every row summary carries |
 | `PM_API_BASE` | no | Default `https://api.polymarket.us` |
 | `ALLOWED_ORIGIN` | no | Default `https://mountainsilence.github.io` |
-| `POLL_SECONDS` | no | Default 20 |
+| `POLL_SECONDS` | no | Default 20. Positions and balances are polled only while a request with `RELAY_TOKEN` (`/positions`, `/books`, `/rows`) has arrived within `DEMAND_SECONDS` (the public token does not count); the first `/positions` after that waits (up to 6 s) for a fresh poll |
 | `STALE_SECONDS` | no | Default 300 |
 | `GATEWAY_BASE` | no | Default `https://gateway.polymarket.us/v1`; the public API used once per held market (cached) to get its outcome name, since the position metadata only has the shared question and a Yes/No flag |
 | `CANDIDATES_URL` | no | Default `https://mountainsilence.github.io/polywatch/candidates.json` (public; slugs only) |

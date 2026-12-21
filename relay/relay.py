@@ -202,6 +202,9 @@ class State:
         self.books = {}              # slug -> (epoch fetched, JSON text of the public book); public data
         self.demand_at = None        # monotonic time of the last /positions or /books request
         self.wake = None             # asyncio.Event set by a request so the book loop starts at once
+        self.pos_demand_at = None    # monotonic time of the last full-token request: the account is polled only while one is recent
+        self.pos_wake = None         # asyncio.Event set by such a request so the idle poll loop starts at once
+        self.pos_fresh = None        # asyncio.Event: clear while the poll loop is idle or has not finished its first poll since waking
         self.book_log = None         # last candidate-read problem, to log only on change
         self.stream_state = "off"    # off | starting | ok | backoff  (the markets WebSocket that feeds the books)
         self.stream_task = None
@@ -501,11 +504,20 @@ def parse_balances(payload):
     return out or None
 
 
+POSITIONS_WAIT_SECONDS = 6.0
+
+
 async def poll_loop(app):
     cfg, state, key = app["cfg"], app["state"], app["key"]
     session = app["session"]
     failures = 0
     while True:
+        # on demand only: with no recent full-token request the account is not read at all
+        if state.pos_demand_at is None or time.monotonic() - state.pos_demand_at > cfg.demand_seconds:
+            state.pos_fresh.clear()
+            state.pos_wake.clear()
+            await state.pos_wake.wait()
+            continue
         delay = cfg.poll_seconds
         try:
             positions, stats, top_keys, pos_keys = await fetch_positions(cfg, key, session)
@@ -566,6 +578,7 @@ async def poll_loop(app):
             state.last_error = type(e).__name__
             log.warning("poll failed: %s", state.last_error)
             delay = min(cfg.poll_seconds * 2 ** failures, 300)
+        state.pos_fresh.set()   # this attempt is over (good or bad): answer whoever is waiting
         await asyncio.sleep(delay)
 
 
@@ -878,6 +891,7 @@ async def book_loop(app):
             state.wake.clear()
             await state.wake.wait()
             continue
+        await _wait_for_poll(app)   # so the first pass knows which markets are held
         started = time.monotonic()
         try:
             await read_candidates(app)
@@ -1210,10 +1224,26 @@ async def health(request):
                              headers={"Cache-Control": "no-store"})
 
 
-def _demand(state):
+def _demand(state, mine=False):
+    """A request arrived. mine: it carried the full token, so the account is worth polling too."""
     state.demand_at = time.monotonic()
+    if mine:
+        state.pos_demand_at = state.demand_at
+        if state.pos_wake is not None:
+            state.pos_wake.set()
     if state.wake is not None:
         state.wake.set()
+
+
+async def _wait_for_poll(app):
+    """After an idle spell, wait for the first fresh poll (bounded; the page gives up at 8 s)."""
+    state = app["state"]
+    if "poller" not in app or state.pos_demand_at is None or time.monotonic() - state.pos_demand_at > app["cfg"].demand_seconds:
+        return
+    try:
+        await asyncio.wait_for(state.pos_fresh.wait(), POSITIONS_WAIT_SECONDS)
+    except asyncio.TimeoutError:
+        pass
 
 
 async def books(request):
@@ -1221,7 +1251,7 @@ async def books(request):
     cfg, state = request.app["cfg"], request.app["state"]
     if not _bearer_ok(request, cfg.token):
         return web.json_response({"error": "unauthorized"}, status=401, headers={"Cache-Control": "no-store"})
-    _demand(state)
+    _demand(state, mine=True)
     now = int(time.time())
     live = state.stream_state == "ok"   # a quiet market's last message may be old, but its book is current while the stream is up
     parts = ['"%s":{"at":%d,"d":%s}' % (json.dumps(k)[1:-1], int(now if live and k in state.subscribed else at), text)
@@ -1279,7 +1309,7 @@ async def rows(request):
     scope = _rows_scope(request)
     if scope is None:
         return web.json_response({"error": "unauthorized"}, status=401, headers={"Cache-Control": "no-store"})
-    _demand(state)
+    _demand(state, mine=scope == "full")
     summ = row_summaries(request.app)
     body = {"asOf": int(time.time()), "staleAfter": int(cfg.book_stale_seconds), "scope": scope, "tiers": cfg.tiers,
             "rows": {k: ({"at": at, "s": s, "m": list(_meta(state, k))} if _meta(state, k) else {"at": at, "s": s})
@@ -1313,7 +1343,8 @@ async def positions(request):
     if not _bearer_ok(request, cfg.token):
         return web.json_response({"error": "unauthorized"}, status=401,
                                  headers={"Cache-Control": "no-store"})
-    _demand(state)
+    _demand(state, mine=True)
+    await _wait_for_poll(request.app)   # rather than answer "stale" on the first request
     fresh = state.ok_at is not None and (time.monotonic() - state.ok_at) <= cfg.stale_seconds
     if not fresh:
         # Never serve stale markers as if they were current.
@@ -1344,6 +1375,8 @@ async def on_startup(app):
         log.error("RELAY_TOKEN missing or shorter than 24 characters; /positions will refuse requests")
     app["session"] = ClientSession(timeout=ClientTimeout(total=15))
     app["state"].wake = asyncio.Event()
+    app["state"].pos_wake = asyncio.Event()
+    app["state"].pos_fresh = asyncio.Event()
     app["booker"] = asyncio.create_task(book_loop(app))
     app["key"] = None
     if not (cfg.key_id and cfg.secret):

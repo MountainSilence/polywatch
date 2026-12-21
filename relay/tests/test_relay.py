@@ -242,6 +242,25 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("one", text.replace("lastSuccessAgeSec", ""))
         self.assertNotIn("YES", text)
 
+    async def test_account_is_polled_only_while_positions_is_requested(self):
+        await asyncio.sleep(0.2)
+        self.assertEqual(self.calls, [])                                    # nobody has asked: the account is not read
+        app = self.client.app; app["cfg"].demand_seconds = 0.2
+        r = await self.client.get("/positions", headers={"Authorization": f"Bearer {TOKEN}"})
+        self.assertEqual(r.status, 200)                                     # the very first request waits for a fresh poll
+        await asyncio.sleep(0.6)
+        n = len(self.calls); await asyncio.sleep(0.3)
+        self.assertEqual(len(self.calls), n)                                # demand expired: polling stopped
+        app["state"].ok_at -= 10_000                                        # a long idle spell
+        r = await self.client.get("/positions", headers={"Authorization": f"Bearer {TOKEN}"})
+        self.assertEqual(r.status, 200)
+        self.assertGreater(len(self.calls), n)
+
+    async def test_unauthorized_request_does_not_start_polling(self):
+        await self.client.get("/positions", headers={"Authorization": "Bearer nope"})
+        await asyncio.sleep(0.2)
+        self.assertEqual(self.calls, [])
+
     async def test_stale_returns_503(self):
         await self.wait_fresh()
         self.client.app["state"].ok_at -= 10_000
