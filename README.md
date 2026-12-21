@@ -5,7 +5,7 @@ Polymarket US watchlist: `polymarket_scan_v2.py` calls `screen.py` (which market
 
 The private relay service (Railway; holds the Polymarket key, serves positions and per-row numbers) is in `relay/`; see `relay/README.md` (the old separate repo `polywatch-relay` is archived; its history ends where this folder starts).
 
-The full handbook (working agreements, filter rules, design decisions, gotchas, open items) lives in the claude.ai Project "Polymarket" as `polywatch-handbook.md`. Read that first.
+Project notes (working agreements, design decisions, open items) live in the claude.ai Project "Polymarket". Start with `CTX_hub.md`.
 
 ## Develop / test (no network needed)
 ```
