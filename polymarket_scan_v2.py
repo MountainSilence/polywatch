@@ -166,11 +166,11 @@ let FL=DEFLOOR;
 try{const q=new URLSearchParams(location.search).get('floor'),n=snap(q);if(n){FL=n;localStorage.setItem(FK,String(n))}else{const v=snap(localStorage.getItem(FK));if(v)FL=v}}catch(e){}
 const WINS=tiersFor(FL)||__WINS__,MIN=WINS[0];
 let every=SLOW;
-// Filters (the pills above the rows): each phone's own, saved here; they only narrow what the list already holds. First value of o and r and last of e = off.
-// odds = the chance of the side we'd buy (the row's own probability, as the scan judges it); return = the floor line's % as shown on the row (a Watching row can't pay the floor, so its whole-book %); ends = the row's end time from now, in days.
-const TK2='pw_filters',FDEF={o:75,r:0,e:7},FO={
+// Filters (the pills above the rows): each phone's own, saved here; they only narrow what the list already holds. Off = FDEF.
+// odds = the chance of the side we'd buy (the row's own probability, as the scan judges it); m = the most return allowed (a high return means a risky row, Rob 2026-12-22): the floor line's % as shown on the row (a Watching row can't pay the floor, so its whole-book %); ends = the row's end time from now, in days.
+const TK2='pw_filters',FDEF={o:75,m:0,e:7},FO={
   o:{v:[75,80,85,90,95],t:'ODDS AT LEAST',pill:x=>x+'%+ odds',chip:x=>x+'%+'},
-  r:{v:[0,2,3,5,10],t:'RETURN AT LEAST',pill:x=>x?x+'%+ return':'Any return',chip:x=>x?x+'%+':'Any'},
+  m:{v:[0,20,15,10,5],t:'RETURN AT MOST',pill:x=>x?'≤'+x+'% return':'Any return',chip:x=>x?'≤'+x+'%':'Any'},
   e:{v:[1,2,3,5,7],t:'ENDS WITHIN',pill:x=>x===1?'24 hours':x+' days',chip:x=>x===1?'24h':x+'d'}};
 const FT={...FDEF};
 try{const o=JSON.parse(localStorage.getItem(TK2)||'{}');for(const k in FO)if(FO[k].v.includes(o[k]))FT[k]=o[k]}catch(e){}
@@ -178,7 +178,7 @@ const filtering=()=>Object.keys(FO).some(k=>FT[k]!==FDEF[k]);
 function passes(S,side,end){  // an unknown number never hides a row
   if(FT.e!==FDEF.e&&end>Date.now()/1000+FT.e*86400)return false;
   if(FT.o!==FDEF.o&&S&&S.p!=null&&(side==='YES'?S.p:1-S.p)*100<FT.o-1e-6)return false;
-  if(FT.r!==FDEF.r&&S&&S.L){const w=S.L.w[MIN],[st,pr]=w&&w[1]>0?[w[0],w[1]-w[0]]:S.L.T;if(st>0&&+(pr/st*100).toFixed(1)<FT.r)return false}
+  if(FT.m!==FDEF.m&&S&&S.L){const w=S.L.w[MIN],[st,pr]=w&&w[1]>0?[w[0],w[1]-w[0]]:S.L.T;if(st>0&&+(pr/st*100).toFixed(1)>FT.m)return false}
   return true;
 }
 let lastJ=null;const HID={main:[0,0],short:[0,0]};  // the list last drawn; rows the filters hide per view: [would be listed, would be Watching]
@@ -561,7 +561,7 @@ function stamp(){
 // the pills above the rows: the floor and the three filters. Tapping one opens its choices under the pills, again closes them. A filter redraws the rows in place; the floor reloads the page in that view.
 {const bar=el('div');bar.id='fbar';const pb=el('div','pb'),hl=el('div','hl'),clr=el('button',null,'Clear'),fz=n=>n>=1000?(n/1000)+'K':''+n;let open='';
  hl.id='fhid';hl.hidden=true;hl.append(el('span'),clr);clr.type='button';bar.append(pb,hl);$('vs').after(bar);
- const pills=['f','o','r','e'].map(k=>{const b=el('button');b.type='button';b.id=k==='f'?'flb':'flt-'+k;b.dataset.k=k;pb.append(b);return b});
+ const pills=['f','o','m','e'].map(k=>{const b=el('button');b.type='button';b.id=k==='f'?'flb':'flt-'+k;b.dataset.k=k;pb.append(b);return b});
  const show=()=>{
   for(const b of pills){const k=b.dataset.k,on=k!=='f'&&FT[k]!==FDEF[k];b.innerHTML=(k==='f'?'$'+FL+' floor':FO[k].pill(FT[k]))+' <small>'+(k===open?'▴':'▾')+'</small>';b.classList.toggle('on',on);b.classList.toggle('op',k===open);b.setAttribute('aria-expanded',k===open)}
   const old=$('flsheet');if(old)old.remove();if(!open)return;
