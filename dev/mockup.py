@@ -13,11 +13,12 @@ A variant is a small JSON file:
      "js": "(marks) => { ... }",            # runs after the page's live refresh has settled; marks is the object below
      "marks": {"m3": "same", "m2": "opp"},  # free-form per-row flags the JS can use (slugs from --rows)
      "height": 650}                         # optional clip height
-The page is loaded exactly as the real one is: file:// of the mock scan output, with gateway book requests answered from
+The page is loaded the way the browser tests load it (pwsite.route_site: the real https origin, rows.json from dev/out), with gateway book requests answered from
 dev/out/books.json, viewport 430 px wide at device scale factor 2 (Rob's iPhone). Nothing touches the network.
 Setup if missing:  pip install playwright && playwright install chromium
 """
 import argparse, glob, json, os, subprocess, sys
+from pwsite import SITE, route_site
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); OUT = os.path.join(HERE, "out")
 PAGE = os.path.join(OUT, "watchlist.html"); BOOKS = os.path.join(OUT, "books.json")
@@ -42,7 +43,8 @@ def load(br, books):
     ctx = br.new_context(viewport={"width": W, "height": 900}, device_scale_factor=2)
     pg = ctx.new_page()
     pg.route("https://gateway.polymarket.us/**", handler)
-    pg.goto("file://" + PAGE)
+    route_site(pg)  # the https origin: a file:// page cannot fetch rows.json
+    pg.goto(SITE)
     pg.wait_for_function("document.getElementById('live').textContent.includes('ago')", timeout=15000)
     return ctx, pg
 

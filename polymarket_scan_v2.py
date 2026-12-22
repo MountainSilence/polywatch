@@ -37,7 +37,7 @@ body{margin:0;background:#0b0f19;color:#f1f5f9;font-family:-apple-system,system-
 header{display:flex;align-items:center;gap:6px;padding:12px 10px 8px}
 h1{margin:0;font-size:18px;display:flex;align-items:center;gap:7px}
 h1 svg{width:24px;height:24px;flex:none;border-radius:6px}
-#live{flex:1;margin-left:6px;min-width:0;overflow:hidden;text-overflow:ellipsis}  /* one dot-separated status line (live age, relay, rows source) left-justified right after the title; only the floor button sits at the right */
+#live{flex:1;margin-left:6px;min-width:0;overflow:hidden;text-overflow:ellipsis}  /* one dot-separated status line (live age, relay, rows source) left-justified right after the title */
 .cols{width:142px;display:flex;justify-content:space-between;box-sizing:border-box;padding-left:14px;font-size:10px;font-weight:700;color:#94a3b8}
 h2{margin:0;height:26px;line-height:26px;padding:0 10px;background:#2f3a4d;font-size:12px;font-weight:500;color:#cbd5e1}
 p{padding:0 10px}
@@ -68,13 +68,21 @@ h3{margin:0;height:18px;line-height:18px;padding:0 10px;background:#17233b;borde
 .pl>.ln:first-child span.pc{color:#fff!important;font-size:11.5px;font-weight:700}
 .livestamp{font-size:10px;color:#64748b;white-space:nowrap}
 .livestamp.bad{color:#facc15}
-.fltap{font:inherit;font-size:10px;color:#93c5fd;background:none;border:0;border-bottom:1px dotted #93c5fd;padding:0 0 1px;margin:0;white-space:nowrap;cursor:pointer}
-.flsheet{background:#0f1626;border-bottom:1px solid #26385a;padding:8px 10px 10px}
+.pb{display:flex;gap:6px;padding:0 10px 8px}
+.pb button{flex:1 1 auto;font:inherit;font-size:12px;font-weight:600;white-space:nowrap;border:1px solid #26385a;border-radius:15px;padding:6px 0;color:#a9b6ca;background:#121b2f;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.pb button.on{color:#bef264;border-color:#5b7a35;background:#18241a}
+.pb button.op{border-color:#bef264}
+.pb small{font-size:9px;opacity:.7}
+.hl{display:flex;justify-content:space-between;gap:10px;font-size:11.5px;color:#a9b6ca;padding:0 11px 8px}
+.hl[hidden]{display:none}
+.hl button{font:inherit;color:#93c5fd;background:none;border:0;padding:6px 0 6px 20px;margin:-6px 0;cursor:pointer}
+.flsheet{background:#0f1626;border-top:1px solid #26385a;border-bottom:1px solid #26385a;padding:8px 10px 10px;margin-bottom:8px}
 .flsheet .t{font-size:10px;font-weight:700;letter-spacing:.06em;color:#64748b;margin:0 0 6px}
 .flsheet .r{display:flex;gap:6px}
 .flsheet .c{flex:1;text-align:center;border:1px solid #26385a;border-radius:8px;padding:6px 0 5px;color:#cbd5e1;background:#17233b;font:inherit;cursor:pointer}
 .flsheet .c b{display:block;font-size:15px;font-weight:700}
 .flsheet .c i{display:block;font-style:normal;font-size:9px;color:#64748b;margin-top:2px}
+.flsheet.s1 .c{padding:8px 0}.flsheet.s1 .c b{font-size:13px}
 .flsheet .c.on{border-color:#bef264;background:#1c2b1a}.flsheet .c.on b{color:#bef264}
 .rw.dim{opacity:.4}
 .rw.hot{box-shadow:inset 3px 0 0 #bef264}
@@ -140,7 +148,7 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .vs button small{font-weight:500;font-size:11px;color:#64748b;margin-left:3px}
 .vs button.on{background:#1c2b1a;color:#bef264;box-shadow:inset 0 0 0 1px #bef264}.vs button.on small{color:#a3b88a}
 .vw[hidden]{display:none}
-.jsrc:not(.built) .vs,.jsrc:not(.built) .vw{visibility:hidden}
+.jsrc:not(.built) .vs,.jsrc:not(.built) #fbar,.jsrc:not(.built) .vw{visibility:hidden}
 .vw.empty:not([data-v=main])::before{content:'Nothing here right now.';display:block;padding:22px 10px;color:#64748b;font-size:13px}
 """
 RELAY_URL = os.environ.get("RELAY_URL", "https://polywatch-relay-production.up.railway.app")  # public address; the bearer token lives only on Rob's phone
@@ -148,7 +156,7 @@ LIVE_JS = r"""
 (async()=>{
 const BASE='__BASE__',CAP=__CAP__,MINPX=0.75,RISKPX=0.70,SLOW=30000,FAST=5000,DIRECT=25000;
 // the view: a floor picks three consecutive win sizes out of 5, 10, 20, 50, 100, 200, 500, 1000 (floor 5: $5/$10/$20; 20: $20/$50/$100; default 50: $50/$100/$200). A row is listed when its book can pay the floor.
-// Only floors that leave three lines exist (5, 10, 20, 50, 100, 200). The header's "$N floor" button picks one; ?floor=N does the same, and any number snaps to the nearest size (below 5 -> 5, above 200 -> 200, in between by ratio, ties go up).
+// Only floors that leave three lines exist (5, 10, 20, 50, 100, 200). The "$N floor" pill picks one; ?floor=N does the same, and any number snaps to the nearest size (below 5 -> 5, above 200 -> 200, in between by ratio, ties go up).
 // Saved on this device so the home-screen icon keeps it.
 const ALL=[5,10,20,50,100,200,500,1000],FK='pw_floor',DEFLOOR=__MIN__;
 const tiersFor=f=>{const i=ALL.indexOf(+f);return i>=0&&i+3<=ALL.length?ALL.slice(i,i+3):null};
@@ -158,6 +166,22 @@ let FL=DEFLOOR;
 try{const q=new URLSearchParams(location.search).get('floor'),n=snap(q);if(n){FL=n;localStorage.setItem(FK,String(n))}else{const v=snap(localStorage.getItem(FK));if(v)FL=v}}catch(e){}
 const WINS=tiersFor(FL)||__WINS__,MIN=WINS[0];
 let every=SLOW;
+// Filters (the pills above the rows): each phone's own, saved here; they only narrow what the list already holds. First value of o and r and last of e = off.
+// odds = the chance of the side we'd buy (the row's own probability, as the scan judges it); return = the floor line's % as shown on the row (a Watching row can't pay the floor, so its whole-book %); ends = the row's end time from now, in days.
+const TK2='pw_filters',FDEF={o:75,r:0,e:7},FO={
+  o:{v:[75,80,85,90,95],t:'ODDS AT LEAST',pill:x=>x+'%+ odds',chip:x=>x+'%+'},
+  r:{v:[0,2,3,5,10],t:'RETURN AT LEAST',pill:x=>x?x+'%+ return':'Any return',chip:x=>x?x+'%+':'Any'},
+  e:{v:[1,2,3,5,7],t:'ENDS WITHIN',pill:x=>x===1?'24 hours':x+' days',chip:x=>x===1?'24h':x+'d'}};
+const FT={...FDEF};
+try{const o=JSON.parse(localStorage.getItem(TK2)||'{}');for(const k in FO)if(FO[k].v.includes(o[k]))FT[k]=o[k]}catch(e){}
+const filtering=()=>Object.keys(FO).some(k=>FT[k]!==FDEF[k]);
+function passes(S,side,end){  // an unknown number never hides a row
+  if(FT.e!==FDEF.e&&end>Date.now()/1000+FT.e*86400)return false;
+  if(FT.o!==FDEF.o&&S&&S.p!=null&&(side==='YES'?S.p:1-S.p)*100<FT.o-1e-6)return false;
+  if(FT.r!==FDEF.r&&S&&S.L){const w=S.L.w[MIN],[st,pr]=w&&w[1]>0?[w[0],w[1]-w[0]]:S.L.T;if(st>0&&+(pr/st*100).toFixed(1)<FT.r)return false}
+  return true;
+}
+let lastJ=null;const HID={main:[0,0],short:[0,0]};  // the list last drawn; rows the filters hide per view: [would be listed, would be Watching]
 const num=v=>{if(v&&typeof v==='object')v=v.value;v=parseFloat(v);return isNaN(v)?0:v};
 const pxv=v=>{const p=num(v);return p>0&&p<1?p:null};
 const cost=(p,f)=>p+f*p*(1-p);
@@ -247,10 +271,11 @@ function jrow(x,nowS){
 const liveS=new Map(),lkey=(slug,side,fee)=>slug+'|'+side+'|'+fee;
 function jbuild(j){
   if(!j||!Array.isArray(j.rows))throw 0;
-  const nowS=Date.now()/1000,V={main:[],short:[]},SM=new Map();
+  const nowS=Date.now()/1000,V={main:[],short:[]},SM=new Map();for(const k in HID)HID[k]=[0,0];
   for(const r of j.rows){  // listed when its book can pay the floor, else Watching (near)
     const l=liveS.get(lkey(r.slug,r.side,r.fee)),S=(l&&Date.now()-l.at<90000?l.S:r.s)||null,wf=S&&S.L&&S.L.w[MIN],ok=!!(wf&&wf[1]>0);SM.set(r.slug,S);
-    (V[r.cls||'main']||V.main).push({r,S,near:!ok,c:ok?wf[0]/wf[1]:(S&&S.L?cost(S.L.p0,r.fee):1),p:S&&S.L?S.L.T[1]:0});
+    const vk=V[r.cls]?r.cls:'main';if(!passes(S,r.side,r.end)){HID[vk][ok?0:1]++;continue}
+    V[vk].push({r,S,near:!ok,c:ok?wf[0]/wf[1]:(S&&S.L?cost(S.L.p0,r.fee):1),p:S&&S.L?S.L.T[1]:0});
   }
   for(const k in V){
     const days={};
@@ -270,10 +295,10 @@ function jbuild(j){
         }
       }
     }
-    if(k==='main'&&!out.length)out.push(`<p>No markets matched $${MIN} of profit by ${Math.round(CAP*100)}c in 1-25% or 75-99% over __DAYS__ days.</p>`);
+    if(k==='main'&&!out.length)out.push(HID.main[0]+HID.main[1]?'<p>No rows pass your filters.</p>':`<p>No markets matched $${MIN} of profit by ${Math.round(CAP*100)}c in 1-25% or 75-99% over __DAYS__ days.</p>`);
     document.querySelector(`.vw[data-v=${k}]`).innerHTML=out.join('');
   }
-  document.querySelectorAll('.rw[data-s]').forEach(row=>{const S=SM.get(row.dataset.s),ok=paint(row,S);if(S){stats(row,S.st);apply(row,ok)}});  // lines, whole-book numbers and the sort key from the same summary the live refresh uses
+  document.querySelectorAll('.rw[data-s]').forEach(row=>{const S=SM.get(row.dataset.s),ok=paint(row,S);if(S){stats(row,S.st);apply(row,ok,S)}});  // lines, whole-book numbers and the sort key from the same summary the live refresh uses
 }
 // Which list to draw: the relay's own (/rowlist, screened from its live books) when a token is saved and the relay has a complete, fresh one; otherwise the scan's rows.json (the fallback, always there). ?list=scan forces the scan's.
 async function pickList(){
@@ -302,16 +327,20 @@ async function draw(){
   warm=false;drawnAt=Date.now();
   try{
     const L=await pickList();
-    // hold the reader's place: note the first row on screen, redraw, and put that row back where it was
-    const at=[...document.querySelectorAll('.rw[data-s]')].map(r=>[r.dataset.s,r.getBoundingClientRect()]).filter(x=>x[1].height&&x[1].bottom>0),y=scrollY;
-    const hot=new Set([...document.querySelectorAll('.rw.hot')].map(r=>r.dataset.s));
-    jbuild(L.j);drawn=true;srcNote=L.src;
-    document.querySelectorAll('.rw[data-s]').forEach(r=>{if(hot.has(r.dataset.s)&&!r.closest('.wd'))r.classList.add('hot')});
-    reopen();setView(VIEW);resort();tidy();heldRender();
-    if(y>0)for(const [s,was] of at){const r=document.querySelector(`.rw[data-s="${CSS.escape(s)}"]`),now=r&&r.getBoundingClientRect();if(now&&now.height){scrollBy(0,now.top-was.top);break}}
+    render(L.j,L.src);drawn=true;
   }catch(e){
     if(!drawn){srcNote='rows.json failed';document.querySelector('.vw[data-v=main]').innerHTML="<p>Couldn't load the rows (rows.json). The page tries again within 2 minutes.</p>"}
   }
+}
+// draw a list (a fresh one, or the same one again after a filter changed)
+function render(j,src){
+    // hold the reader's place: note the first row on screen, redraw, and put that row back where it was
+    const at=[...document.querySelectorAll('.rw[data-s]')].map(r=>[r.dataset.s,r.getBoundingClientRect()]).filter(x=>x[1].height&&x[1].bottom>0),y=scrollY;
+    const hot=new Set([...document.querySelectorAll('.rw.hot')].map(r=>r.dataset.s));
+    jbuild(j);lastJ=j;srcNote=src;
+    document.querySelectorAll('.rw[data-s]').forEach(r=>{if(hot.has(r.dataset.s)&&!r.closest('.wd'))r.classList.add('hot')});
+    reopen();setView(VIEW);resort();tidy();heldRender();
+    if(y>0)for(const [s,was] of at){const r=document.querySelector(`.rw[data-s="${CSS.escape(s)}"]`),now=r&&r.getBoundingClientRect();if(now&&now.height){scrollBy(0,now.top-was.top);break}}
 }
 async function refresh(){
   if(drawing||document.hidden)return;drawing=true;
@@ -371,7 +400,8 @@ function stats(row,s){
   const r=row.querySelector('.oi .r'),lt=Date.parse(s.lt);
   if(r&&!isNaN(lt)){const sec=Math.max(0,(Date.now()-lt)/1000);r.textContent=sec<3600?Math.floor(sec/60)+'m':sec<86400?Math.floor(sec/3600)+'h':Math.floor(sec/86400)+'d'}
 }
-function apply(row,ok){
+function apply(row,ok,S){
+  ok=ok&&passes(S,row.dataset.side,+row.dataset.e);  // a listed row that drifts past a filter dims here and goes at the next redraw
   const near=row.hasAttribute('data-near'),hot=row.classList.contains('hot');
   if(near&&!hot){if(ok){row.classList.add('hot');row.classList.remove('dim');place(row)}}
   else row.classList.toggle('dim',!ok);
@@ -387,6 +417,7 @@ function tidy(){
   const cn={};  // listed (not watching, not dimmed) rows per view: the strip's counts
   document.querySelectorAll('.vw').forEach(v=>{cn[v.dataset.v]=[...v.querySelectorAll('.rw[data-s]')].filter(r=>!r.closest('.wd')&&!r.classList.contains('dim')).length;v.classList.toggle('empty',!v.querySelector('.rw'))});
   for(const k in cn){const n=$('n-'+k);if(n)n.textContent=cn[k]}
+  const h=$('fhid');if(h){const [l,w]=HID[VIEW]||[0,0];h.hidden=!filtering();h.firstChild.textContent=(cn[VIEW]||0)+' shown \u00b7 '+l+' hidden by filters'+(w?' (+'+w+' watching)':'')}
 }
 // ---- held positions (private): fetched from the token-protected relay with a bearer token kept only in this phone's localStorage ----
 const RELAY='__RELAY__',TK='pw_tok',HO='pw_held_open';
@@ -508,13 +539,14 @@ async function one(row){
     if(!S){ndir++;return}
     if(!row.isConnected)return;  // the list was redrawn while this book was on its way
     liveS.set(lkey(row.dataset.s,row.dataset.side,parseFloat(row.dataset.f)),{S,at:Date.now()});
-    apply(row,paint(row,S));
+    apply(row,paint(row,S),S);
     stats(row,S.st);
     via==='r'?nrel++:ndir++;
   }catch(e){fails++}
 }
 async function cycle(){
   if(busy)return;busy=true;fails=0;nrel=0;ndir=0;await pullRows();refreshHeld();
+  if(rr&&lastJ&&filtering())for(const r of lastJ.rows){const c=rr[r.slug];if(c&&c.s&&rrAsOf-c.at<=rrStale&&c.m&&c.m[0]===r.side&&Math.abs(c.m[1]-r.fee)<1e-9)liveS.set(lkey(r.slug,r.side,r.fee),{S:c.s,at:Date.now()})}  // rows the filters hide are not on the page: keep their numbers live too, so a redraw judges them on current prices
   const rows=[...document.querySelectorAll('.rw[data-s]')];total=rows.length;let i=0;
   await Promise.all(Array.from({length:6},async()=>{while(i<rows.length)await one(rows[i++])}));
   last=Date.now();busy=false;resort();tidy();
@@ -526,16 +558,25 @@ function stamp(){
   el.textContent=['live · '+Math.round((Date.now()-last)/1000)+'s ago',nrel?(ndir?'relay+direct':'relay'):'',srcNote].filter(Boolean).join(' · ');
   el.className='livestamp'+(fails>total*0.2?' bad':'');
 }
-// the floor button (right of the live stamp) opens a row of the six sizes; picking one saves it on this device and reloads the page in that view
-{const hd=document.querySelector('header'),fb=document.createElement('button'),fz=n=>n>=1000?(n/1000)+'K':''+n;
- fb.id='flb';fb.type='button';fb.className='fltap';fb.textContent='$'+FL+' floor ▾';hd.appendChild(fb);
- fb.onclick=()=>{const old=$('flsheet');if(old){old.remove();return}
-  const d=document.createElement('div');d.id='flsheet';d.className='flsheet';
-  d.innerHTML="<div class='t'>SHOW ROWS THAT CAN PAY AT LEAST</div><div class='r'>"+FV.map(f=>"<button type='button' class='c"+(f===FL?" on":"")+"' data-f='"+f+"'><b>$"+f+"</b><i>"+tiersFor(f).map(fz).join('·')+"</i></button>").join('')+"</div>";
-  d.onclick=e=>{const c=e.target.closest('.c');if(!c)return;const f=+c.dataset.f;
-   try{localStorage.setItem(FK,String(f))}catch(x){}
-   const q=new URLSearchParams(location.search);q.delete('floor');q.set('t',Date.now());location.replace(location.pathname+'?'+q)};
-  hd.after(d)}}
+// the pills above the rows: the floor and the three filters. Tapping one opens its choices under the pills, again closes them. A filter redraws the rows in place; the floor reloads the page in that view.
+{const bar=el('div');bar.id='fbar';const pb=el('div','pb'),hl=el('div','hl'),clr=el('button',null,'Clear'),fz=n=>n>=1000?(n/1000)+'K':''+n;let open='';
+ hl.id='fhid';hl.hidden=true;hl.append(el('span'),clr);clr.type='button';bar.append(pb,hl);$('vs').after(bar);
+ const pills=['f','o','r','e'].map(k=>{const b=el('button');b.type='button';b.id=k==='f'?'flb':'flt-'+k;b.dataset.k=k;pb.append(b);return b});
+ const show=()=>{
+  for(const b of pills){const k=b.dataset.k,on=k!=='f'&&FT[k]!==FDEF[k];b.innerHTML=(k==='f'?'$'+FL+' floor':FO[k].pill(FT[k]))+' <small>'+(k===open?'▴':'▾')+'</small>';b.classList.toggle('on',on);b.classList.toggle('op',k===open);b.setAttribute('aria-expanded',k===open)}
+  const old=$('flsheet');if(old)old.remove();if(!open)return;
+  const d=el('div','flsheet'+(open==='f'?'':' s1'));d.id='flsheet';
+  const c=(v,on,h)=>"<button type='button' class='c"+(on?" on":"")+"' data-f='"+v+"'><b>"+h+"</button>";
+  d.innerHTML="<div class='t'>"+(open==='f'?'SHOW ROWS THAT CAN PAY AT LEAST':FO[open].t)+"</div><div class='r'>"+(open==='f'?FV.map(f=>c(f,f===FL,'$'+f+'</b><i>'+tiersFor(f).map(fz).join('·')+'</i>')):FO[open].v.map(v=>c(v,v===FT[open],FO[open].chip(v)+'</b>'))).join('')+"</div>";
+  pb.after(d)};
+ const set=o=>{Object.assign(FT,o);try{localStorage.setItem(TK2,JSON.stringify(FT))}catch(e){}open='';show();if(lastJ)render(lastJ,srcNote);else tidy()};
+ pb.onclick=e=>{const b=e.target.closest('button');if(b){open=open===b.dataset.k?'':b.dataset.k;show()}};
+ clr.onclick=()=>set(FDEF);
+ bar.addEventListener('click',e=>{const c=e.target.closest('.c');if(!c)return;const v=+c.dataset.f;
+  if(open!=='f'){set({[open]:v});return}
+  try{localStorage.setItem(FK,String(v))}catch(x){}
+  const q=new URLSearchParams(location.search);q.delete('floor');q.set('t',Date.now());location.replace(location.pathname+'?'+q)});
+ show()}
 {const vs=$('vs');if(vs)vs.onclick=e=>{const b=e.target.closest('button');if(b)setView(b.dataset.v,true)};
  let v='main';try{v=localStorage.getItem(VK)||'main'}catch(e){}VIEW=v}
 drawing=true;await draw();drawing=false;setView(VIEW);document.documentElement.classList.add('built');rewarm();
