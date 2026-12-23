@@ -81,7 +81,7 @@ WIN = {"m4": 15.7, "m3": 20.0, "m2": 8.0, "off-page": 410.0, "off-a": 10.0, "off
 NAMES = {"Top Ne": "m4", "Oracle": "m3", "The Vo": "m2", "Fed ho": "off-page", "Alpha ": "off-a", "Beta m": "off-b", "Gamma ": "off-c"}
 OFF_END = {"off-page": int(time.time()) + 5400}  # relay end times of the off-page positions, as the fake relay sends them (the sort scenario adds two)
 def lab(e):
-    s = e - time.time(); return "ended" if s <= 0 else "<1h" if s < 3600 else f"{round(s / 3600)}h" if s < 48 * 3600 else f"{round(s / 86400)}d"
+    s = e - time.time(); return "ended" if s <= 0 else "<1m" if s < 60 else f"{int(s // 60)}m" if s < 3600 else f"{round(s / 3600)}h" if s < 48 * 3600 else f"{round(s / 86400)}d"
 def order_check(pg, what):
     """The held list is ordered by end time (to the minute, :59 snapped forward; soonest first), then least money to win; each name ends with its time left."""
     rows = pg.evaluate("()=>[...document.querySelectorAll('.hv2 .hr')].map(r=>({name:r.querySelector('.nm').textContent,tl:(r.querySelector('.nm .tl')||{}).textContent||'',last:r.querySelector('.nm').lastElementChild===r.querySelector('.nm .tl'),tlr:r.querySelector('.nm .tl')?r.querySelector('.nm .tl').getBoundingClientRect().right:0,nmr:r.querySelector('.nm').getBoundingClientRect().right}))")

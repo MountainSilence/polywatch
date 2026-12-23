@@ -475,7 +475,7 @@ async function pullOdds(){
   const L=pos?Object.entries(pos):[];let i=0;
   await Promise.all(Array.from({length:6},async()=>{while(i<L.length){const [s,p]=L[i++];await oddsOne(s,p.side)}}));
 }
-const left=e=>{const s=e-Date.now()/1000;return s<=0?'ended':s<3600?'<1h':s<48*3600?Math.round(s/3600)+'h':Math.round(s/86400)+'d'};  // time to the end, abbreviated: <1h, 5h, 3d
+const left=e=>{const s=e-Date.now()/1000;return s<=0?'ended':s<60?'<1m':s<3600?Math.floor(s/60)+'m':s<48*3600?Math.round(s/3600)+'h':Math.round(s/86400)+'d'};  // time to the end, abbreviated: <1m, 42m, 5h, 3d
 const nameEl=p=>{
   const d=el('div','nm'),chip=el('span','tg '+p.side.toLowerCase(),p.side);
   const tail=t=>{const i=t.lastIndexOf(' '),w=el('span','nw');w.append(t.slice(i+1),chip);return [t.slice(0,i+1),w]};  // the chip stays glued to the last word
