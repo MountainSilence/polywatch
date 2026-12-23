@@ -563,7 +563,7 @@ function stamp(){
 // the pills above the rows: the floor and the two filters. Tapping one opens its choices under the pills, again closes them. A filter redraws the rows in place; the floor reloads the page in that view.
 {const bar=el('div');bar.id='fbar';const pb=el('div','pb'),hl=el('div','hl'),clr=el('button',null,'Clear'),fz=n=>n>=1000?(n/1000)+'K':''+n;let open='';
  hl.id='fhid';hl.hidden=true;hl.append(el('span'),clr);clr.type='button';bar.append(pb,hl);$('vs').after(bar);
- const pills=['f','o','e'].map(k=>{const b=el('button');b.type='button';b.id=k==='f'?'flb':'flt-'+k;b.dataset.k=k;pb.append(b);return b});
+ const pills=['e','o','f'].map(k=>{const b=el('button');b.type='button';b.id=k==='f'?'flb':'flt-'+k;b.dataset.k=k;pb.append(b);return b});
  const show=()=>{
   for(const b of pills){const k=b.dataset.k,on=k!=='f'&&FT[k]!==FDEF[k];b.innerHTML=(k==='f'?'$'+FL+' floor':FO[k].pill(FT[k]))+' <small>'+(k===open?'▴':'▾')+'</small>';b.classList.toggle('on',on);b.classList.toggle('op',k===open);b.setAttribute('aria-expanded',k===open)}
   const old=$('flsheet');if(old)old.remove();if(!open)return;

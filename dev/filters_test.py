@@ -23,14 +23,14 @@ with sync_playwright() as p:
     def pick(k, v): pg.click(f"#flt-{k}"); pg.click(f"#flsheet .c[data-f='{v}']")
     s = S(); ALL = ["m1", "m2", "m3", "m4", "m5"]
     check("nothing filtered by default: all rows, gray pills, no hidden line", s["listed"] == ALL and s["watch"] == ["m6", "m8"] and not s["on"] and s["line"] is None, s)
-    check("the pills say what applies", s["pills"] == ["$50 floor ▾", "75%+ odds ▾", "7 days ▾"], s["pills"])
+    check("the pills say what applies", s["pills"] == ["7 days ▾", "75%+ odds ▾", "$50 floor ▾"], s["pills"])
     pick("o", 80); s = S()
     check("odds 80%+ hides m3 only (NO rows use the NO side's chance)", s["listed"] == ["m1", "m2", "m4", "m5"] and s["line"] == "4 shown · 1 hidden by filters" and s["on"] == ["flt-o"], s)
     check("picking closes the choices and does not reload", pg.locator("#flsheet").count() == 0 and s["same"] == 1)
     pick("e", 2); s = S()
     check("ends within 2 days hides m4, m5 and the Watching m8, and their empty day group goes", s["listed"] == ["m1", "m2"] and s["days"] == 2 and s["watch"] == ["m6"] and s["line"] == "2 shown · 3 hidden by filters (+1 watching)", s)
     pg.goto(SITE); ready(pg); s = S()
-    check("the filters survive a reload", s["listed"] == ["m1", "m2"] and s["pills"] == ["$50 floor ▾", "80%+ odds ▾", "2 days ▾"], s)
+    check("the filters survive a reload", s["listed"] == ["m1", "m2"] and s["pills"] == ["2 days ▾", "80%+ odds ▾", "$50 floor ▾"], s)
     pick("e", 1); s = S(); check("within 24 hours leaves m1 (7h)", s["listed"] == ["m1"] and s["watch"] == [], s)
     pick("o", 95); s = S(); check("nothing left: says so", not s["listed"] and s["p"] == ["No rows pass your filters."], s)
     pg.click("#vs button[data-v=short]"); s = S(); check("the hidden line follows the view (Short-cycle)", s["line"] == "0 shown · 1 hidden by filters", s); pg.click("#vs button[data-v=main]")
@@ -38,7 +38,7 @@ with sync_playwright() as p:
     pg.click("#flt-o"); a = pg.locator("#flsheet .c").count(); pg.click("#flb"); b = pg.locator("#flsheet .c").count(); pg.click("#flb")
     check("one set of choices at a time; tapping again closes it", (a, b, pg.locator("#flsheet").count()) == (5, 6, 0), (a, b))
     pg.evaluate("localStorage.setItem('pw_filters','{\"o\":42,\"m\":10,\"e\":3}')"); pg.goto(SITE); ready(pg); s = S()
-    check("a bad saved value and a leftover return filter (m) are ignored, a good one kept", s["pills"][1:] == ["75%+ odds ▾", "3 days ▾"], s["pills"])
+    check("a bad saved value and a leftover return filter (m) are ignored, a good one kept", s["pills"][:2] == ["3 days ▾", "75%+ odds ▾"], s["pills"])
     pg.click("#fhid button")
     # live drift: m4 (YES, offers) falls from 82.5% to about 78% while odds 80%+ is on
     d = copy.deepcopy(BOOKS); md = d["m4"]["marketData"]
