@@ -49,7 +49,6 @@ p{padding:0 10px}
 .out{color:#b8c4d6}
 .oi{display:flex;flex-wrap:wrap;column-gap:10px;font-size:10.5px;font-weight:500;color:#8290a8;margin-top:2px}
 .oi span{white-space:nowrap}
-.oi .r{margin-left:auto}
 .oi .warn{color:#facc15}
 .title>div{flex:1;min-width:0}
 .cat{font-size:9.5px;font-weight:600;letter-spacing:.04em;color:#8290a8;margin-left:2px;white-space:nowrap}
@@ -60,12 +59,14 @@ p{padding:0 10px}
 .tg.yes{background:#172b4d;color:#93c5fd}
 .tg.no{background:#43161c;color:#fca5a5}
 h3{margin:0;height:18px;line-height:18px;padding:0 10px;background:#17233b;border-bottom:1px solid #26385a;font-size:10px;font-weight:700;letter-spacing:.04em;color:#8fb0dc}
-.b2{flex:none;display:flex;align-items:center;gap:10px;box-sizing:border-box;padding:3px 8px 3px 9px;border-radius:7px;background:#131a2a;font-weight:700}
-.pl{display:grid;grid-template-columns:40px 52px 44px;column-gap:8px;row-gap:1px;align-items:center}
-.ln{display:contents;font-size:13px;line-height:17px}
+.b2{flex:none;display:flex;align-items:center;gap:10px;box-sizing:border-box;padding:3px 6px;border-radius:7px;background:#131a2a;font-weight:700}
+.pl{display:grid;grid-template-columns:36px 40px 34px 38px;column-gap:4px;row-gap:1px;align-items:center}
+.ln{display:contents;font-size:12px;line-height:16px}
 .pl span{text-align:right;white-space:nowrap}
-.pl span.pc{text-align:left;font-size:10px;font-weight:600;color:#a9b6ca!important}
-.pl>.ln:first-child span.pc{color:#fff!important;font-size:11.5px;font-weight:700}
+.pl span.pc{font-weight:700;color:#a9b6ca!important}
+.pl>.ln:first-child span.pc{color:#fff!important}
+.pl>.ln:first-child span.pc.off{color:#facc15!important}  /* the return does not match the odds: same yellow as the open-interest warnings */
+.pl span.pod{grid-column:1;align-self:center;justify-self:center;font-size:17px;font-weight:700;color:#f1f5f9}  /* odds: one cell spanning the row's lines */
 .livestamp{font-size:10px;color:#64748b;white-space:nowrap}
 .livestamp.bad{color:#facc15}
 .pb{display:flex;gap:6px;padding:0 10px 8px}
@@ -98,8 +99,6 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .wd .wb .pl>.ln:first-child span{color:#a9b6ca!important}  /* best: line, % / stake / win all one color */
 .wd .rw{border-left:2px dashed #334155;opacity:.7}
 .ln.c1 span{color:#bef264}.ln.c2 span{color:#22c55e}.ln.c3 span{color:#14b8a6}.ln.c4 span{color:#a9b6ca}.ln.c4{font-size:10px;line-height:13px}
-.ln.c4 span.pc{font-size:9px}
-.pl>.ln:first-child.c4 span.pc{font-size:10px}
 .hoff{padding:5px 10px;font-size:11px;color:#facc15;background:#0d1320;border-bottom:1px solid #1e293b}
 .hp{color:#22c55e;font-weight:700;font-size:10.5px;margin-right:7px}
 .hp.opp{color:#f59e0b}
@@ -215,6 +214,10 @@ function summarize(md,side,fee,tiers){
   if(s&&typeof s==='object'&&s.openInterest!=null)st={oi:rd(num(s.openInterest)),sh:s.sharesTraded==null?null:rd(num(s.sharesTraded)),lt:typeof s.lastTradeSetTime==='string'?s.lastTradeSetTime:null};
   return {o:open,p:p===null?null:rd(p),L,st};
 }
+const MISMATCH=3;
+const ln=(c,st,wn,t,off)=>`<div class='ln ${c}'><span>${usd(st)}</span><span>${usd(wn)}</span><span class='pc${off?' off':''}'>${t}</span></div>`;
+// the drawer's "best:" line: a whole-book line with an empty odds cell, so its columns line up with the rows'
+const bestLn=(k,p)=>"<span class='pod'></span>"+ln('c4',k,p,(p/k*100).toFixed(1)+'%');
 function paint(row,S){
   const pl=row.querySelector('.pl'),L=S&&S.L;
   if(!L){pl.innerHTML='';row.dataset.p='0';row.dataset.k='0';return false}
@@ -224,8 +227,11 @@ function paint(row,S){
   const shown=WINS.filter(w=>L.w[w]);
   const pts=shown.map((w,i)=>[L.w[w][0],w,'c'+(i+1)]);
   if(!shown.length||pT-shown[shown.length-1]>=1)pts.push([sT,pT,'c4']);
+  // odds = the chance of the side we'd buy. The return is flagged when the all-in cost of the first line is MISMATCH points or more above the odds (the book is too thin, or too wide, for the odds to mean that return)
+  const side=row.dataset.side,odds=S.p==null?null:Math.round((side==='YES'?S.p:1-S.p)*100);
+  const off=odds!==null&&pts.length&&Math.round(pts[0][0]/(pts[0][0]+pts[0][1])*100)-odds>=MISMATCH;
   let prev=null;  // each line's average return, written only when it differs from the line above (same rule as the Python render)
-  pl.innerHTML=pts.map(([st,wn,c])=>{const t=(wn/st*100).toFixed(1)+'%',h=`<div class='ln ${c}'><span class='pc'>${t===prev?'':t}</span><span>${usd(st)}</span><span>${usd(wn)}</span></div>`;prev=t;return h}).join('');
+  pl.innerHTML=pts.map(([st,wn,c],i)=>{const t=(wn/st*100).toFixed(1)+'%',h=ln(c,st,wn,t===prev?'':t,!i&&off);prev=t;return h}).join('')+(pts.length?`<span class='pod' style='grid-row:1/span ${pts.length}'>${odds===null?'\u2013':odds+'%'}</span>`:'');
   return !!wf&&L.p0>=MINPX-1e-9;
 }
 const $=id=>document.getElementById(id),wrap=document.querySelector('.wrap');
@@ -259,11 +265,10 @@ function jrow(x,nowS){
   const r=x.r,S=x.S,st=S&&S.st,oi=st?st.oi:0,oi0=r.s&&r.s.st?r.s.st.oi:0,hasM=r.mo!=null,g=new Date(r.grp*1000);
   const eurl='https://polymarket.us/event/'+encodeURIComponent(r.event),ourl=eurl+'?marketSlug='+encodeURIComponent(r.slug);
   const t=oi?(st&&st.sh!=null?st.sh:0)/oi:null;
-  const lt=Date.parse(st&&st.lt),sec=Math.max(0,nowS-lt/1000),ago=isNaN(lt)?'?':sec<3600?Math.floor(sec/60)+'m':sec<86400?Math.floor(sec/3600)+'h':Math.floor(sec/86400)+'d';
   const tail=r.out?`:<span class='out'> ${jesc(r.out)}</span>`:'';
   const chip=r.chip==='n'?"<span class='chip n'>NARROWS</span>":r.chip==='d'?"<span class='chip d'>BY DATE</span>":'';
-  const left=(hasM?`<span class='mv${r.mo>1e5||r.mo<5e3?' warn':''}'>M:${usd(r.mo)}</span> ${jmult(r.mt==null?null:r.mt)} &nbsp;\u00b7&nbsp; `:'')+`<span class='ov${oi<1000||(!hasM&&oi<5000)?' warn':''}'>O:${usd(oi)}</span> ${jmult(t,'ot')}`;
-  return `<div class='rw' data-s='${jesc(r.slug)}' data-side='${r.side}' data-f='${r.fee}'${x.near?' data-near=1':''} data-d='${jday(g)}' data-m='${Math.floor(r.grp/60)}' data-g='${jesc(jsub(r,nowS))}' data-c='${x.c.toFixed(6)}' data-p='0' data-k='0' data-e='${r.end}' data-oi='${oi0.toFixed(2)}' data-mi='${hasM?r.mo:''}'><div class='row'><a class='title' href='${jesc(eurl)}' target='_blank' rel='noopener noreferrer'><div><div>${jesc(r.title)}${tail} <span class='tg ${r.side.toLowerCase()}'>${r.side}</span> <span class='cat'>${jesc(r.cat)}</span>${chip}</div><div class='oi'><span class='l'>${left}</span><span class='r'>${ago}</span></div></div></a><a class='pick' href='${jesc(ourl)}' target='_blank' rel='noopener noreferrer'><div class='b2'><div class=pl></div></div></a></div></div>`;
+  const left=hasM?`<span class='mv${r.mo>1e5||r.mo<5e3?' warn':''}'>M:${usd(r.mo)}</span> ${jmult(r.mt==null?null:r.mt)}`:`<span class='ov${oi<5000?' warn':''}'>M:${usd(oi)}</span> ${jmult(t,'ot')}`;  // one outcome: its open interest IS the market's
+  return `<div class='rw' data-s='${jesc(r.slug)}' data-side='${r.side}' data-f='${r.fee}'${x.near?' data-near=1':''} data-d='${jday(g)}' data-m='${Math.floor(r.grp/60)}' data-g='${jesc(jsub(r,nowS))}' data-c='${x.c.toFixed(6)}' data-p='0' data-k='0' data-e='${r.end}' data-oi='${oi0.toFixed(2)}' data-mi='${hasM?r.mo:''}'><div class='row'><a class='title' href='${jesc(eurl)}' target='_blank' rel='noopener noreferrer'><div><div>${jesc(r.title)}${tail} <span class='tg ${r.side.toLowerCase()}'>${r.side}</span> <span class='cat'>${jesc(r.cat)}</span>${chip}</div><div class='oi'><span class='l'>${left}</span></div></div></a><a class='pick' href='${jesc(ourl)}' target='_blank' rel='noopener noreferrer'><div class='b2'><div class=pl></div></div></a></div></div>`;
 }
 // the newest summary this page has seen per row, so a redraw never steps back to the list's older numbers
 const liveS=new Map(),lkey=(slug,side,fee)=>slug+'|'+side+'|'+fee;
@@ -288,7 +293,7 @@ function jbuild(j){
         G.l.sort((a,b)=>a.c-b.c||a.r.end-b.r.end||b.p-a.p).forEach(x=>out.push(jrow(x,nowS)));  // best return first, as the scan sorts
         if(G.w.length){
           G.w.sort((a,b)=>b.p-a.p);const T=G.w[0].S&&G.w[0].S.L?G.w[0].S.L.T:null;  // nearest to qualifying first; the bar shows the best one's whole-book line
-          const best=T&&T[0]>0?`<div class='ln c4'><span class='pc'>${(T[1]/T[0]*100).toFixed(1)}%</span><span>${usd(T[0])}</span><span>${usd(T[1])}</span></div>`:'';
+          const best=T&&T[0]>0?bestLn(T[0],T[1]):'';
           out.push(`<details class='wd' data-d='${d}' data-m='${m}'><summary><span class='cv'></span><b class='wc'>${G.w.length}</b> watching<span class='tt'> \u00b7 books too thin</span><span class='wb'><span class='bl'>best:</span><div class='pl'>${best}</div></span></summary>${G.w.map(x=>jrow(x,nowS)).join('')}</details>`);
         }
       }
@@ -384,19 +389,17 @@ function resort(){
   for(const x of kids){if(x.classList&&x.classList.contains('rw'))seg.push(x);else flush()}flush();
   });
 }
-// open interest, turnover and last-trade age come in the same book (summary st), so rewrite them live too; M moves by this outcome's change since the scan
+// open interest and turnover come in the same book (summary st), so rewrite them live too; M moves by this outcome's change since the scan
 function stats(row,s){
   if(!s)return;
   const oi=s.oi,hasM=row.dataset.mi!=='';
   const ov=row.querySelector('.ov');
-  if(ov){ov.textContent='O:'+usd(oi);ov.classList.toggle('warn',oi<1000||(!hasM&&oi<5000))}
+  if(ov){ov.textContent='M:'+usd(oi);ov.classList.toggle('warn',oi<5000)}
   const ot=row.querySelector('.ot');
   if(ot&&s.sh!=null){const t=oi?s.sh/oi:null,slow=t===null||Math.round(t)<10;
     ot.textContent='('+(t===null?'n/a':t<1?'<1x':Math.round(t)+'x')+')';ot.classList.toggle('warn',slow)}
   const mv=row.querySelector('.mv');
   if(mv&&hasM){const m=+row.dataset.mi+(oi-+row.dataset.oi);mv.textContent='M:'+usd(m);mv.classList.toggle('warn',m>100000||m<5000)}
-  const r=row.querySelector('.oi .r'),lt=Date.parse(s.lt);
-  if(r&&!isNaN(lt)){const sec=Math.max(0,(Date.now()-lt)/1000);r.textContent=sec<3600?Math.floor(sec/60)+'m':sec<86400?Math.floor(sec/3600)+'h':Math.floor(sec/86400)+'d'}
 }
 function apply(row,ok,S){
   ok=ok&&passes(S,row.dataset.side,+row.dataset.e);  // a listed row that drifts past a filter dims here and goes at the next redraw
@@ -410,7 +413,7 @@ function tidy(){
     if(s.some((r,i)=>r!==cur[i]))s.forEach(r=>d.appendChild(r));
     d.querySelector('.wc').textContent=cur.length;d.style.display=cur.length?'':'none';
     if(cur.length){const p=+s[0].dataset.p||0,k=+s[0].dataset.k||0;  // best row's whole-book line, same markup as a row's gray line
-      d.querySelector('.wb .pl').innerHTML=k>0?`<div class='ln c4'><span class='pc'>${(p/k*100).toFixed(1)}%</span><span>${usd(k)}</span><span>${usd(p)}</span></div>`:''}
+      d.querySelector('.wb .pl').innerHTML=k>0?bestLn(k,p):''}
   });
   const cn={};  // listed (not watching, not dimmed) rows per view: the strip's counts
   document.querySelectorAll('.vw').forEach(v=>{cn[v.dataset.v]=[...v.querySelectorAll('.rw[data-s]')].filter(r=>!r.closest('.wd')&&!r.classList.contains('dim')).length;v.classList.toggle('empty',!v.querySelector('.rw'))});

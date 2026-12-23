@@ -173,7 +173,7 @@ with sync_playwright() as p:
     check("one row missing from the relay: only that one is fetched directly", set(seen.get("gw", [])) == {"m2"} and "relay+direct" in pg.locator("#live").inner_text(), (seen.get("gw"), pg.locator("#live").inner_text())); ctx.close()
     ctx, pg, seen, errs = run(br, "books", token=""); check("no token: /rows never called", "books_auth" not in seen and len(seen.get("gw", [])) > 5); ctx.close()
     # --- the floor view: ?floor=10 shows $10/$20/$50 lines and lists a row when its book can pay $10; the choice is remembered ---
-    lines = lambda pg: [tuple(x) for x in pg.evaluate("()=>[...document.querySelectorAll('.rw[data-s]:not(.dim) .ln')].map(l=>[l.className.replace('ln ',''),l.lastElementChild.textContent])")]
+    lines = lambda pg: [tuple(x) for x in pg.evaluate("()=>[...document.querySelectorAll('.rw[data-s]:not(.dim) .ln')].map(l=>[l.className.replace('ln ',''),l.children[1].textContent])")]
     listed = lambda pg: pg.evaluate("()=>[...document.querySelectorAll('.rw[data-s]')].filter(r=>!r.closest('.wd')&&!r.classList.contains('dim')).map(r=>r.dataset.s).sort()")
     ctx, pg, seen, errs = run(br, "books"); l50, rows50 = lines(pg), listed(pg)
     check("floor 50 (default): the lines are $50 / $100 / $200", {w for c, w in l50 if c in ("c1", "c2", "c3")} <= {"$50", "$100", "$200"} and ("c1", "$50") in l50, l50[:6])
