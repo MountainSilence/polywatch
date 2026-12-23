@@ -60,13 +60,13 @@ p{padding:0 10px}
 .tg.no{background:#43161c;color:#fca5a5}
 h3{margin:0;height:18px;line-height:18px;padding:0 10px;background:#17233b;border-bottom:1px solid #26385a;font-size:10px;font-weight:700;letter-spacing:.04em;color:#8fb0dc}
 .b2{flex:none;display:flex;align-items:center;gap:10px;box-sizing:border-box;padding:3px 6px;border-radius:7px;background:#131a2a;font-weight:700}
-.pl{display:grid;grid-template-columns:36px 40px 34px 38px;column-gap:4px;row-gap:1px;align-items:center}
+.pl{display:grid;grid-template-columns:22px 40px 34px 31px;column-gap:4px;row-gap:1px;align-items:center}
 .ln{display:contents;font-size:12px;line-height:16px}
 .pl span{text-align:right;white-space:nowrap}
 .pl span.pc{font-weight:700;color:#a9b6ca!important}
 .pl>.ln:first-child span.pc{color:#fff!important}
 .pl>.ln:first-child span.pc.off{color:#facc15!important}  /* the return does not match the odds: same yellow as the open-interest warnings */
-.pl span.pod{grid-column:1;align-self:center;justify-self:center;font-size:17px;font-weight:700;color:#f1f5f9}  /* odds: one cell spanning the row's lines */
+.pl span.pod{grid-column:1;align-self:center;justify-self:center;font-size:13.5px;font-weight:600;color:#f1f5f9}  /* odds: one cell spanning the row's lines */
 .livestamp{font-size:10px;color:#64748b;white-space:nowrap}
 .livestamp.bad{color:#facc15}
 .pb{display:flex;gap:6px;padding:0 10px 8px}
@@ -95,7 +95,7 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .wd[open] .tt{display:none}
 .wd b{color:#cbd5e1;font-weight:600}
 .wd .wb{margin-left:auto;display:flex;align-items:center;gap:8px;padding-right:8px;color:#64748b}
-.wd .bl{font-size:10px;font-weight:600}
+.wd .wb .pl span.pod{justify-self:end;font-size:10px;color:#64748b}  /* "best:" sits in the odds column, right next to its figures */
 .wd .wb .pl>.ln:first-child span{color:#a9b6ca!important}  /* best: line, % / stake / win all one color */
 .wd .rw{border-left:2px dashed #334155;opacity:.7}
 .ln.c1 span{color:#bef264}.ln.c2 span{color:#22c55e}.ln.c3 span{color:#14b8a6}.ln.c4 span{color:#a9b6ca}.ln.c4{font-size:10px;line-height:13px}
@@ -215,9 +215,10 @@ function summarize(md,side,fee,tiers){
   return {o:open,p:p===null?null:rd(p),L,st};
 }
 const MISMATCH=3;
+const pct=(win,stake)=>Math.round(win/stake*100)+'%';  // returns are shown as whole numbers (sorting uses the exact cost)
 const ln=(c,st,wn,t,off)=>`<div class='ln ${c}'><span>${usd(st)}</span><span>${usd(wn)}</span><span class='pc${off?' off':''}'>${t}</span></div>`;
-// the drawer's "best:" line: a whole-book line with an empty odds cell, so its columns line up with the rows'
-const bestLn=(k,p)=>"<span class='pod'></span>"+ln('c4',k,p,(p/k*100).toFixed(1)+'%');
+// the drawer's "best:" line: a whole-book line with the label in the odds cell, so its columns line up with the rows'
+const bestLn=(k,p)=>"<span class='pod'>best:</span>"+ln('c4',k,p,pct(p,k));
 function paint(row,S){
   const pl=row.querySelector('.pl'),L=S&&S.L;
   if(!L){pl.innerHTML='';row.dataset.p='0';row.dataset.k='0';return false}
@@ -231,7 +232,7 @@ function paint(row,S){
   const side=row.dataset.side,odds=S.p==null?null:Math.round((side==='YES'?S.p:1-S.p)*100);
   const off=odds!==null&&pts.length&&Math.round(pts[0][0]/(pts[0][0]+pts[0][1])*100)-odds>=MISMATCH;
   let prev=null;  // each line's average return, written only when it differs from the line above (same rule as the Python render)
-  pl.innerHTML=pts.map(([st,wn,c],i)=>{const t=(wn/st*100).toFixed(1)+'%',h=ln(c,st,wn,t===prev?'':t,!i&&off);prev=t;return h}).join('')+(pts.length?`<span class='pod' style='grid-row:1/span ${pts.length}'>${odds===null?'\u2013':odds+'%'}</span>`:'');
+  pl.innerHTML=pts.map(([st,wn,c],i)=>{const t=pct(wn,st),h=ln(c,st,wn,t===prev?'':t,!i&&off);prev=t;return h}).join('')+(pts.length?`<span class='pod' style='grid-row:1/span ${pts.length}'>${odds===null?'\u2013':odds}</span>`:'');
   return !!wf&&L.p0>=MINPX-1e-9;
 }
 const $=id=>document.getElementById(id),wrap=document.querySelector('.wrap');
@@ -294,7 +295,7 @@ function jbuild(j){
         if(G.w.length){
           G.w.sort((a,b)=>b.p-a.p);const T=G.w[0].S&&G.w[0].S.L?G.w[0].S.L.T:null;  // nearest to qualifying first; the bar shows the best one's whole-book line
           const best=T&&T[0]>0?bestLn(T[0],T[1]):'';
-          out.push(`<details class='wd' data-d='${d}' data-m='${m}'><summary><span class='cv'></span><b class='wc'>${G.w.length}</b> watching<span class='tt'> \u00b7 books too thin</span><span class='wb'><span class='bl'>best:</span><div class='pl'>${best}</div></span></summary>${G.w.map(x=>jrow(x,nowS)).join('')}</details>`);
+          out.push(`<details class='wd' data-d='${d}' data-m='${m}'><summary><span class='cv'></span><b class='wc'>${G.w.length}</b> watching<span class='tt'> \u00b7 books too thin</span><span class='wb'><div class='pl'>${best}</div></span></summary>${G.w.map(x=>jrow(x,nowS)).join('')}</details>`);
         }
       }
     }
