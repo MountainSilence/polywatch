@@ -1,0 +1,7 @@
+{
+ "name": "filters-light-C-one-line-on",
+ "description": "Plain text grouped left; hidden count and Clear on the same line, filter on",
+ "css": ".pb button{flex:0 0 auto;border:0;border-radius:0;background:none!important;padding:5px 0;font-weight:500}.pb small{font-size:9px}.pb{gap:18px;padding:0 12px 4px;align-items:center}.pb button{color:#a9b6ca}.pb button.on{color:#bef264}#fhid{display:none}.xh{margin-left:auto;font-size:11.5px;color:#8290a8}.xh u{color:#93c5fd;text-decoration:none;margin-left:10px}",
+ "js": "(m)=>{document.querySelector('#flt-o').click();document.querySelector(\"#flsheet .c[data-f='80']\").click();const h=document.createElement('span');h.className='xh';h.innerHTML='1 hidden<u>Clear</u>';document.querySelector('.pb').append(h);}",
+ "height": 290
+}

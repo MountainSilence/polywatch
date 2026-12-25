@@ -1,0 +1,7 @@
+{
+ "name": "filters-light-A-underlined-on",
+ "description": "Text with dotted underline, like the old header floor button, spread across, filter on",
+ "css": ".pb button{flex:0 0 auto;border:0;border-radius:0;background:none!important;padding:5px 0;font-weight:500}.pb small{font-size:9px}.pb{justify-content:space-between;padding:0 12px 7px}.pb button{color:#93c5fd;padding:4px 0 1px;border-bottom:1px dotted #93c5fd!important}.pb button.on{color:#bef264;border-bottom-color:#bef264!important}.hl{padding-top:2px}",
+ "js": "(m)=>{document.querySelector('#flt-o').click();document.querySelector(\"#flsheet .c[data-f='80']\").click();}",
+ "height": 290
+}

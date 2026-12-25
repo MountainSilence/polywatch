@@ -69,14 +69,13 @@ h3{margin:0;height:18px;line-height:18px;padding:0 10px;background:#17233b;borde
 .pl span.pod{grid-column:1;align-self:center;justify-self:center;font-size:13.5px;font-weight:600;color:#f1f5f9}  /* odds: one cell spanning the row's lines */
 .livestamp{font-size:10px;color:#64748b;white-space:nowrap}
 .livestamp.bad{color:#facc15}
-.pb{display:flex;gap:6px;padding:0 10px 8px}
-.pb button{flex:1 1 auto;font:inherit;font-size:12px;font-weight:600;white-space:nowrap;border:1px solid #26385a;border-radius:15px;padding:6px 0;color:#a9b6ca;background:#121b2f;cursor:pointer;-webkit-tap-highlight-color:transparent}
-.pb button.on{color:#bef264;border-color:#5b7a35;background:#18241a}
-.pb button.op{border-color:#bef264}
+.pb{display:flex;align-items:center;gap:18px;padding:0 12px 4px}
+.pb button{font:inherit;font-size:12px;font-weight:500;white-space:nowrap;border:0;padding:5px 0;color:#a9b6ca;background:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.pb button.on{color:#bef264}
 .pb small{font-size:9px;opacity:.7}
-.hl{display:flex;justify-content:space-between;gap:10px;font-size:11.5px;color:#a9b6ca;padding:0 11px 8px}
+.hl{margin-left:auto;font-size:11.5px;color:#8290a8;white-space:nowrap}
 .hl[hidden]{display:none}
-.hl button{font:inherit;color:#93c5fd;background:none;border:0;padding:6px 0 6px 20px;margin:-6px 0;cursor:pointer}
+.hl button{font-size:11.5px;color:#93c5fd;padding-left:10px}
 .flsheet{background:#0f1626;border-top:1px solid #26385a;border-bottom:1px solid #26385a;padding:8px 10px 10px;margin-bottom:8px}
 .flsheet .t{font-size:10px;font-weight:700;letter-spacing:.06em;color:#64748b;margin:0 0 6px}
 .flsheet .r{display:flex;gap:6px}
@@ -419,7 +418,7 @@ function tidy(){
   const cn={};  // listed (not watching, not dimmed) rows per view: the strip's counts
   document.querySelectorAll('.vw').forEach(v=>{cn[v.dataset.v]=[...v.querySelectorAll('.rw[data-s]')].filter(r=>!r.closest('.wd')&&!r.classList.contains('dim')).length;v.classList.toggle('empty',!v.querySelector('.rw'))});
   for(const k in cn){const n=$('n-'+k);if(n)n.textContent=cn[k]}
-  const h=$('fhid');if(h){const [l,w]=HID[VIEW]||[0,0];h.hidden=!filtering();h.firstChild.textContent=(cn[VIEW]||0)+' shown \u00b7 '+l+' hidden by filters'+(w?' (+'+w+' watching)':'')}
+  const h=$('fhid');if(h){h.hidden=!filtering();h.firstChild.textContent=(HID[VIEW]||[0])[0]+' hidden'}
 }
 // ---- held positions (private): fetched from the token-protected relay with a bearer token kept only in this phone's localStorage ----
 const RELAY='__RELAY__',TK='pw_tok',HO='pw_held_open';
@@ -561,18 +560,18 @@ function stamp(){
   el.className='livestamp'+(fails>total*0.2?' bad':'');
 }
 // the pills above the rows: the floor and the two filters. Tapping one opens its choices under the pills, again closes them. A filter redraws the rows in place; the floor reloads the page in that view.
-{const bar=el('div');bar.id='fbar';const pb=el('div','pb'),hl=el('div','hl'),clr=el('button',null,'Clear'),fz=n=>n>=1000?(n/1000)+'K':''+n;let open='';
- hl.id='fhid';hl.hidden=true;hl.append(el('span'),clr);clr.type='button';bar.append(pb,hl);$('vs').after(bar);
- const pills=['e','o','f'].map(k=>{const b=el('button');b.type='button';b.id=k==='f'?'flb':'flt-'+k;b.dataset.k=k;pb.append(b);return b});
+{const bar=el('div');bar.id='fbar';const pb=el('div','pb'),hl=el('span','hl'),clr=el('button',null,'Clear'),fz=n=>n>=1000?(n/1000)+'K':''+n;let open='';
+ hl.id='fhid';hl.hidden=true;hl.append(el('span'),clr);clr.type='button';bar.append(pb);$('vs').after(bar);
+ const pills=['e','o','f'].map(k=>{const b=el('button');b.type='button';b.id=k==='f'?'flb':'flt-'+k;b.dataset.k=k;pb.append(b);return b});pb.append(hl);
  const show=()=>{
-  for(const b of pills){const k=b.dataset.k,on=k!=='f'&&FT[k]!==FDEF[k];b.innerHTML=(k==='f'?'$'+FL+' floor':FO[k].pill(FT[k]))+' <small>'+(k===open?'▴':'▾')+'</small>';b.classList.toggle('on',on);b.classList.toggle('op',k===open);b.setAttribute('aria-expanded',k===open)}
+  for(const b of pills){const k=b.dataset.k,on=k!=='f'&&FT[k]!==FDEF[k];b.innerHTML=(k==='f'?'$'+FL+' floor':FO[k].pill(FT[k]))+' <small>'+(k===open?'▴':'▾')+'</small>';b.classList.toggle('on',on);b.setAttribute('aria-expanded',k===open)}
   const old=$('flsheet');if(old)old.remove();if(!open)return;
   const d=el('div','flsheet'+(open==='f'?'':' s1'));d.id='flsheet';
   const c=(v,on,h)=>"<button type='button' class='c"+(on?" on":"")+"' data-f='"+v+"'><b>"+h+"</button>";
   d.innerHTML="<div class='t'>"+(open==='f'?'SHOW ROWS THAT CAN PAY AT LEAST':FO[open].t)+"</div><div class='r'>"+(open==='f'?FV.map(f=>c(f,f===FL,'$'+f+'</b><i>'+tiersFor(f).map(fz).join('·')+'</i>')):FO[open].v.map(v=>c(v,v===FT[open],FO[open].chip(v)+'</b>'))).join('')+"</div>";
   pb.after(d)};
  const set=o=>{Object.assign(FT,o);try{localStorage.setItem(TK2,JSON.stringify(FT))}catch(e){}open='';show();if(lastJ)render(lastJ,srcNote);else tidy()};
- pb.onclick=e=>{const b=e.target.closest('button');if(b){open=open===b.dataset.k?'':b.dataset.k;show()}};
+ pb.onclick=e=>{const b=e.target.closest('button');if(b&&b.dataset.k){open=open===b.dataset.k?'':b.dataset.k;show()}};
  clr.onclick=()=>set(FDEF);
  bar.addEventListener('click',e=>{const c=e.target.closest('.c');if(!c)return;const v=+c.dataset.f;
   if(open!=='f'){set({[open]:v});return}

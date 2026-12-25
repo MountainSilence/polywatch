@@ -1,0 +1,7 @@
+{
+ "name": "filters-light-B-plain-on",
+ "description": "Plain gray text and arrow, spread across, filter on",
+ "css": ".pb button{flex:0 0 auto;border:0;border-radius:0;background:none!important;padding:5px 0;font-weight:500}.pb small{font-size:9px}.pb{justify-content:space-between;padding:0 12px 4px}.pb button{color:#a9b6ca}.pb button.on{color:#bef264}",
+ "js": "(m)=>{document.querySelector('#flt-o').click();document.querySelector(\"#flsheet .c[data-f='80']\").click();}",
+ "height": 290
+}
