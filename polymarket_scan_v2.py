@@ -69,11 +69,11 @@ h3{margin:0;height:18px;line-height:18px;padding:0 10px;background:#17233b;borde
 .pl span.pod{grid-column:1;align-self:center;justify-self:center;font-size:13.5px;font-weight:600;color:#f1f5f9}  /* odds: one cell spanning the row's lines */
 .livestamp{font-size:10px;color:#64748b;white-space:nowrap}
 .livestamp.bad{color:#facc15}
-.pb{display:flex;align-items:center;gap:18px;padding:0 12px 4px}
+.pb{display:flex;align-items:center;justify-content:flex-end;gap:18px;padding:0 12px 4px}
 .pb button{font:inherit;font-size:12px;font-weight:500;white-space:nowrap;border:0;padding:5px 0;color:#a9b6ca;background:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .pb button.on{color:#bef264}
 .pb small{font-size:9px;opacity:.7}
-.hl{margin-left:auto;font-size:11.5px;color:#8290a8;white-space:nowrap}
+.hl{margin-right:auto;font-size:11.5px;color:#8290a8;white-space:nowrap}
 .hl[hidden]{display:none}
 .hl button{font-size:11.5px;color:#93c5fd;padding-left:10px}
 .flsheet{background:#0f1626;border-top:1px solid #26385a;border-bottom:1px solid #26385a;padding:8px 10px 10px;margin-bottom:8px}
@@ -562,7 +562,7 @@ function stamp(){
 // the pills above the rows: the floor and the two filters. Tapping one opens its choices under the pills, again closes them. A filter redraws the rows in place; the floor reloads the page in that view.
 {const bar=el('div');bar.id='fbar';const pb=el('div','pb'),hl=el('span','hl'),clr=el('button',null,'Clear'),fz=n=>n>=1000?(n/1000)+'K':''+n;let open='';
  hl.id='fhid';hl.hidden=true;hl.append(el('span'),clr);clr.type='button';bar.append(pb);$('vs').after(bar);
- const pills=['e','o','f'].map(k=>{const b=el('button');b.type='button';b.id=k==='f'?'flb':'flt-'+k;b.dataset.k=k;pb.append(b);return b});pb.append(hl);
+ const pills=['e','o','f'].map(k=>{const b=el('button');b.type='button';b.id=k==='f'?'flb':'flt-'+k;b.dataset.k=k;pb.append(b);return b});pb.prepend(hl);  // the filters sit at the right, in thumb reach; the hidden count and Clear at the left
  const show=()=>{
   for(const b of pills){const k=b.dataset.k,on=k!=='f'&&FT[k]!==FDEF[k];b.innerHTML=(k==='f'?'$'+FL+' floor':FO[k].pill(FT[k]))+' <small>'+(k===open?'▴':'▾')+'</small>';b.classList.toggle('on',on);b.setAttribute('aria-expanded',k===open)}
   const old=$('flsheet');if(old)old.remove();if(!open)return;

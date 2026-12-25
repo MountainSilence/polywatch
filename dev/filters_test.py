@@ -24,7 +24,9 @@ with sync_playwright() as p:
     s = S(); ALL = ["m1", "m2", "m3", "m4", "m5"]
     check("nothing filtered by default: all rows, gray pills, no hidden line", s["listed"] == ALL and s["watch"] == ["m6", "m8"] and not s["on"] and s["line"] is None, s)
     check("the pills say what applies", s["pills"] == ["7 days ▾", "75%+ odds ▾", "$50 floor ▾"], s["pills"])
+    check("the filters are right-justified with nothing filtered", pg.evaluate("()=>{const b=document.querySelector('.pb').getBoundingClientRect(),f=document.getElementById('flb').getBoundingClientRect(),h=document.getElementById('fhid').getBoundingClientRect();return [Math.round(b.right-f.right),h.width?Math.round(h.left-b.left):null]}") == [12, None])
     pick("o", 80); s = S()
+    check("the hidden count is at the left, the filters stay at the right", pg.evaluate("()=>{const b=document.querySelector('.pb').getBoundingClientRect(),f=document.getElementById('flb').getBoundingClientRect(),h=document.getElementById('fhid').getBoundingClientRect();return [Math.round(b.right-f.right),h.width?Math.round(h.left-b.left):null]}") == [12, 12])
     check("odds 80%+ hides m3 only (NO rows use the NO side's chance)", s["listed"] == ["m1", "m2", "m4", "m5"] and s["line"] == "1 hidden" and s["on"] == ["flt-o"], s)
     check("picking closes the choices and does not reload", pg.locator("#flsheet").count() == 0 and s["same"] == 1)
     pick("e", 2); s = S()
