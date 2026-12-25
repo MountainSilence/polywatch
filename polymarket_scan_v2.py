@@ -69,6 +69,13 @@ h3{margin:0;height:18px;line-height:18px;padding:0 10px;background:#17233b;borde
 .pl span.pod{grid-column:1;align-self:center;justify-self:center;font-size:13.5px;font-weight:600;color:#f1f5f9}  /* odds: one cell spanning the row's lines */
 .livestamp{font-size:10px;color:#64748b;white-space:nowrap}
 .livestamp.bad{color:#facc15}
+#ptr{height:0;overflow:hidden;display:flex;align-items:center;justify-content:center}
+#ptr.ease{transition:height .2s ease-out}
+#ptr svg{width:24px;height:24px;flex:none;transform:rotate(-90deg)}
+#ptr circle{fill:none;stroke-width:3;stroke:#2a3a55}
+#ptr circle+circle{stroke:#bef264;stroke-linecap:round;stroke-dasharray:56.5;stroke-dashoffset:56.5}
+#ptr.spin svg{animation:ptr .8s linear infinite}
+@keyframes ptr{from{transform:rotate(-90deg)}to{transform:rotate(270deg)}}
 .pb{display:flex;align-items:center;justify-content:flex-end;gap:18px;padding:0 12px 4px}
 .pb button{font:inherit;font-size:12px;font-weight:500;white-space:nowrap;border:0;padding:5px 0;color:#a9b6ca;background:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .pb button.on{color:#bef264}
@@ -580,6 +587,39 @@ function stamp(){
  show()}
 {const vs=$('vs');if(vs)vs.onclick=e=>{const b=e.target.closest('button');if(b)setView(b.dataset.v,true)};
  let v='main';try{v=localStorage.getItem(VK)||'main'}catch(e){}VIEW=v}
+// pull down to refresh, only in the iOS home-screen app: it has no refresh button and iOS gives web apps no pull gesture of their own (Safari has one, so there this stays off)
+if(navigator.standalone===true){
+  const box=el('div'),TH=56,HOLD=46;box.id='ptr';box.setAttribute('aria-hidden','true');
+  box.innerHTML="<svg viewBox='0 0 24 24'><circle cx='12' cy='12' r='9'/><circle cx='12' cy='12' r='9'/></svg>";document.querySelector('header').after(box);
+  const ring=box.querySelectorAll('circle')[1],wait=ms=>new Promise(r=>setTimeout(r,ms));
+  let from=null,h=0,on=false,running=false;  // from: where the finger went down (null = not a pull); on: this touch is a pull
+  const size=(v,ease)=>{h=v;box.classList.toggle('ease',!!ease);box.style.height=v+'px'};
+  const close=()=>{if(scrollY>0&&h){const d=h;size(0);scrollBy(0,-d)}else size(0,true)};
+  const fresh=async()=>{  // a new page version, then the list, then the live numbers
+    for(let i=0;drawing&&i<100;i++)await wait(100);
+    if(drawing){if(navigator.onLine!==false)typeof go==='function'?go():location.reload();return}  // an earlier refresh has hung for 10 s: start over
+    await refresh();
+    for(let i=0;busy&&i<100;i++)await wait(100);
+    await cycle();
+  };
+  document.addEventListener('touchstart',e=>{on=false;from=!running&&e.touches.length===1&&scrollY<=0?[e.touches[0].clientX,e.touches[0].clientY]:null},{passive:true});
+  document.addEventListener('touchmove',e=>{
+    if(!from)return;
+    if(e.touches.length>1){from=null;if(on)close();on=false;return}
+    const dx=e.touches[0].clientX-from[0],dy=e.touches[0].clientY-from[1];
+    if(!on){if(!dx&&!dy)return;if(dy<=Math.abs(dx)||scrollY>0){from=null;return}on=true}  // sideways or upwards: an ordinary scroll
+    if(e.cancelable)e.preventDefault();  // no page bounce on top of ours
+    size(Math.max(0,Math.min(80,dy*.5)));ring.style.strokeDashoffset=56.5*(1-Math.min(1,h/TH));
+  },{passive:false});
+  const end=async e=>{
+    if(!from||!on)return;from=null;on=false;
+    if(e.type==='touchcancel'||h<TH){close();return}
+    running=true;size(HOLD,true);ring.style.strokeDashoffset=42;box.classList.add('spin');
+    try{await Promise.race([Promise.all([fresh(),wait(500)]),wait(15000)])}catch(x){}  // at least half a second so it is seen, at most 15
+    box.classList.remove('spin');close();running=false;
+  };
+  document.addEventListener('touchend',end);document.addEventListener('touchcancel',end);
+}
 drawing=true;await draw();drawing=false;setView(VIEW);document.documentElement.classList.add('built');rewarm();
 setInterval(refresh,LIST);
 setInterval(stamp,1000);
