@@ -1,0 +1,7 @@
+{
+ "name": "view-toggle-B-switch-off",
+ "description": "Small switch, Short-cycle off",
+ "css": "#vs{display:none}.pb{padding-top:3px}#fhid{display:none}.vt{margin-right:auto!important;display:flex;align-items:center}.pb .vt small{font-size:11px;margin-left:4px;opacity:.75}.sw{width:24px;height:14px;border-radius:7px;background:#2a3a55;position:relative;margin-right:6px;flex:none}.sw:after{content:'';position:absolute;left:2px;top:2px;width:10px;height:10px;border-radius:50%;background:#a9b6ca}.on .sw{background:#5b7a35}.on .sw:after{left:12px;background:#bef264}",
+ "js": "(m)=>{const ON=false;document.querySelector('#flt-o').click();document.querySelector(\"#flsheet .c[data-f='80']\").click();const b=document.createElement('button');b.className='vt';b.innerHTML=ON?'<span class=sw></span>Short-cycle<small>1</small>':'<span class=sw></span>Short-cycle<small>1</small>';if(ON)b.classList.add('on');document.querySelector('.pb').prepend(b);}",
+ "height": 290
+}

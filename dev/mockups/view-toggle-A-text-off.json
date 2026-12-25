@@ -1,0 +1,7 @@
+{
+ "name": "view-toggle-A-text-off",
+ "description": "Plain text, lime when on, Short-cycle off",
+ "css": "#vs{display:none}.pb{padding-top:3px}#fhid{display:none}.vt{margin-right:auto!important;display:flex;align-items:center}.pb .vt small{font-size:11px;margin-left:4px;opacity:.75}",
+ "js": "(m)=>{const ON=false;document.querySelector('#flt-o').click();document.querySelector(\"#flsheet .c[data-f='80']\").click();const b=document.createElement('button');b.className='vt';b.innerHTML=ON?'Short-cycle<small>1</small>':'Short-cycle<small>1</small>';if(ON)b.classList.add('on');document.querySelector('.pb').prepend(b);}",
+ "height": 290
+}

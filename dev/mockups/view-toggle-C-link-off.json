@@ -1,0 +1,7 @@
+{
+ "name": "view-toggle-C-link-off",
+ "description": "A link in, a back link out, Short-cycle off",
+ "css": "#vs{display:none}.pb{padding-top:3px}#fhid{display:none}.vt{margin-right:auto!important;display:flex;align-items:center}.pb .vt small{font-size:11px;margin-left:4px;opacity:.75}.pb .vt.on{color:#93c5fd}.pb .vt{color:#8290a8}",
+ "js": "(m)=>{const ON=false;document.querySelector('#flt-o').click();document.querySelector(\"#flsheet .c[data-f='80']\").click();const b=document.createElement('button');b.className='vt';b.innerHTML=ON?'‹ Back to main':'Short-cycle<small>1</small><small>›</small>';if(ON)b.classList.add('on');document.querySelector('.pb').prepend(b);}",
+ "height": 290
+}

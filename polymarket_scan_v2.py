@@ -30,7 +30,7 @@ with open("sample.json", "w", encoding="utf-8") as f: json.dump([raw[x] for x in
 fmt_usd = lambda v: f"${v/1e6:.2f}M" if v >= 1e6 else (f"${v/1e3:.{0 if v >= 1e5 else 1}f}K" if v >= 1e3 else f"${v:,.0f}")
 clock = lambda d: d.strftime("%I:%M %p").lstrip("0")
 
-VIEWS = (("main", "Main", ""), ("short", "Short-cycle", "short"))  # key, button label, candidate class
+VIEWS = (("main", "Main", ""), ("short", "Short-cycle", "short"))  # key, name, candidate class
 css = """
 body{margin:0;background:#0b0f19;color:#f1f5f9;font-family:-apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums}
 .wrap{max-width:540px;margin:auto;padding-bottom:calc(140px + env(safe-area-inset-bottom))}
@@ -76,13 +76,11 @@ h3{margin:0;height:18px;line-height:18px;padding:0 10px;background:#17233b;borde
 #ptr circle+circle{stroke:#bef264;stroke-linecap:round;stroke-dasharray:56.5;stroke-dashoffset:56.5}
 #ptr.spin svg{animation:ptr .8s linear infinite}
 @keyframes ptr{from{transform:rotate(-90deg)}to{transform:rotate(270deg)}}
-.pb{display:flex;align-items:center;justify-content:flex-end;gap:18px;padding:0 12px 4px}
+.pb{display:flex;align-items:center;justify-content:flex-end;gap:18px;padding:3px 12px 4px}
 .pb button{font:inherit;font-size:12px;font-weight:500;white-space:nowrap;border:0;padding:5px 0;color:#a9b6ca;background:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .pb button.on{color:#bef264}
 .pb small{font-size:9px;opacity:.7}
-.hl{margin-right:auto;font-size:11.5px;color:#8290a8;white-space:nowrap}
-.hl[hidden]{display:none}
-.hl button{font-size:11.5px;color:#93c5fd;padding-left:10px}
+.pb .vt{margin-right:auto}
 .flsheet{background:#0f1626;border-top:1px solid #26385a;border-bottom:1px solid #26385a;padding:8px 10px 10px;margin-bottom:8px}
 .flsheet .t{font-size:10px;font-weight:700;letter-spacing:.06em;color:#64748b;margin:0 0 6px}
 .flsheet .r{display:flex;gap:6px}
@@ -148,12 +146,8 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .hv2 .ht .od{color:#8fb09c}
 .hv2 .ht .iv{color:#f2faf5;font-weight:700}
 .hv2 .ht .wn{color:#e2e8f0}
-.vs{display:flex;margin:6px 10px 8px;background:#121b2e;border:1px solid #26385a;border-radius:10px;padding:2px}
-.vs button{flex:1;font:inherit;font-size:12.5px;font-weight:600;color:#8290a8;background:none;border:0;border-radius:8px;padding:7px 0;cursor:pointer;-webkit-tap-highlight-color:transparent}
-.vs button small{font-weight:500;font-size:11px;color:#64748b;margin-left:3px}
-.vs button.on{background:#1c2b1a;color:#bef264;box-shadow:inset 0 0 0 1px #bef264}.vs button.on small{color:#a3b88a}
 .vw[hidden]{display:none}
-.jsrc:not(.built) .vs,.jsrc:not(.built) #fbar,.jsrc:not(.built) .vw{visibility:hidden}
+.jsrc:not(.built) #fbar,.jsrc:not(.built) .vw{visibility:hidden}
 .vw.empty:not([data-v=main])::before{content:'Nothing here right now.';display:block;padding:22px 10px;color:#64748b;font-size:13px}
 """
 RELAY_URL = os.environ.get("RELAY_URL", "https://polywatch-relay-production.up.railway.app")  # public address; the bearer token lives only on Rob's phone
@@ -184,7 +178,7 @@ function passes(S,side,end){  // an unknown number never hides a row
   if(FT.o!==FDEF.o&&S&&S.p!=null&&(side==='YES'?S.p:1-S.p)*100<FT.o-1e-6)return false;
   return true;
 }
-let lastJ=null;const HID={main:[0,0],short:[0,0]};  // the list last drawn; rows the filters hide per view: [would be listed, would be Watching]
+let lastJ=null;const HID={main:0,short:0};  // the list last drawn; how many rows the filters hide per view (only to word an empty view)
 const num=v=>{if(v&&typeof v==='object')v=v.value;v=parseFloat(v);return isNaN(v)?0:v};
 const pxv=v=>{const p=num(v);return p>0&&p<1?p:null};
 const cost=(p,f)=>p+f*p*(1-p);
@@ -242,13 +236,13 @@ function paint(row,S){
   return !!wf&&L.p0>=MINPX-1e-9;
 }
 const $=id=>document.getElementById(id),wrap=document.querySelector('.wrap');
-// views: Main / Short-cycle strip under the positions bar; one container shows at a time, the choice is saved on this device (kept across reloads)
+// views: the normal list (main) and Short-cycle, one container at a time; the toggle at the left of the filter line switches
 const VK='pw_view';let VIEW='main';
 function setView(v,save){
   if(![...document.querySelectorAll('.vw')].some(x=>x.dataset.v===v))v='main';
   VIEW=v;document.querySelectorAll('.vw').forEach(x=>{x.hidden=x.dataset.v!==v});
-  document.querySelectorAll('#vs button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
-  if(save)try{localStorage.setItem(VK,v)}catch(e){}
+  const t=$('vt');if(t){t.classList.toggle('on',v==='short');t.setAttribute('aria-pressed',v==='short')}
+  if(save)try{sessionStorage.setItem(VK,v)}catch(e){}
   tidy();
 }
 // ---- the page draws all its rows from rows.json ----
@@ -281,10 +275,10 @@ function jrow(x,nowS){
 const liveS=new Map(),lkey=(slug,side,fee)=>slug+'|'+side+'|'+fee;
 function jbuild(j){
   if(!j||!Array.isArray(j.rows))throw 0;
-  const nowS=Date.now()/1000,V={main:[],short:[]},SM=new Map();for(const k in HID)HID[k]=[0,0];
+  const nowS=Date.now()/1000,V={main:[],short:[]},SM=new Map();for(const k in HID)HID[k]=0;
   for(const r of j.rows){  // listed when its book can pay the floor, else Watching (near)
     const l=liveS.get(lkey(r.slug,r.side,r.fee)),S=(l&&Date.now()-l.at<90000?l.S:r.s)||null,wf=S&&S.L&&S.L.w[MIN],ok=!!(wf&&wf[1]>0);SM.set(r.slug,S);
-    const vk=V[r.cls]?r.cls:'main';if(!passes(S,r.side,r.end)){HID[vk][ok?0:1]++;continue}
+    const vk=V[r.cls]?r.cls:'main';if(!passes(S,r.side,r.end)){HID[vk]++;continue}
     V[vk].push({r,S,near:!ok,c:ok?wf[0]/wf[1]:(S&&S.L?cost(S.L.p0,r.fee):1),p:S&&S.L?S.L.T[1]:0});
   }
   for(const k in V){
@@ -305,7 +299,7 @@ function jbuild(j){
         }
       }
     }
-    if(k==='main'&&!out.length)out.push(HID.main[0]+HID.main[1]?'<p>No rows pass your filters.</p>':`<p>No markets matched $${MIN} of profit by ${Math.round(CAP*100)}c in 1-25% or 75-99% over __DAYS__ days.</p>`);
+    if(!out.length&&(HID[k]||k==='main'))out.push(HID[k]?'<p>No rows pass your filters.</p>':`<p>No markets matched $${MIN} of profit by ${Math.round(CAP*100)}c in 1-25% or 75-99% over __DAYS__ days.</p>`);
     document.querySelector(`.vw[data-v=${k}]`).innerHTML=out.join('');
   }
   document.querySelectorAll('.rw[data-s]').forEach(row=>{const S=SM.get(row.dataset.s),ok=paint(row,S);if(S){stats(row,S.st);apply(row,ok,S)}});  // lines, whole-book numbers and the sort key from the same summary the live refresh uses
@@ -422,10 +416,7 @@ function tidy(){
     if(cur.length){const p=+s[0].dataset.p||0,k=+s[0].dataset.k||0;  // best row's whole-book line, same markup as a row's gray line
       d.querySelector('.wb .pl').innerHTML=k>0?bestLn(k,p):''}
   });
-  const cn={};  // listed (not watching, not dimmed) rows per view: the strip's counts
-  document.querySelectorAll('.vw').forEach(v=>{cn[v.dataset.v]=[...v.querySelectorAll('.rw[data-s]')].filter(r=>!r.closest('.wd')&&!r.classList.contains('dim')).length;v.classList.toggle('empty',!v.querySelector('.rw'))});
-  for(const k in cn){const n=$('n-'+k);if(n)n.textContent=cn[k]}
-  const h=$('fhid');if(h){h.hidden=!filtering();h.firstChild.textContent=(HID[VIEW]||[0])[0]+' hidden'}
+  document.querySelectorAll('.vw').forEach(v=>{v.classList.toggle('empty',!v.querySelector('.rw,:scope>p'))});
 }
 // ---- held positions (private): fetched from the token-protected relay with a bearer token kept only in this phone's localStorage ----
 const RELAY='__RELAY__',TK='pw_tok',HO='pw_held_open';
@@ -567,9 +558,9 @@ function stamp(){
   el.className='livestamp'+(fails>total*0.2?' bad':'');
 }
 // the pills above the rows: the floor and the two filters. Tapping one opens its choices under the pills, again closes them. A filter redraws the rows in place; the floor reloads the page in that view.
-{const bar=el('div');bar.id='fbar';const pb=el('div','pb'),hl=el('span','hl'),clr=el('button',null,'Clear'),fz=n=>n>=1000?(n/1000)+'K':''+n;let open='';
- hl.id='fhid';hl.hidden=true;hl.append(el('span'),clr);clr.type='button';bar.append(pb);$('vs').after(bar);
- const pills=['e','o','f'].map(k=>{const b=el('button');b.type='button';b.id=k==='f'?'flb':'flt-'+k;b.dataset.k=k;pb.append(b);return b});pb.prepend(hl);  // the filters sit at the right, in thumb reach; the hidden count and Clear at the left
+{const bar=$('fbar');const pb=el('div','pb'),vt=el('button','vt','Short-cycle'),fz=n=>n>=1000?(n/1000)+'K':''+n;let open='';
+ vt.id='vt';vt.type='button';vt.onclick=()=>setView(VIEW==='short'?'main':'short',true);bar.append(pb);  // the Short-cycle toggle: lime while that view shows
+ const pills=['e','o','f'].map(k=>{const b=el('button');b.type='button';b.id=k==='f'?'flb':'flt-'+k;b.dataset.k=k;pb.append(b);return b});pb.prepend(vt);  // the filters sit at the right, in thumb reach; the toggle at the left
  const show=()=>{
   for(const b of pills){const k=b.dataset.k,on=k!=='f'&&FT[k]!==FDEF[k];b.innerHTML=(k==='f'?'$'+FL+' floor':FO[k].pill(FT[k]))+' <small>'+(k===open?'▴':'▾')+'</small>';b.classList.toggle('on',on);b.setAttribute('aria-expanded',k===open)}
   const old=$('flsheet');if(old)old.remove();if(!open)return;
@@ -579,14 +570,12 @@ function stamp(){
   pb.after(d)};
  const set=o=>{Object.assign(FT,o);try{localStorage.setItem(TK2,JSON.stringify(FT))}catch(e){}open='';show();if(lastJ)render(lastJ,srcNote);else tidy()};
  pb.onclick=e=>{const b=e.target.closest('button');if(b&&b.dataset.k){open=open===b.dataset.k?'':b.dataset.k;show()}};
- clr.onclick=()=>set(FDEF);
  bar.addEventListener('click',e=>{const c=e.target.closest('.c');if(!c)return;const v=+c.dataset.f;
   if(open!=='f'){set({[open]:v});return}
   try{localStorage.setItem(FK,String(v))}catch(x){}
   const q=new URLSearchParams(location.search);q.delete('floor');q.set('t',Date.now());location.replace(location.pathname+'?'+q)});
  show()}
-{const vs=$('vs');if(vs)vs.onclick=e=>{const b=e.target.closest('button');if(b)setView(b.dataset.v,true)};
- let v='main';try{v=localStorage.getItem(VK)||'main'}catch(e){}VIEW=v}
+try{if(sessionStorage.getItem(VK)==='short')VIEW='short'}catch(e){}  // kept across reloads, forgotten when the app is closed: it always opens on the normal list
 // pull down to refresh, only in the iOS home-screen app: it has no refresh button and iOS gives web apps no pull gesture of their own (Safari has one, so there this stays off)
 if(navigator.standalone===true){
   const box=el('div'),TH=56,HOLD=46;box.id='ptr';box.setAttribute('aria-hidden','true');
@@ -637,7 +626,7 @@ reload_js = ("<script>const go=()=>{const q=new URLSearchParams(location.search)
 page = (f"<!doctype html><html class='jsrc'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><link rel='apple-touch-icon' href='apple-touch-icon.png'><link rel='icon' type='image/png' sizes='32x32' href='favicon-32.png'><meta name='apple-mobile-web-app-title' content='Polywatch'><title>Polywatch</title><style>{css}</style></head><body><div class='wrap'>"
         f"<header><h1><svg viewBox='0 0 32 32' aria-hidden='true'><rect width='32' height='32' fill='#0f1626'/><circle cx='16' cy='16' r='10.2' fill='none' stroke='#2a3a55' stroke-width='3.2'/><circle cx='16' cy='16' r='10.2' fill='none' stroke='#bef264' stroke-width='3.2' stroke-linecap='round' stroke-dasharray='57.7 64.1' transform='rotate(-90 16 16)'/><path d='M18.8 12.9L13.2 19.1' stroke='#fff' stroke-width='1.4'/><circle cx='13.9' cy='13.9' r='1.1' fill='none' stroke='#fff' stroke-width='1.1'/><circle cx='18.1' cy='18.1' r='1.1' fill='none' stroke='#fff' stroke-width='1.1'/></svg>Polywatch</h1><span id='live' class='livestamp'></span></header><div id='held'></div>"
         # the view strip sits under the positions bar (and its list); one view shows at a time, each its own container so day bars, sub-bars and drawers never mix
-        f"<div class='vs' id='vs'>{''.join(f'<button type=button data-v={k}' + (' class=on' if k == 'main' else '') + f'>{lb}<small id=n-{k}>0</small></button>' for k, lb, _ in VIEWS)}</div>"
+        "<div id='fbar'></div>"
         f"{''.join(f'<div class=vw data-v={k}' + ('' if k == 'main' else ' hidden') + '></div>' for k, _, _ in VIEWS)}"
         + f"</div>{live_js}{reload_js}</body></html>")
 
