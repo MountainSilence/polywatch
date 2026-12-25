@@ -16,7 +16,7 @@ def load(br, books=BOOKS, https=False):
     pg.wait_for_function("document.getElementById('live').textContent.includes('ago')", timeout=15000); pg.wait_for_timeout(500)
     return ctx, pg, errs
 state = lambda pg: pg.evaluate("""()=>({vis:[...document.querySelectorAll('.vw')].filter(v=>!v.hidden).map(v=>v.dataset.v),
-  counts:Object.fromEntries([...document.querySelectorAll('.vw')].map(v=>[v.dataset.v,[...v.querySelectorAll('.rw[data-s]')].filter(r=>!r.closest('.wd')&&!r.classList.contains('dim')).length])),toggle:document.getElementById('vt').textContent,
+  counts:Object.fromEntries([...document.querySelectorAll('.vw')].map(v=>[v.dataset.v,[...v.querySelectorAll('.rw[data-s]')].filter(r=>!r.closest('.wd')&&!r.classList.contains('dim')).length])),toggle:[...document.querySelectorAll('#vt b')].map(b=>b.textContent),label:document.getElementById('vt').getAttribute('aria-label'),turn:Math.round(new DOMMatrix(getComputedStyle(document.querySelector('#vt .in')).transform).m22),
   on:document.getElementById('vt').classList.contains('on'),head:document.querySelector('h1').textContent,stamp:!!document.querySelector('.stamp'),
   slugs:[...document.querySelectorAll('.vw:not([hidden]) .rw[data-s]')].map(r=>r.dataset.s),bars:[...document.querySelectorAll('.vw:not([hidden]) h3')].map(h=>h.textContent)})""")
 with sync_playwright() as p:
@@ -24,11 +24,12 @@ with sync_playwright() as p:
     ctx, pg, errs = load(br)
     check("toggle comes after the positions area and before the rows", pg.evaluate("()=>{const h=document.getElementById('held'),v=document.getElementById('vt'),w=document.querySelector('.vw');return !!(h.compareDocumentPosition(v)&4)&&!!(v.compareDocumentPosition(w)&4)}"))
     s = state(pg); check("default view is Main, alone", s["vis"] == ["main"] and not s["on"], s)
-    check("no strip, the toggle has no number; rows: main 5, short 1", s["toggle"] == "Short-cycle" and s["counts"] == {"main": 5, "short": 1} and pg.locator("#vs").count() == 0, s)
+    check("no strip, the chip names the other view and has no number; rows: main 5, short 1", s["toggle"] == ["SHORT-CYCLE", "MAIN"] and s["turn"] == 1 and "short-cycle" in s["label"] and s["counts"] == {"main": 5, "short": 1} and pg.locator("#vs").count() == 0, s)
     check("header is just the logo and Polywatch (no count, no clock)", s["head"] == "Polywatch" and not s["stamp"], s["head"])
     check("main has no short rows and no sports markets", not set(s["slugs"]) & {"m9", "m10", "m11", "m14", "m15"}, s["slugs"])
     pg.click("#vt"); s = state(pg)
     check("Short-cycle view: its one row", s["vis"] == ["short"] and s["slugs"] == ["m11"], s)
+    pg.wait_for_timeout(600); s = state(pg); check("the chip has flipped to MAIN", s["turn"] == -1 and "main" in s["label"], s)
     check("short-cycle sub-bar is an end time countdown", len(s["bars"]) == 1 and re.search(r"\d+[mhd]$", s["bars"][0]), s["bars"])
     pg.click("#vt"); s = state(pg); check("back to Main", s["vis"] == ["main"], s)
     check("no page errors", not errs, errs); ctx.close()

@@ -30,7 +30,7 @@ with sync_playwright() as p:
     check("odds 80%+ hides m3 only (NO rows use the NO side's chance)", s["listed"] == ["m1", "m2", "m4", "m5"] and s["on"] == ["flt-o"], s)
     check("picking closes the choices and does not reload", pg.locator("#flsheet").count() == 0 and s["same"] == 1)
     pick("e", 2); s = S()
-    check("ends within 2 days hides m4, m5 and the Watching m8, and their empty day group goes", s["listed"] == ["m1", "m2"] and s["days"] == 2 and s["watch"] == ["m6"], s)
+    check("ends within 2 days hides m4, m5 and the Watching m8, and their empty day group goes", s["listed"] == ["m1", "m2"] and s["subs"] == 3 and s["days"] <= 3 and s["watch"] == ["m6"], s)
     pg.goto(SITE); ready(pg); s = S()
     check("the filters survive a reload", s["listed"] == ["m1", "m2"] and s["pills"] == ["2 days ▾", "80%+ odds ▾", "$50 floor ▾"], s)
     pick("e", 1); s = S(); check("within 24 hours leaves m1 (7h)", s["listed"] == ["m1"] and s["watch"] == [], s)

@@ -80,7 +80,13 @@ h3{margin:0;height:18px;line-height:18px;padding:0 10px;background:#17233b;borde
 .pb button{font:inherit;font-size:12px;font-weight:500;white-space:nowrap;border:0;padding:5px 0;color:#a9b6ca;background:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .pb button.on{color:#bef264}
 .pb small{font-size:9px;opacity:.7}
-.pb .vt{margin-right:auto}
+.pb .vt{margin-right:auto;width:104px}
+.vt .in{display:block;position:relative;height:22px;transform-style:preserve-3d;transform:perspective(260px) rotateX(0deg);transition:transform .45s cubic-bezier(.3,.9,.35,1.15)}
+.vt.on .in{transform:perspective(260px) rotateX(180deg)}
+.vt b{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:5px;border-radius:5px;font-size:10px;font-weight:800;letter-spacing:.5px;background:#2a3a55;color:#dbe4f0;backface-visibility:hidden;-webkit-backface-visibility:hidden}
+.vt b+b{background:#2b4418;color:#bef264;transform:rotateX(180deg)}
+.vt svg{width:11px;height:11px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+@media (prefers-reduced-motion:reduce){.vt .in{transition:none}}
 .flsheet{background:#0f1626;border-top:1px solid #26385a;border-bottom:1px solid #26385a;padding:8px 10px 10px;margin-bottom:8px}
 .flsheet .t{font-size:10px;font-weight:700;letter-spacing:.06em;color:#64748b;margin:0 0 6px}
 .flsheet .r{display:flex;gap:6px}
@@ -236,12 +242,12 @@ function paint(row,S){
   return !!wf&&L.p0>=MINPX-1e-9;
 }
 const $=id=>document.getElementById(id),wrap=document.querySelector('.wrap');
-// views: the normal list (main) and Short-cycle, one container at a time; the toggle at the left of the filter line switches
+// views: the normal list (main) and Short-cycle, one container at a time; the chip at the left of the filter line switches
 const VK='pw_view';let VIEW='main';
 function setView(v,save){
   if(![...document.querySelectorAll('.vw')].some(x=>x.dataset.v===v))v='main';
   VIEW=v;document.querySelectorAll('.vw').forEach(x=>{x.hidden=x.dataset.v!==v});
-  const t=$('vt');if(t){t.classList.toggle('on',v==='short');t.setAttribute('aria-pressed',v==='short')}
+  const t=$('vt');if(t){t.classList.toggle('on',v==='short');t.setAttribute('aria-label',v==='short'?'Switch to the main list':'Switch to short-cycle markets')}
   if(save)try{sessionStorage.setItem(VK,v)}catch(e){}
   tidy();
 }
@@ -558,8 +564,9 @@ function stamp(){
   el.className='livestamp'+(fails>total*0.2?' bad':'');
 }
 // the pills above the rows: the floor and the two filters. Tapping one opens its choices under the pills, again closes them. A filter redraws the rows in place; the floor reloads the page in that view.
-{const bar=$('fbar');const pb=el('div','pb'),vt=el('button','vt','Short-cycle'),fz=n=>n>=1000?(n/1000)+'K':''+n;let open='';
- vt.id='vt';vt.type='button';vt.onclick=()=>setView(VIEW==='short'?'main':'short',true);bar.append(pb);  // the Short-cycle toggle: lime while that view shows
+{const bar=$('fbar');const pb=el('div','pb'),vt=el('button','vt'),fz=n=>n>=1000?(n/1000)+'K':''+n;let open='';
+ vt.id='vt';vt.type='button';vt.onclick=()=>setView(VIEW==='short'?'main':'short',true);bar.append(pb);  // a two-sided chip that names the view a tap switches to, and flips over when tapped
+ {const sw="<svg viewBox='0 0 16 16'><path d='M11 1.5l3 3-3 3M14 4.5H3M5 8.5l-3 3 3 3M2 11.5h11'/></svg>";vt.innerHTML=`<span class='in' aria-hidden='true'><b>${sw}SHORT-CYCLE</b><b>${sw}MAIN</b></span>`}
  const pills=['e','o','f'].map(k=>{const b=el('button');b.type='button';b.id=k==='f'?'flb':'flt-'+k;b.dataset.k=k;pb.append(b);return b});pb.prepend(vt);  // the filters sit at the right, in thumb reach; the toggle at the left
  const show=()=>{
   for(const b of pills){const k=b.dataset.k,on=k!=='f'&&FT[k]!==FDEF[k];b.innerHTML=(k==='f'?'$'+FL+' floor':FO[k].pill(FT[k]))+' <small>'+(k===open?'▴':'▾')+'</small>';b.classList.toggle('on',on);b.setAttribute('aria-expanded',k===open)}
@@ -624,8 +631,8 @@ live_js = "<script>" + LIVE_JS.replace("__RELAY__", RELAY_URL).replace("__BASE__
 reload_js = ("<script>const go=()=>{const q=new URLSearchParams(location.search);q.set('t',Date.now());location.replace(location.pathname+'?'+q)};</script>"
              if ON_GITHUB else "")
 page = (f"<!doctype html><html class='jsrc'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><link rel='apple-touch-icon' href='apple-touch-icon.png'><link rel='icon' type='image/png' sizes='32x32' href='favicon-32.png'><meta name='apple-mobile-web-app-title' content='Polywatch'><title>Polywatch</title><style>{css}</style></head><body><div class='wrap'>"
-        f"<header><h1><svg viewBox='0 0 32 32' aria-hidden='true'><rect width='32' height='32' fill='#0f1626'/><circle cx='16' cy='16' r='10.2' fill='none' stroke='#2a3a55' stroke-width='3.2'/><circle cx='16' cy='16' r='10.2' fill='none' stroke='#bef264' stroke-width='3.2' stroke-linecap='round' stroke-dasharray='57.7 64.1' transform='rotate(-90 16 16)'/><path d='M18.8 12.9L13.2 19.1' stroke='#fff' stroke-width='1.4'/><circle cx='13.9' cy='13.9' r='1.1' fill='none' stroke='#fff' stroke-width='1.1'/><circle cx='18.1' cy='18.1' r='1.1' fill='none' stroke='#fff' stroke-width='1.1'/></svg>Polywatch</h1><span id='live' class='livestamp'></span></header><div id='held'></div>"
-        # the view strip sits under the positions bar (and its list); one view shows at a time, each its own container so day bars, sub-bars and drawers never mix
+        f"<header><h1><svg viewBox='0 0 32 32' aria-hidden='true'><rect width='32' height='32' fill='#0f1626'/><g transform='translate(16 16) scale(1.18) translate(-16 -16)'><circle cx='16' cy='16' r='10.2' fill='none' stroke='#2a3a55' stroke-width='3.2'/><circle cx='16' cy='16' r='10.2' fill='none' stroke='#bef264' stroke-width='3.2' stroke-linecap='round' stroke-dasharray='57.7 64.1' transform='rotate(-90 16 16)'/><path d='M18.8 12.9L13.2 19.1' stroke='#fff' stroke-width='1.4'/><circle cx='13.9' cy='13.9' r='1.1' fill='none' stroke='#fff' stroke-width='1.1'/><circle cx='18.1' cy='18.1' r='1.1' fill='none' stroke='#fff' stroke-width='1.1'/></g></svg>Polywatch</h1><span id='live' class='livestamp'></span></header><div id='held'></div>"
+        # the filter line (with the view chip) sits under the positions bar (and its list); one view shows at a time, each its own container so day bars, sub-bars and drawers never mix
         "<div id='fbar'></div>"
         f"{''.join(f'<div class=vw data-v={k}' + ('' if k == 'main' else ' hidden') + '></div>' for k, _, _ in VIEWS)}"
         + f"</div>{live_js}{reload_js}</body></html>")
