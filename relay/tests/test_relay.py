@@ -606,6 +606,7 @@ class SecondAccountTests(unittest.IsolatedAsyncioTestCase):
         await self.start(POLL_SECONDS="1000")
         await self.wait_for(TOKEN)
         await self.wait_for(self.RYAN)
+        self.client.app["booker"].cancel()                   # its first pass may still be running on a busy machine and would throw out the books set below
         self.state.positions = {"mine": {"side": "YES", "qty": 1, "cost": 1}}
         self.state.ryan.positions = {"hers": {"side": "NO", "qty": 2, "cost": 1}}
         self.state.cand = ["listed"]

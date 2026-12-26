@@ -1,7 +1,7 @@
 """Draws the home-screen icon (B: lime ring ~90% full with a % on navy; the ring is 87% of the width, Rob 2026-12-25). Run from the repo root: python3 dev/make_icons.py"""
 import math,sys
 from PIL import Image, ImageDraw
-K=1.36  # size of the whole drawing (1 = the first version, ring 64% of the width); the header logo in polymarket_scan_v2.py matches it
+K=1.36  # size of the whole drawing (1 = the first version, ring 64% of the width); the header logo in page.py matches it
 def icon(size, path):
     S=8; W=size*S; im=Image.new("RGB",(W,W),"#0f1626"); d=ImageDraw.Draw(im)
     c=W/2; r=W*0.32*K; w=int(W*0.10*K)

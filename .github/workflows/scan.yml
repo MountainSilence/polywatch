@@ -1,7 +1,7 @@
 name: scan
 on:
   push:
-    paths-ignore: ["relay/**"]  # the relay deploys itself (Railway); a push that only touches it needs no scan
+    paths-ignore: ["relay/**", "dev/**", "**.md"]  # nothing here is published: the relay deploys itself (Railway), the rest is tests and notes
   schedule:
     - cron: "3-58/5 * * * *"
   workflow_dispatch:
@@ -9,14 +9,28 @@ permissions:
   contents: read
 concurrency:
   group: scan
+  cancel-in-progress: ${{ github.event_name == 'push' }}  # a push does not wait for a running scan: that scan would publish the older page
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 6
+    outputs:
+      mode: ${{ steps.build.outputs.mode }}
     steps:
       - uses: actions/checkout@v6
-      - run: mkdir site && cp icons/* site/ && python3 polymarket_scan_v2.py
+      # A push that changed only page files publishes the new page with the row list that is already online, without a scan (seconds instead of over a minute); the deploy job then starts a scan.
+      # Anything else, or any doubt (no file list, the list online cannot be read), runs the scan.
+      - id: build
+        run: |
+          mkdir site && cp icons/* site/
+          mode=scan
+          if [ "$GITHUB_EVENT_NAME" = push ] && files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --jq '.files[].filename') && [ -n "$files" ] \
+             && ! grep -qvE '^(page\.(py|css|js)|icons/.*|dev/.*|relay/.*|.*\.md)$' <<< "$files" && python3 page.py; then mode=page
+          else python3 polymarket_scan_v2.py; fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
         env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
           TZ: America/Los_Angeles
           HTML_FILE: site/index.html
       - uses: actions/upload-pages-artifact@v5
@@ -27,9 +41,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
+      actions: write  # to start the scan after a page-only publish
       pages: write
       id-token: write
     environment:
       name: github-pages
     steps:
       - uses: actions/deploy-pages@v5
+      - name: Start a scan after a page-only publish
+        if: needs.build.outputs.mode == 'page'
+        run: gh workflow run scan.yml --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

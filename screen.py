@@ -460,6 +460,11 @@ def run(get_json=get_json, cfg=None):
     with cf.ThreadPoolExecutor(max_workers=16) as pool:
         results = [r for r in pool.map(check, shortlist) if r] if shortlist else []
 
-    mkts = {}
-    results, near, oi_of = finish(results, events, cfg, tally, rest_oi_source(get_json), started, candidates, drec, mkts=mkts)
+    mkts, rest = {}, rest_oi_source(get_json)
+    def oi_source(slugs):
+        # a sibling that was a candidate itself had its book fetched seconds ago (the book stage dropped it): take its open interest from that book instead of asking again
+        have = {x: raw[x]["book"].get("stats") or {} for x in slugs if "book" in raw.get(x, {})}
+        print(f"Sibling lookups: {len(slugs)} | already read: {len(have)}", flush=True)
+        return {**{x: (num(st.get("openInterest")), num(st.get("sharesTraded"))) for x, st in have.items()}, **rest([x for x in slugs if x not in have])}
+    results, near, oi_of = finish(results, events, cfg, tally, oi_source, started, candidates, drec, mkts=mkts)
     return SimpleNamespace(mkts=mkts, cfg=cfg, events=events, candidates=candidates, shortlist=shortlist, raw=raw, tally=tally, results=results, near=near, started=started)

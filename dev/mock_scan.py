@@ -77,10 +77,13 @@ if os.environ.get("MOCK_EXTRA"):
     EV.append(ev(37, "Closed Event", "Xi", .80, .82, h(45), 1000, 1000, evx={"closed": True}))
     EV.append(ev(38, "Wide Spread", "Omicron", .70, .90, h(46), 1000, 1000))
     EV.append(ev(39, "No Quotes", "Pi", .80, .82, h(47), 1000, 1000, mx={"bestBidQuote": amt(0), "bestAskQuote": amt(0)}))  # neither listing quote: dropped before any book is fetched (it would be a row if it had quotes)
+    OI.update({"m40": "3000", "m41": "2500"})
+    EV.append(merge(ev(40, "Sibling Already Read", "Rho", .82, .83, h(34), 4000, 3000), ev(41, "Sibling Already Read", "Sigma", .97, .99, h(34), 50000, 100)))  # m41 is dropped as "done" after its book was read: its open interest must come from that book, not from a second request
+ASKED = {}
 class R(io.BytesIO): headers={"Content-Encoding":"gzip"}
 def fake(req, timeout=0):
     u = req.full_url
-    if u.endswith("/book"): d = BOOKS[u.split("/")[-2]]
+    if u.endswith("/book"): ASKED[u.split("/")[-2]] = ASKED.get(u.split("/")[-2], 0) + 1; d = BOOKS[u.split("/")[-2]]
     else: d = {"events": EV if dict(up.parse_qsl(up.urlsplit(u).query)).get("offset") == "0" else []}
     return R(gzip.compress(json.dumps(d).encode()))
 ur.urlopen = fake; subprocess.run = lambda *a, **k: None
@@ -88,4 +91,5 @@ json.dump(BOOKS, open(os.path.join(OUT, "books.json"), "w"))
 json.dump(EV, open(os.path.join(OUT, "events.json"), "w"))  # the events the mock serves (relay/tests/test_rowlist.py feeds them to the relay's screener)
 os.chdir(OUT)
 runpy.run_path(os.path.join(ROOT, "polymarket_scan_v2.py"))
+if os.environ.get("MOCK_EXTRA"): print("books asked for more than once:", sorted(k for k, n in ASKED.items() if n > 1))
 print("wrote", os.path.join(OUT, "watchlist.html"))

@@ -204,7 +204,7 @@ class Memory(unittest.TestCase):
         self.assertFalse(set(s.memory) & row_slugs)
         self.assertTrue({r for r, _, _ in s.memory.values()} <= set(rowlist.HARD))
         sub = set(s.subscribe_set())
-        self.assertFalse(sub & set(s.memory))
+        self.assertTrue(sub & set(s.memory) <= s.need)       # a remembered market stays subscribed only as a row's sibling, for its open interest
         self.assertTrue(row_slugs <= sub)
 
     def test_a_remembered_market_is_not_checked_again_and_the_list_is_the_same(self):
