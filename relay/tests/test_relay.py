@@ -555,6 +555,79 @@ class PrivateProbeTests(unittest.IsolatedAsyncioTestCase):
             await client.close()
 
 
+class HeldTotalTests(unittest.IsolatedAsyncioTestCase):
+    """The whole-market open interest of held markets: the scan's total, a lone outcome's own, or the outcomes added up; never a partial sum."""
+    async def asyncSetUp(self):
+        self.asked, self.codes = [], {}
+        self.stats = {"a": ("100", "1000"), "b": ("300", "3000"), "solo": ("50", "500")}
+        async def book(request):
+            slug = request.match_info["slug"]
+            self.asked.append(slug)
+            if slug in self.codes:
+                return web.json_response({}, status=self.codes[slug])
+            oi, sh = self.stats[slug]
+            return web.json_response({"marketData": {"stats": {"openInterest": oi, "sharesTraded": sh}}})
+        async def events(request):
+            return web.json_response({"events": [{"slug": request.query["slug"], "endDate": "2026-12-28T05:00:00Z", "markets": [
+                {"slug": "a"}, {"slug": "b"}, {"slug": "gone", "closed": True}, {"slug": "hid", "hidden": True}, {"slug": "off", "active": False}]}]})
+        up = web.Application()
+        up.router.add_get("/gw/markets/{slug}/book", book)
+        up.router.add_get("/gw/events", events)
+        self.up = TestServer(up)
+        await self.up.start_server()
+        base = str(self.up.make_url("")).rstrip("/") + "/gw"
+        self.session = relay.ClientSession()
+        self.state = relay.State()
+        self.app = {"cfg": relay.Config({"GATEWAY_BASE": base, "REST_GAP_SECONDS": "0"}), "state": self.state, "session": self.session}
+        self.state.positions = {"a": {}}
+        self.state.event_of = {"a": "ev"}
+        self.state.event_sibs = {"ev": ["a", "b"]}
+
+    async def asyncTearDown(self):
+        await self.session.close()
+        await self.up.close()
+
+    async def test_the_event_record_gives_the_live_outcomes(self):
+        self.state.event_sibs = {}
+        await relay.resolve_event_ends(self.app, ["a"])
+        self.assertEqual(self.state.event_sibs, {"ev": ["a", "b"]})
+        self.assertIn("ev", self.state.event_end)
+
+    async def test_outcomes_are_added_up_and_cached(self):
+        self.assertIsNone(relay.held_market(self.state, "a"))
+        await relay.refresh_held_totals(self.app)
+        self.assertEqual(relay.held_market(self.state, "a"), [400.0, 10.0])
+        await relay.refresh_held_totals(self.app)
+        self.assertEqual(sorted(self.asked), ["a", "b"])
+
+    async def test_the_scans_total_wins_and_costs_no_request(self):
+        self.state.cand_mkts = {"ev": (9000.0, 4.0)}
+        await relay.refresh_held_totals(self.app)
+        self.assertEqual((relay.held_market(self.state, "a"), self.asked), ([9000.0, 4.0], []))
+
+    async def test_a_lone_outcome_uses_its_own_book(self):
+        self.state.event_sibs = {"ev": ["a"]}
+        self.state.books["a"] = (time.time(), '{"marketData":{"stats":{"openInterest":"200","sharesTraded":"500"}}}')
+        await relay.refresh_held_totals(self.app)
+        self.assertEqual((relay.held_market(self.state, "a"), self.asked), ([200.0, 2.5], []))
+
+    async def test_a_missing_outcome_means_unknown_and_a_429_resumes(self):
+        self.codes["b"] = 500
+        await relay.refresh_held_totals(self.app)
+        self.assertIsNone(relay.held_market(self.state, "a"))
+        self.codes["b"] = 429
+        await relay.refresh_held_totals(self.app)
+        self.assertGreater(self.state.rest_cool_until, time.monotonic())
+        n = len(self.asked)
+        await relay.refresh_held_totals(self.app)
+        self.assertEqual(len(self.asked), n)                 # cooling down: nothing asked
+        self.codes.clear()
+        self.state.rest_cool_until = 0.0
+        await relay.refresh_held_totals(self.app)
+        self.assertEqual(relay.held_market(self.state, "a"), [400.0, 10.0])
+        self.assertEqual(self.asked.count("a"), 1)           # what was read before the stop is kept
+
+
 class SecondAccountTests(unittest.IsolatedAsyncioTestCase):
     """Each account's token sees its own positions and held markets, never the other's."""
     RYAN, PUB = "r" * 30, "p" * 30

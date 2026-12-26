@@ -41,7 +41,8 @@ def payload(age=0, extra=False):
         base = int(time.mktime(time.localtime(now + 60 * 86400)[:3] + (12, 0, 0, 0, 0, -1)))
         P.update({"off-a": ("YES", 60, 50.0, "Alpha market", ""), "off-b": ("YES", 20, 8.0, "Beta market", ""), "off-c": ("YES", 400, 10.0, "Gamma market", "")})
         END.update({"off-a": base, "off-b": base, "off-c": base - 3600})  # a and b end at the same time: the one that wins less goes first (a wins $10 on $50 in, b wins $12 on $8 in); c ends an hour earlier but wins the most, and still goes first
-    return {"asOf": now - age, "balance": {"buyingPower": 1240.0, "currentBalance": 1300.0}, "positions": {k: dict({"side": s, "qty": q, "cost": c, "title": t, "outcome": o}, **({"value": VAL[k]} if k in VAL else {}), **({"end": END[k]} if k in END else {}), **({"event": EV[k]} if k in EV else {})) for k, (s, q, c, t, o) in P.items()}}
+    M = {"off-page": [412000.0, 38.2], "off-a": None, "off-b": [3100.0, 6.0]}  # whole-market open interest and turnover from the relay; None = no total yet; absent = an older relay
+    return {"asOf": now - age, "balance": {"buyingPower": 1240.0, "currentBalance": 1300.0}, "positions": {k: dict({"side": s, "qty": q, "cost": c, "title": t, "outcome": o}, **({"value": VAL[k]} if k in VAL else {}), **({"end": END[k]} if k in END else {}), **({"event": EV[k]} if k in EV else {}), **({"m": M[k]} if k in M else {})) for k, (s, q, c, t, o) in P.items()}}
 
 
 def run(br, mode, token=TOKEN, query="", https=False):
@@ -81,30 +82,31 @@ WIN = {"m4": 15.7, "m3": 20.0, "m2": 8.0, "off-page": 410.0, "off-a": 10.0, "off
 NAMES = {"Top Ne": "m4", "Oracle": "m3", "The Vo": "m2", "Fed ho": "off-page", "Alpha ": "off-a", "Beta m": "off-b", "Gamma ": "off-c"}
 OFF_END = {"off-page": int(time.time()) + 5400}  # relay end times of the off-page positions, as the fake relay sends them (the sort scenario adds two)
 def lab(e):
-    s = e - time.time(); return "ended" if s <= 0 else "<1m" if s < 60 else f"{int(s // 60)}m" if s < 3600 else f"{round(s / 3600)}h" if s < 48 * 3600 else f"{round(s / 86400)}d"
+    """A divider's right side: the clock time and time left, both of the group time (:59 snapped forward), rounded down like the rows' bars."""
+    g = (e // 60 + (1 if time.localtime(e).tm_min == 59 else 0)) * 60; t = time.localtime(g); m = int((g - time.time()) // 60)
+    span = "ended" if e <= time.time() else "<1m" if m < 1 else f"{m}m" if m < 60 else f"{m // 60}h" if m < 2880 else f"{m // 1440}d"
+    return f"{t.tm_hour % 12 or 12}:{t.tm_min:02d} {'AM' if t.tm_hour < 12 else 'PM'} \u00b7 {span}"
 def order_check(pg, what):
     """The held list is ordered by end time (to the minute, :59 snapped forward; soonest first), then least money to win; each name ends with its time left."""
-    rows = pg.evaluate("()=>[...document.querySelectorAll('.hv2 .hr')].map(r=>({name:r.querySelector('.nm').textContent,tl:(r.querySelector('.nm .tl')||{}).textContent||'',last:r.querySelector('.nm').lastElementChild===r.querySelector('.nm .tl'),tlr:r.querySelector('.nm .tl')?r.querySelector('.nm .tl').getBoundingClientRect().right:0,nmr:r.querySelector('.nm').getBoundingClientRect().right}))")
+    rows = pg.evaluate("()=>[...document.querySelectorAll('.hv2 .hr')].map(r=>({name:r.querySelector('.nm').textContent}))")
     page_e = pg.evaluate("()=>Object.fromEntries([...document.querySelectorAll('.rw[data-s]')].map(r=>[r.dataset.s,+r.dataset.e]))")
     got = [next(v for k, v in NAMES.items() if r["name"].startswith(k)) for r in rows]
     end = {k: page_e.get(k) or OFF_END.get(k) for k in got}
     gk = lambda e: e // 60 + (1 if time.localtime(e).tm_min == 59 else 0)
     want = sorted(got, key=lambda k: (gk(end[k]), WIN[k]))
     check(f"{what}: sorted by end time, then least money to win (risk is not a sort key)", got == want, (got, want))
-    check(f"{what}: time left matches the end time and is right-aligned at the end of the name column", all(r["last"] and r["tl"] == lab(end[k]) and abs(r["tlr"] - r["nmr"]) < 1.5 for r, k in zip(rows, got)), [(r["tl"], lab(end[k]), r["tlr"], r["nmr"]) for r, k in zip(rows, got)])
-    seq = pg.evaluate("()=>[...document.querySelectorAll('.hv2 > .hr, .hv2 > .dv')].map(r=>r.classList.contains('dv')?{dv:r.textContent,r:r.querySelector('span').getBoundingClientRect().right,line:getComputedStyle(r,'::before').left+'|'+getComputedStyle(r,'::before').right}:{name:r.querySelector('.nm').textContent})")
+    seq = pg.evaluate("()=>[...document.querySelectorAll('.hv2 > .hr, .hv2 > .dv')].map(r=>r.classList.contains('dv')?{dv:[...r.children].map(x=>x.textContent),l:r.firstChild.getBoundingClientRect().left,r:r.lastChild.getBoundingClientRect().right,h:r.offsetHeight,cols:new Set([...r.children].map(x=>getComputedStyle(x).color)).size}:{name:r.querySelector('.nm').textContent})")
     def day(e):
         t = time.localtime(e + (60 if time.localtime(e).tm_min == 59 else 0)); n = time.localtime()
         return "TODAY" if (t.tm_year, t.tm_yday) == (n.tm_year, n.tm_yday) else f"{time.strftime('%a %b', t).upper()} {t.tm_mday}"
     want_seq, prev = [], None
     for k in got:
-        d = day(end[k])
-        if d != prev: want_seq.append(d); prev = d
+        if gk(end[k]) != prev: want_seq.append([day(end[k]), lab(end[k])]); prev = gk(end[k])
         want_seq.append(k)
     got_seq = [x["dv"] if "dv" in x else next(v for k, v in NAMES.items() if x["name"].startswith(k)) for x in seq]
-    check(f"{what}: one day divider before each end day, labelled with that day", got_seq == want_seq, (got_seq, want_seq))
-    tls = [r["tlr"] for r in rows]
-    check(f"{what}: day label is right-aligned with the time left, the line runs the full width", all(abs(x["r"] - tls[0]) < 1.5 for x in seq if "dv" in x) and all(x["line"] == "10px|10px" for x in seq if "dv" in x), [(x.get("r"), x.get("line")) for x in seq if "dv" in x])
+    check(f"{what}: one bar before each end time: the day, then clock time and time left", got_seq == want_seq, (got_seq, want_seq))
+    dvs = [x for x in seq if "dv" in x]
+    check(f"{what}: bars run edge to edge with one text color and the old height", all(x["l"] == 10 and x["r"] == 420 and x["h"] == 18 and x["cols"] == 1 for x in dvs), dvs)
 
 ok = True
 def check(name, cond, extra=""):
@@ -122,6 +124,11 @@ with sync_playwright() as p:
     check("3 on-page rows get inline %", pg.locator(".rw .hp").count() == 3, pg.locator(".rw .hp").count())
     check("opposite-side row is orange (m3: held NO)", pg.evaluate("()=>{const r=document.querySelector('.rw[data-s=\"m3\"]'),h=r.querySelector('.hp');return h.classList.contains('opp')===(r.dataset.side!=='NO')}"))
     rows = pg.evaluate("()=>[...document.querySelectorAll('.hv2 .hr')].map(r=>({od:r.querySelector('.od span').textContent,dl:(r.querySelector('.dl')||{}).textContent||'',name:r.querySelector('.nm').textContent,glued:[...r.querySelectorAll('.nm .tg')].every(t=>t.parentElement.classList.contains('nw')),sh:r.querySelector('.sh').textContent}))")
+    hm = pg.evaluate("()=>[...document.querySelectorAll('.hv2 .hr')].map(r=>{const h=r.querySelector('.hm'),m=h&&h.firstChild;return [r.querySelector('.nm').textContent.slice(0,6),h&&h.textContent,m&&m.className]})")
+    hm = {NAMES[a]: (t, c) for a, t, c in hm}
+    onrow = pg.evaluate("()=>Object.fromEntries([...document.querySelectorAll('.rw[data-s]')].map(r=>[r.dataset.s,[...r.querySelectorAll('.oi .l > span:not(.hp)')].map(x=>x.textContent).join(' ')]))")
+    check("M on held positions: the row's own figure when it is on the page", all(hm[k][0] == onrow[k] for k in ("m4", "m3", "m2")), (hm, onrow))
+    check("M on held positions: the relay's figure off the page, cyan over $100K", hm["off-page"] == ("M:$412K (38x)", "good"), hm)
     check("4 list rows, off-page one included", len(rows) == 4 and any("Fed holds rates in January" in r["name"] for r in rows), rows)
     check("unknown odds shown as a dash", sum(r["od"] == "\u2013" for r in rows) == 1 and all(r["od"].endswith("%") or r["od"] == "\u2013" for r in rows), rows)
     hrefs = pg.evaluate("()=>Object.fromEntries([...document.querySelectorAll('.hv2 .hr')].map(r=>[r.querySelector('.nm').textContent.slice(0,6),[r.tagName,r.getAttribute('href'),r.target,r.rel]]))")

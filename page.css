@@ -15,7 +15,8 @@ p{padding:0 10px}
 .out{color:#b8c4d6}
 .oi{display:flex;flex-wrap:wrap;column-gap:10px;font-size:10.5px;font-weight:500;color:#8290a8;margin-top:2px}
 .oi span{white-space:nowrap}
-.oi .warn{color:#facc15}
+.oi .warn,.hm .warn{color:#facc15}  /* yellow: watch out */
+.oi .good,.hm .good{color:#22d3ee}  /* cyan: a potential good sign (market open interest over $100K) */
 .title>div{flex:1;min-width:0}
 .cat{font-size:9.5px;font-weight:600;letter-spacing:.04em;color:#8290a8;margin-left:2px;white-space:nowrap}
 .chip{display:inline-block;font-size:9px;font-weight:800;letter-spacing:.4px;padding:1px 5px;border-radius:4px;margin-left:5px;vertical-align:1px}
@@ -24,7 +25,7 @@ p{padding:0 10px}
 .tg{display:inline-block;font-size:9px;font-weight:800;letter-spacing:.4px;padding:1px 5px;border-radius:4px;margin-left:3px;vertical-align:1px}
 .tg.yes{background:#172b4d;color:#93c5fd}
 .tg.no{background:#43161c;color:#fca5a5}
-h3{margin:0;height:18px;line-height:18px;padding:0 10px;background:#17233b;border-bottom:1px solid #26385a;font-size:10px;font-weight:700;letter-spacing:.04em;color:#8fb0dc}
+h3{margin:0;height:18px;line-height:18px;padding:0 10px;background:#17233b;border-bottom:1px solid #26385a;font-size:10px;font-weight:700;letter-spacing:.04em;color:#8fb0dc;text-align:right}
 .b2{flex:none;display:flex;align-items:center;gap:10px;box-sizing:border-box;padding:3px 6px;border-radius:7px;background:#131a2a;font-weight:700}
 .pl{display:grid;grid-template-columns:22px 40px 34px 31px;column-gap:4px;row-gap:1px;align-items:center}
 .ln{display:contents;font-size:12px;line-height:16px}
@@ -103,10 +104,8 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .hv2 .nm{font-size:13.5px;line-height:17px;font-weight:600;overflow-wrap:anywhere}
 .hv2 .nm .tg{font-size:8px;padding:0 4px;margin-left:4px;vertical-align:1px}
 .hv2 .nw{white-space:nowrap}
-.hv2 .nm .tl{float:right;font-size:10px;font-weight:700;color:#8fb09c;margin:0 0 0 6px;line-height:17px}
-.hv2 .dv{position:relative;height:17px;background:#0a120e;border-bottom:1px solid #24402e}
-.hv2 .dv:before{content:'';position:absolute;left:10px;right:10px;top:8px;height:1px;background:#2f5a3f}
-.hv2 .dv span{position:relative;grid-column:1;justify-self:end;font-size:9px;font-weight:700;letter-spacing:.06em;color:#bef264;background:#0a120e;padding-left:7px;box-shadow:5px 0 0 #0a120e;line-height:17px}
+.hm{font-size:10.5px;line-height:14px;font-weight:500;color:#8fb09c;margin-top:1px}
+.hv2 .dv{display:flex;justify-content:space-between;height:17px;box-sizing:content-box;padding:0 10px;background:#2c4015;border-bottom:1px solid #3f5a1f;font-size:10px;font-weight:700;letter-spacing:.04em;line-height:17px;color:#d9f99d;white-space:nowrap}
 .hv2 .od{display:flex;flex-direction:column;align-items:flex-end;font-size:12px;font-weight:700;color:#f2faf5}
 .hv2 .od.lo{color:#f59e0b}
 .hv2 .dl{font-style:normal;font-size:10px;font-weight:700;line-height:11px;color:#8fb09c}

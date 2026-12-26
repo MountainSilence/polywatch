@@ -104,6 +104,7 @@ const jpad=n=>(n<10?'0':'')+n,jday=d=>d.getFullYear()+'-'+jpad(d.getMonth()+1)+'
 const jclock=d=>{const h=d.getHours();return (h%12||12)+':'+jpad(d.getMinutes())+' '+(h<12?'AM':'PM')};
 const jspan=m=>m<60?m+'m':m<2880?Math.floor(m/60)+'h':Math.floor(m/1440)+'d';
 const jmult=(t,cls)=>{const slow=t===null||Math.round(t)<10;return `<span class='${cls||''}${slow?' warn':''}'>(${t===null?'n/a':t<1?'<1x':Math.round(t)+'x'})</span>`};
+const mcls=m=>m>1e5?' good':m<5e3?' warn':'';  // market open interest: over $100K cyan (a potential good sign), under $5K yellow (watch out)
 function jsub(r,nowS){  // a group's sub-bar text: "5:29 PM \u00b7 30h"
   const g=new Date(r.grp*1000);
   return jclock(g)+' \u00b7 '+jspan(Math.max(0,Math.floor((r.grp-nowS)/60)));
@@ -118,7 +119,7 @@ function jrow(x,nowS){
   const t=oi?(st&&st.sh!=null?st.sh:0)/oi:null;
   const tail=r.out?`:<span class='out'> ${jesc(r.out)}</span>`:'';
   const chip=r.chip==='n'?"<span class='chip n'>NARROWS</span>":r.chip==='d'?"<span class='chip d'>BY DATE</span>":'';
-  const left=hasM?`<span class='mv${r.mo>1e5||r.mo<5e3?' warn':''}'>M:${usd(r.mo)}</span> ${jmult(r.mt==null?null:r.mt)}`:r.mu?`<span class='mq warn'>M:?</span>`:`<span class='ov${oi<5000?' warn':''}'>M:${usd(oi)}</span> ${jmult(t,'ot')}`;  // one outcome: its open interest IS the market's; mu: several outcomes and no total could be made
+  const left=hasM?`<span class='mv${mcls(r.mo)}'>M:${usd(r.mo)}</span> ${jmult(r.mt==null?null:r.mt)}`:r.mu?`<span class='mq warn'>M:?</span>`:`<span class='ov${mcls(oi)}'>M:${usd(oi)}</span> ${jmult(t,'ot')}`;  // one outcome: its open interest IS the market's; mu: several outcomes and no total could be made
   return `<div class='rw' data-s='${jesc(r.slug)}' data-side='${r.side}' data-f='${r.fee}'${x.near?' data-near=1':''} data-d='${jday(g)}' data-m='${Math.floor(r.grp/60)}' data-g='${jesc(jsub(r,nowS))}' data-c='${x.c.toFixed(6)}' data-p='0' data-k='0' data-e='${r.end}' data-oi='${oi0.toFixed(2)}' data-mi='${hasM?r.mo:''}'><div class='row'><a class='title' href='${jesc(eurl)}' target='_blank' rel='noopener noreferrer'><div><div>${jesc(r.title)}${tail} <span class='tg ${r.side.toLowerCase()}'>${r.side}</span> <span class='cat'>${jesc(r.cat)}</span>${chip}</div><div class='oi'><span class='l'>${left}</span></div></div></a><a class='pick' href='${jesc(ourl)}' target='_blank' rel='noopener noreferrer'><div class='b2'><div class=pl></div></div></a></div></div>`;
 }
 // the newest summary this page has seen per row, so a redraw never steps back to the list's older numbers
@@ -258,12 +259,12 @@ function stats(row,s){
   if(!s)return;
   const oi=s.oi,hasM=row.dataset.mi!=='';
   const ov=row.querySelector('.ov');
-  if(ov){ov.textContent='M:'+usd(oi);ov.classList.toggle('warn',oi<5000)}
+  if(ov){ov.textContent='M:'+usd(oi);ov.className='ov'+mcls(oi)}
   const ot=row.querySelector('.ot');
   if(ot&&s.sh!=null){const t=oi?s.sh/oi:null,slow=t===null||Math.round(t)<10;
     ot.textContent='('+(t===null?'n/a':t<1?'<1x':Math.round(t)+'x')+')';ot.classList.toggle('warn',slow)}
   const mv=row.querySelector('.mv');
-  if(mv&&hasM){const m=+row.dataset.mi+(oi-+row.dataset.oi);mv.textContent='M:'+usd(m);mv.classList.toggle('warn',m>100000||m<5000)}
+  if(mv&&hasM){const m=+row.dataset.mi+(oi-+row.dataset.oi);mv.textContent='M:'+usd(m);mv.className='mv'+mcls(m)}
 }
 // a row whose numbers did not change since it was last drawn is left alone; only the filter check runs again (it depends on the clock)
 function update(row,S){
@@ -341,18 +342,26 @@ async function pullOdds(){
   const L=pos?Object.entries(pos):[];let i=0;
   await Promise.all(Array.from({length:6},async()=>{while(i<L.length){const [s,p]=L[i++];await oddsOne(s,p.side)}}));
 }
-const left=e=>{const s=e-Date.now()/1000;return s<=0?'ended':s<60?'<1m':s<3600?Math.floor(s/60)+'m':s<48*3600?Math.round(s/3600)+'h':Math.round(s/86400)+'d'};  // time to the end, abbreviated: <1m, 42m, 5h, 3d
+const left=(e,grp)=>{const n=Date.now()/1000;return e<=n?'ended':grp-n<60?'<1m':jspan(Math.floor((grp-n)/60))};  // time to the end, counted to the group time and rounded down like the rows' time bars: <1m, 42m, 5h, 3d
+// a held market's whole-market open interest and turnover as [oi, turnover]: the same figure as its row when the list has it, else the relay's; null = several outcomes and no total yet; undefined = the relay does not send it
+function heldM(slug){
+  const r=lastJ&&lastJ.rows.find(x=>x.slug===slug),pm=pos&&pos[slug]&&pos[slug].m;
+  if(r&&!r.mu){const c=rr&&rr[slug],S=c&&c.s&&c.s.st?c.s:r.s,st=S&&S.st,m=mktNow(S,r.mo,r.s&&r.s.st?r.s.st.oi:0);
+    if(m!=null)return [m,r.mo!=null?(r.mt==null?null:r.mt):(st&&st.oi?(st.sh||0)/st.oi:null)]}
+  return Array.isArray(pm)?pm:r&&r.mu?null:pm;
+}
+const heldMEl=m=>{if(m===undefined)return '';const d=el('div','hm');d.innerHTML=m===null?"<span class='warn'>M:?</span>":`<span class='${mcls(m[0]).trim()}'>M:${usd(m[0])}</span> ${jmult(m[1]==null?null:m[1])}`;return d};
 const nameEl=p=>{
   const d=el('div','nm'),chip=el('span','tg '+p.side.toLowerCase(),p.side);
   const tail=t=>{const i=t.lastIndexOf(' '),w=el('span','nw');w.append(t.slice(i+1),chip);return [t.slice(0,i+1),w]};  // the chip stays glued to the last word
   if(p.outcome){d.append(p.title+': ');const o=el('span','out'),[a,w]=tail(p.outcome);o.append(a,w);d.append(o)}
   else{const [a,w]=tail(p.title);d.append(a,w)}
-  if(p.end)d.append(el('span','tl',left(p.end)));  // time left, floated to the right edge of the name column (last line, like the last-trade age below)
+  d.append(heldMEl(heldM(p.slug)));
   return d;
 };
 let heldSig='';
 // after a refresh: redraw the held list only when a number changed, or the time-left labels may have (every 15 s); a redraw of the rows calls heldRender itself
-function heldUpdate(){const s=JSON.stringify([hstate,bal,pos,odds,Math.floor(Date.now()/15000)]);if(s!==heldSig){heldSig=s;heldRender()}}
+function heldUpdate(){const s=JSON.stringify([hstate,bal,pos,odds,pos&&Object.keys(pos).map(heldM),Math.floor(Date.now()/15000)]);if(s!==heldSig){heldSig=s;heldRender()}}
 function heldRender(){
   document.querySelectorAll('.hp').forEach(x=>x.remove());
   const box=$('held');if(!box)return;
@@ -384,11 +393,10 @@ function heldRender(){
   const gk=p=>{if(!p.end)return Infinity;return Math.floor(p.end/60)+(new Date(p.end*1000).getMinutes()===59?1:0)};  // end time to the minute, :59 snapped forward a minute: the same "group time" the rows use
   L.sort((a,b)=>gk(a)-gk(b)||a.win-b.win||a.cost-b.cost);  // soonest end first; if the same time, the least money to win first; no end time last
   const DN=['SUN','MON','TUE','WED','THU','FRI','SAT'],MN=['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
-  const dk=p=>{if(!p.end)return 'none';const d=new Date((p.end+(new Date(p.end*1000).getMinutes()===59?60:0))*1000);return d.getFullYear()+'-'+d.getMonth()+'-'+d.getDate()};  // the day it ends (local), :59 snapped forward like the sort
   const dl=p=>{if(!p.end)return 'NO END TIME';const d=new Date((p.end+(new Date(p.end*1000).getMinutes()===59?60:0))*1000);return d.toDateString()===new Date().toDateString()?'TODAY':DN[d.getDay()]+' '+MN[d.getMonth()]+' '+d.getDate()};
   let pk=null;
   for(const p of L){
-    if(dk(p)!==pk){pk=dk(p);list.append(g('dv',el('span',null,dl(p))))}  // a day divider: the label sits under the time-left column, the line runs the full width
+    if(gk(p)!==pk){pk=gk(p);const d=el('div','dv'),t=pk*60;d.append(el('span',null,dl(p)));if(p.end)d.append(el('span',null,jclock(new Date(t*1000))+' \u00b7 '+left(p.end,t)));list.append(d)}  // a bar per end time: the day at the left, clock time and time left at the right; a day with several end times repeats
     const od=el('span','od'+(risk(p)?' lo':'')),ent=Math.round(p.cost/p.qty*100);
     od.append(el('span',null,p.odds===null?'\u2013':p.odds+'%'));
     if(p.odds!==null){const d=p.odds-ent;od.append(el('em','dl'+(d<-1?' dn':d>1?' up':''),(d>0?'+':d<0?'\u2212':'\u00b1')+Math.abs(d)+'%'))}

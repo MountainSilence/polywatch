@@ -206,6 +206,10 @@ class State(Account):
         self.ryan = Account("second account: ", "poller_ryan")
         self.event_of = {}           # held market slug -> its event slug (from the position's metadata)
         self.event_end = {}          # event slug -> (end epoch, fetched at monotonic): the event's own endDate is the real one; markets' are padded
+        self.event_sibs = {}         # event slug -> slugs of its live outcomes, from the same event record; absent when the record did not list them
+        self.sib_stats = {}          # slug -> (open interest, shares traded|None, monotonic time) of an outcome of a held event, for its market total
+        self.held_mkts = {}          # event slug -> (open interest, turnover|None, monotonic time): totals worked out here for held markets the scan has none for
+        self.held_log = None         # held-total counts, to log only on change
         self.event_miss = {}         # event slug -> monotonic time of the last failed lookup
         self.names = {}              # slug -> (title, outcome, end epoch|None), from the public market record; never changes, cached
         self.name_miss = {}          # slug -> monotonic time of a failed lookup (retried after NAME_RETRY_SECONDS)
@@ -425,20 +429,23 @@ async def lookup_name(cfg, session, slug):
 EVENT_TTL_SECONDS = 3600
 
 
-async def lookup_event_end(cfg, session, event_slug):
-    """Epoch seconds of the event's own endDate (GET {gateway}/events?slug=...), or None. A market's own endDate is padded
+async def lookup_event(cfg, session, event_slug):
+    """(end, siblings) from the event's public record (GET {gateway}/events?slug=...): epoch seconds of its own endDate, or None, and the
+    slugs of its live outcomes (the scan's rule), or None when the record lists no markets. A market's own endDate is padded
     about two weeks past the real end (Oscars: ceremony Mar 14, market record Mar 28); the event's is the real one."""
     async with session.get(f"{cfg.gateway_base}/events", params={"slug": event_slug},
                            headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"}) as r:
         if r.status != 200:
-            return None
+            return None, None
         d = await r.json(content_type=None)
     events = d if isinstance(d, list) else d.get("events") if isinstance(d, dict) else None
     for e in events or []:
         if isinstance(e, dict) and e.get("slug") == event_slug:
             dt = _parse_dt(e.get("endDate"))
-            return int(dt.timestamp()) if dt else None
-    return None
+            mk = [m for m in e.get("markets") or [] if isinstance(m, dict) and isinstance(m.get("slug"), str) and m["slug"]]
+            sibs = [m["slug"] for m in mk if not (m.get("closed") or m.get("hidden") or m.get("active") is False)]
+            return (int(dt.timestamp()) if dt else None), (sibs or None)
+    return None, None
 
 
 async def resolve_event_ends(app, slugs, acct=None):
@@ -453,11 +460,13 @@ async def resolve_event_ends(app, slugs, acct=None):
             break
         done += 1
         try:
-            end = await lookup_event_end(cfg, session, ev)
+            end, sibs = await lookup_event(cfg, session, ev)
         except asyncio.CancelledError:
             raise
         except Exception:
-            end = None
+            end, sibs = None, None
+        if sibs:
+            state.event_sibs[ev] = sibs
         if end:
             state.event_end[ev] = (end, now)
             state.event_miss.pop(ev, None)
@@ -979,6 +988,115 @@ async def book_loop(app):
         except Exception as e:
             log.warning("books pass failed: %s", type(e).__name__)
         await asyncio.sleep(backoff or max(0.05, cfg.book_seconds - (time.monotonic() - started)))
+
+
+# ---- market totals (M) of held markets: the scan's total when it has one, else added up here from the event's live outcomes ----
+
+HELD_MKT_SECONDS = 600     # a total worked out here is refreshed this often while someone looks at positions
+HELD_MKT_MAX_AGE = 3600    # and not shown any more after this long
+HELD_PASS_SECONDS = 5
+
+
+def _book_stats(md):
+    """(open interest, shares traded|None) of a book's stats, or None."""
+    st = md.get("stats") if isinstance(md, dict) else None
+    if not isinstance(st, dict) or st.get("openInterest") is None:
+        return None
+    try:
+        return float(_num(st["openInterest"])), None if st.get("sharesTraded") is None else float(_num(st["sharesTraded"]))
+    except (TypeError, ValueError):
+        return None
+
+
+def _held_stats(state, slug):
+    """Stats of a market from a book the relay already holds, or None."""
+    if slug in state.shadow_books and slug in state.subscribed:
+        return _book_stats(state.shadow_books[slug])
+    if slug in state.books:
+        try:
+            j = json.loads(state.books[slug][1])
+            return _book_stats(j.get("marketData", j))
+        except (ValueError, AttributeError):
+            pass
+    return None
+
+
+def held_market(state, slug):
+    """[open interest, turnover|None] of the whole market a held outcome belongs to, or None while it is not known (never the outcome's own figure in its place)."""
+    ev = state.event_of.get(slug)
+    known = state.cand_mkts.get(ev)
+    if known is None and state.event_sibs.get(ev) == [slug]:      # a lone outcome is its own market
+        s = _held_stats(state, slug)
+        known = s and (s[0], s[1] / s[0] if s[0] and s[1] is not None else None)
+    if known is None:
+        c = state.held_mkts.get(ev)
+        known = c if c and time.monotonic() - c[2] < HELD_MKT_MAX_AGE else None
+    return None if known is None else [round(known[0], 2), None if known[1] is None else round(known[1], 4)]
+
+
+async def refresh_held_totals(app):
+    """Add up the held markets that have no total from the scan. Books already held are used first; the rest are read over REST at the shared
+    pace, and a 429 stops the pass (what was read is kept, so the next pass goes on from there)."""
+    cfg, state, session = app["cfg"], app["state"], app["session"]
+    held = [x for a in (state, state.ryan) for x in a.positions]
+    evs = [e for e in dict.fromkeys(state.event_of.get(x) for x in held) if e]
+    for ev in evs:
+        sibs, old = state.event_sibs.get(ev), state.held_mkts.get(ev)
+        if ev in state.cand_mkts or not sibs or (len(sibs) == 1 and sibs[0] in held) or (old and time.monotonic() - old[2] < HELD_MKT_SECONDS):
+            continue
+        vals = []
+        for slug in sibs:
+            s = _held_stats(state, slug)
+            c = state.sib_stats.get(slug)
+            if s is None and c and time.monotonic() - c[2] < HELD_MKT_SECONDS:
+                s = c[:2]
+            if s is None:
+                if time.monotonic() < state.rest_cool_until:
+                    return
+                await _pace(state, cfg.rest_gap)
+                try:
+                    status, text = await fetch_book(cfg, session, slug)
+                    if status == 429:
+                        state.rest_cool_until = time.monotonic() + 30
+                        return
+                    j = json.loads(text) if text else {}
+                    s = _book_stats(j.get("marketData", j))
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    s = None
+                if s is None:
+                    break      # one outcome missing: no total (a partial sum would be wrong); tried again next pass
+                state.sib_stats[slug] = (s[0], s[1], time.monotonic())
+            vals.append(s)
+        if len(vals) == len(sibs):
+            oi = sum(v[0] for v in vals)
+            state.held_mkts[ev] = (oi, sum(v[1] for v in vals) / oi if oi and all(v[1] is not None for v in vals) else None, time.monotonic())
+    now = time.monotonic()
+    state.held_mkts = {k: v for k, v in state.held_mkts.items() if now - v[2] < HELD_MKT_MAX_AGE}
+    state.sib_stats = {k: v for k, v in state.sib_stats.items() if now - v[2] < HELD_MKT_SECONDS}
+    note = "held totals: markets=%d from_scan=%d unknown=%d" % (len(held), sum(1 for x in held if state.event_of.get(x) in state.cand_mkts), sum(1 for x in held if held_market(state, x) is None))
+    if note != state.held_log:
+        state.held_log = note
+        log.info(note)
+
+
+async def held_totals_loop(app):
+    cfg, state = app["cfg"], app["state"]
+    failures = 0
+    while True:
+        await asyncio.sleep(min(HELD_PASS_SECONDS * 2 ** failures, 300))
+        if not any(a.pos_demand_at is not None and time.monotonic() - a.pos_demand_at <= cfg.demand_seconds for a in (state, state.ryan)):
+            continue
+        try:
+            await refresh_held_totals(app)
+            waiting = [ev for ev in {state.event_of.get(x) for a in (state, state.ryan) for x in a.positions} if ev in state.event_sibs and ev not in state.cand_mkts and len(state.event_sibs[ev]) > 1 and ev not in state.held_mkts]
+            failures = min(failures + 1, 6) if waiting else 0      # an outcome that can't be read: ask less and less often
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            failures = min(failures + 1, 6)
+            log.warning("held totals failed: %s", type(e).__name__)
 
 
 # ---- shadow screening: the relay screens its own stream books with screen.py and compares the result with the scan's rows.json. Logs counts only; serves nothing yet.
@@ -1523,6 +1641,7 @@ async def positions(request):
         ev = state.event_of.get(k)
         if isinstance(ev, str) and ev:
             q["event"] = ev   # the event's slug (public): the page links a position to its market page with it
+        q["m"] = held_market(state, k)   # the whole market's open interest and turnover; null = not known (yet)
         held[k] = q
     return web.json_response({"asOf": int(acct.ok_epoch), "positions": held,
                               "balance": acct.balance if cash_fresh else None},
@@ -1542,6 +1661,7 @@ async def on_startup(app):
     app["state"].pos_wake = asyncio.Event()
     app["state"].pos_fresh = asyncio.Event()
     app["booker"] = asyncio.create_task(book_loop(app))
+    app["heldtotals"] = asyncio.create_task(held_totals_loop(app))
     app["key"] = None
     start_second_account(app)
     if not (cfg.key_id and cfg.secret):
@@ -1587,7 +1707,7 @@ def start_second_account(app):
 
 async def on_cleanup(app):
     await stop_stream(app)
-    for name in ("poller", "poller_ryan", "booker", "wsprobe", "privprobe", "shadow"):
+    for name in ("poller", "poller_ryan", "booker", "wsprobe", "privprobe", "shadow", "heldtotals"):
         task = app.get(name)
         if task:
             task.cancel()
