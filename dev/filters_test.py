@@ -11,7 +11,7 @@ def ready(pg):
     pg.wait_for_function("document.getElementById('live').textContent.includes('ago')", timeout=15000); pg.wait_for_timeout(300)
 STATE = """()=>{const v=document.querySelector('.vw:not([hidden])'),q=s=>[...v.querySelectorAll(s)];return {
   listed:q('.rw[data-s]').filter(r=>!r.closest('.wd')).map(r=>r.dataset.s).sort(),dim:q('.rw.dim').map(r=>r.dataset.s),watch:q('.wd .rw').map(r=>r.dataset.s).sort(),
-  days:q('h2').length,subs:q('h3').length,p:q(':scope>p').map(x=>x.textContent),
+  days:new Set(q('h3').map(x=>x.dataset.d)).size,subs:q('h3').length,p:q(':scope>p').map(x=>x.textContent),
   pills:[...document.querySelectorAll('.pb button[data-k]')].map(b=>b.textContent),on:[...document.querySelectorAll('.pb .on')].map(b=>b.id),
   main:q('.rw[data-s]').filter(r=>!r.closest('.wd')&&!r.classList.contains('dim')).length,same:window.__same||0,over:document.documentElement.scrollWidth-innerWidth}}"""
 with sync_playwright() as p:

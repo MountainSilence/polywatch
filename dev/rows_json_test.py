@@ -23,7 +23,7 @@ with sync_playwright() as p:
     got = pg.evaluate("()=>[...document.querySelectorAll('.rw[data-s]')].map(r=>[r.dataset.s,r.closest('.vw').dataset.v])")
     want = sorted((r["slug"], r.get("cls") or "main") for r in rows)
     check(f"all {len(rows)} rows are on the page once, each in its own view", sorted(map(tuple, got)) == want, (len(got), len(want)))
-    check("every row has a day bar and a sub-bar above it", pg.evaluate("""()=>[...document.querySelectorAll('.rw[data-s]')].every(r=>{const c=r.closest('.wd')||r;let e=c.previousElementSibling,h3=false,h2=false;while(e){if(e.tagName==='H3')h3=true;if(e.tagName==='H2'){h2=true;break}e=e.previousElementSibling}return h3&&h2})"""))
+    check("every row sits under the one bar of its end time: date left, time right", pg.evaluate("""()=>[...document.querySelectorAll('.rw[data-s]')].every(r=>{let e=r.closest('.wd')||r;while(e&&e.tagName!=='H3')e=e.previousElementSibling;return e&&e.dataset.m===r.dataset.m&&e.children.length===2&&/^(TODAY|TONIGHT|[A-Z]{3} [A-Z]{3} \\d+)$/.test(e.firstChild.textContent)&&/^\\d+:\\d\\d [AP]M \u00b7 \\d+[mhd]$/.test(e.lastChild.textContent)&&!document.querySelector('h2')})"""))
     counts = pg.evaluate("()=>Object.fromEntries([...document.querySelectorAll('.vw')].map(v=>[v.dataset.v,[...v.querySelectorAll('.rw[data-s]')].filter(r=>!r.closest('.wd')&&!r.classList.contains('dim')).length]))")
     check("strip counts add up to the listed rows", sum(counts.values()) == pg.evaluate("()=>[...document.querySelectorAll('.rw[data-s]')].filter(r=>!r.closest('.wd')&&!r.classList.contains('dim')).length"), counts)
     listed50 = pg.evaluate("()=>[...document.querySelectorAll('.rw[data-s]')].filter(r=>!r.closest('.wd')).length"); ctx.close()

@@ -81,10 +81,10 @@ import re, time
 WIN = {"m4": 15.7, "m3": 20.0, "m2": 8.0, "off-page": 410.0, "off-a": 10.0, "off-b": 12.0, "off-c": 390.0}  # contracts - cost: what each position wins
 NAMES = {"Top Ne": "m4", "Oracle": "m3", "The Vo": "m2", "Fed ho": "off-page", "Alpha ": "off-a", "Beta m": "off-b", "Gamma ": "off-c"}
 OFF_END = {"off-page": int(time.time()) + 5400}  # relay end times of the off-page positions, as the fake relay sends them (the sort scenario adds two)
-def lab(e):
+def lab(e, ago=0):
     """A divider's right side: the clock time and time left, both of the group time (:59 snapped forward), rounded down like the rows' bars."""
-    g = (e // 60 + (1 if time.localtime(e).tm_min == 59 else 0)) * 60; t = time.localtime(g); m = int((g - time.time()) // 60)
-    span = "ended" if e <= time.time() else "<1m" if m < 1 else f"{m}m" if m < 60 else f"{m // 60}h" if m < 2880 else f"{m // 1440}d"
+    now = time.time() - ago; g = (e // 60 + (1 if time.localtime(e).tm_min == 59 else 0)) * 60; t = time.localtime(g); m = int((g - now) // 60)
+    span = "ended" if e <= now else "<1m" if m < 1 else f"{m}m" if m < 60 else f"{m // 60}h" if m < 2880 else f"{m // 1440}d"
     return f"{t.tm_hour % 12 or 12}:{t.tm_min:02d} {'AM' if t.tm_hour < 12 else 'PM'} \u00b7 {span}"
 def order_check(pg, what):
     """The held list is ordered by end time (to the minute, :59 snapped forward; soonest first), then least money to win; each name ends with its time left."""
@@ -99,12 +99,14 @@ def order_check(pg, what):
     def day(e):
         t = time.localtime(e + (60 if time.localtime(e).tm_min == 59 else 0)); n = time.localtime()
         return "TODAY" if (t.tm_year, t.tm_yday) == (n.tm_year, n.tm_yday) else f"{time.strftime('%a %b', t).upper()} {t.tm_mday}"
-    want_seq, prev = [], None
-    for k in got:
-        if gk(end[k]) != prev: want_seq.append([day(end[k]), lab(end[k])]); prev = gk(end[k])
-        want_seq.append(k)
+    def seq_at(ago):
+        out, prev = [], None
+        for k in got:
+            if gk(end[k]) != prev: out.append([day(end[k]), lab(end[k], ago)]); prev = gk(end[k])
+            out.append(k)
+        return out
     got_seq = [x["dv"] if "dv" in x else next(v for k, v in NAMES.items() if x["name"].startswith(k)) for x in seq]
-    check(f"{what}: one bar before each end time: the day, then clock time and time left", got_seq == want_seq, (got_seq, want_seq))
+    check(f"{what}: one bar before each end time: the day, then clock time and time left", got_seq in (seq_at(0), seq_at(20)), (got_seq, seq_at(0)))  # the list is redrawn at least every 15 s, so a label may lag a minute that just turned
     dvs = [x for x in seq if "dv" in x]
     check(f"{what}: bars run edge to edge with one text color and the old height", all(x["l"] == 10 and x["r"] == 420 and x["h"] == 18 and x["cols"] == 1 for x in dvs), dvs)
 

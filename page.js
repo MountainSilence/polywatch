@@ -105,14 +105,15 @@ const jclock=d=>{const h=d.getHours();return (h%12||12)+':'+jpad(d.getMinutes())
 const jspan=m=>m<60?m+'m':m<2880?Math.floor(m/60)+'h':Math.floor(m/1440)+'d';
 const jmult=(t,cls)=>{const slow=t===null||Math.round(t)<10;return `<span class='${cls||''}${slow?' warn':''}'>(${t===null?'n/a':t<1?'<1x':Math.round(t)+'x'})</span>`};
 const mcls=m=>m>1e5?' good':m<5e3?' warn':'';  // market open interest: over $100K cyan (a potential good sign), under $5K yellow (watch out)
-function jsub(r,nowS){  // a group's sub-bar text: "5:29 PM \u00b7 30h"
+function jsub(r,nowS){  // the right side of a group's bar: "5:29 PM \u00b7 30h"
   const g=new Date(r.grp*1000);
   return jclock(g)+' \u00b7 '+jspan(Math.max(0,Math.floor((r.grp-nowS)/60)));
 }
-function jhead(first,d){  // a day bar: the date only; TODAY / TONIGHT (first group at 5 PM or later) for today
+function jhead(first,d){  // the left side: the date; TODAY / TONIGHT (first group at 5 PM or later) for today
   if(jday(new Date())===d)return first.getHours()>=17?'TONIGHT':'TODAY';
   return JDN[first.getDay()]+' '+JMN[first.getMonth()]+' '+first.getDate();
 }
+const jbar=(d,m,day,time)=>`<h3 data-d='${d}' data-m='${m}'><span>${day}</span><span>${jesc(time)}</span></h3>`;  // one bar per end time: the day at the left (repeated when a day has several), clock time and time left at the right
 function jrow(x,nowS){
   const r=x.r,S=x.S,st=S&&S.st,oi=st?st.oi:0,oi0=r.s&&r.s.st?r.s.st.oi:0,hasM=r.mo!=null,g=new Date(r.grp*1000);
   const eurl='https://polymarket.us/event/'+encodeURIComponent(r.event),ourl=eurl+'?marketSlug='+encodeURIComponent(r.slug);
@@ -138,10 +139,10 @@ function jbuild(j){
     const out=[];
     for(const d of Object.keys(days).sort()){
       const D=days[d],ms=Object.keys(D).map(Number).sort((a,b)=>a-b),all=ms.flatMap(m=>[...D[m].l,...D[m].w]);
-      out.push(`<h2 data-d='${d}'>${jhead(new Date(Math.min(...all.map(x=>x.r.grp))*1000),d)}</h2>`);
+      const day=jhead(new Date(Math.min(...all.map(x=>x.r.grp))*1000),d);
       for(const m of ms){
         const G=D[m],any=G.l[0]||G.w[0];
-        out.push(`<h3 data-d='${d}' data-m='${m}'>${jsub(any.r,nowS)}</h3>`);
+        out.push(jbar(d,m,day,jsub(any.r,nowS)));
         G.l.sort((a,b)=>a.c-b.c||a.r.end-b.r.end||b.p-a.p).forEach(x=>out.push(jrow(x,nowS)));  // best return first, as the scan sorts
         if(G.w.length){
           G.w.sort((a,b)=>b.p-a.p);const T=G.w[0].S&&G.w[0].S.L?G.w[0].S.L.T:null;  // nearest to qualifying first; the bar shows the best one's whole-book line
@@ -220,26 +221,17 @@ async function refresh(){
 }
 // a Watching row whose book refilled moves out of its group's drawer into the listed rows of the same group, in its live return order, with the lime edge
 function place(row){
-  const W=row.closest('.vw')||wrap,d=row.dataset.d,m=+row.dataset.m,c=+row.dataset.c,e=+row.dataset.e,top=()=>[...W.children].filter(x=>['H2','H3'].includes(x.tagName)||x.classList.contains('rw'));
-  const endDay=x=>!x||x.tagName==='H2',stop=x=>endDay(x)||x.classList.contains('wd');  // a group's rows end at the next sub-bar, its drawer or the next day
+  const W=row.closest('.vw')||wrap,d=row.dataset.d,m=+row.dataset.m,c=+row.dataset.c,e=+row.dataset.e,bars=[...W.children].filter(x=>x.tagName==='H3');
+  const stop=x=>!x||x.tagName==='H3'||x.classList.contains('wd');  // a group's rows end at the next bar or its drawer
   W.querySelectorAll(':scope>p').forEach(p=>p.remove());
-  let h=top().find(x=>x.tagName==='H2'&&x.dataset.d===d);
-  if(!h){
-    h=document.createElement('h2');h.dataset.d=d;h.textContent=d;
-    W.insertBefore(h,top().find(x=>x.tagName==='H2'&&x.dataset.d>d)||null);
-  }
-  let start=h;
-  if(row.dataset.g){  // a day with different end times: the row belongs under its own same-end-time sub-bar
-    let g=top().find(x=>x.tagName==='H3'&&x.dataset.d===d&&+x.dataset.m===m);
-    if(!g){
-      g=document.createElement('h3');g.dataset.d=d;g.dataset.m=m;g.textContent=row.dataset.g;
-      let nx=h.nextElementSibling;while(!endDay(nx)&&!(nx.tagName==='H3'&&+nx.dataset.m>m))nx=nx.nextElementSibling;
-      W.insertBefore(g,nx);
-    }
-    start=g;
+  let start=bars.find(x=>+x.dataset.m===m);
+  if(!start){  // no bar for this end time yet: add it in time order
+    const same=bars.find(x=>x.dataset.d===d),t=document.createElement('template');
+    t.innerHTML=jbar(d,m,same?same.firstChild.textContent:jhead(new Date(m*60000),d),row.dataset.g);start=t.content.firstChild;
+    W.insertBefore(start,bars.find(x=>+x.dataset.m>m)||null);
   }
   let nx=start.nextElementSibling;
-  while(!stop(nx)&&nx.tagName!=='H3'){
+  while(!stop(nx)){
     if(nx.classList.contains('rw')&&(+nx.dataset.c>c||(+nx.dataset.c===c&&+nx.dataset.e>e)))break;
     nx=nx.nextElementSibling;
   }
