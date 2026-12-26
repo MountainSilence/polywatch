@@ -48,6 +48,7 @@ class Screener:
         self.get_json, self.clock, self.ttl, self.book_wait = get_json, clock, ttl, book_wait
         self.events, self.cfg, self.candidates, self.raw, self.drop = [], None, [], {}, {}
         self.events_at = None            # clock() of the last successful events fetch
+        self.known = {}                  # event slug -> (open interest, turnover) published by the scan: used when a sibling's book is missing here
         self.memory = {}                 # slug -> (reason, clock() when seen, listing quote when seen)
         self.why = {}                    # last screen(): slug -> why it is not a row
         self.need = set()                # every sibling slug whose open interest the last screen() asked for (held while it is used, with or without its book yet)
@@ -164,7 +165,7 @@ class Screener:
             return out
 
         pre = [r["slug"] for r in results]
-        rows, near, _ = screen.finish(results, self.events, self.cfg, tally, oi_source, time.monotonic(), self.candidates, (), say=_quiet)
+        rows, near, _ = screen.finish(results, self.events, self.cfg, tally, oi_source, time.monotonic(), self.candidates, (), say=_quiet, known=self.known)
         self.need = need
         kept = {r["slug"] for r in rows + near}
         for sl in pre:
@@ -174,6 +175,7 @@ class Screener:
         stamp = now_dt.timestamp()
         doc = {"v": 1, "generated": int(stamp), "asof": stamp, "rows": [screen.row_json(m, self.raw) for m in rows + near]}
         c["m_unknown"] = sum(1 for r in rows + near if r["ev_n"] > 1 and r["ev_oi"] is None)  # rows kept only because a sibling lookup failed
+        c["m_scan"] = sum(1 for r in rows + near if r.get("m_known"))  # rows whose market total is the scan's
         c.update({"rows": len(rows), "watching": len(near), "siblings_pending": len(waiting), "remembered_total": len(self.memory)})
         self.last = dict(c)
         return {"doc": doc, "ready": not (c["pending"] or waiting), "counts": dict(c)}

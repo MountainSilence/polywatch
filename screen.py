@@ -343,7 +343,8 @@ def row_json(m, raw):
     keep = bool(out) and out.lower() not in ev.lower()
     fee = m.get("fee") or TAKER_FEE
     has_m = m["ev_n"] > 1 and m["ev_oi"] is not None
-    return {"slug": m["slug"], "event": m["eslug"], "title": ev, "out": out if out and keep else "",
+    unknown = {"mu": 1} if m["ev_n"] > 1 and m["ev_oi"] is None else {}  # M unknown: some outcome's open interest could not be read, so the outcome's own figure must not pass for the market's
+    return {**unknown, "slug": m["slug"], "event": m["eslug"], "title": ev, "out": out if out and keep else "",
             "side": m["side"], "fee": fee, "cls": m.get("cls") or "", "cat": m["tag"].upper(), "chip": m.get("kind") or "",
             "end": int(m["end_dt"].timestamp()), "grp": int(m["grp_dt"].timestamp()),
             "mo": m["ev_oi"] if has_m else None, "mt": m.get("ev_turn") if has_m else None,  # M: whole-market open interest and its turnover (only when the event has 2+ live outcomes)
@@ -382,8 +383,9 @@ def _diag_print(drec):
     for r in [r for r in drec if r["kept"] and (r["qstate"] == "none" or r["pred_done"])][:15]:
         print(f"DIAGQ   would-be loss | {r['cls']} | {r['ev']} | quotes={r['qstate']} pred_done={r['pred_done']} buy={r['pred_buy']} | book: {r['label']}", flush=True)
 
-def finish(results, events, cfg, tally, oi_source, started, candidates=(), drec=(), say=print):
-    """Everything after the book stage: order the rows, add the whole-market open interest (siblings from `oi_source`), apply the market floor, split off the Watching rows, print the log. Takes the rows `check_book` kept, so it does not care where the books came from. Returns (qualifying rows, Watching rows, open interest by slug). `say` prints the log (the relay passes a function that discards it)."""
+def finish(results, events, cfg, tally, oi_source, started, candidates=(), drec=(), say=print, known=None, mkts=None):
+    """Everything after the book stage: order the rows, add the whole-market open interest (siblings from `oi_source`), apply the market floor, split off the Watching rows, print the log. Takes the rows `check_book` kept, so it does not care where the books came from. Returns (qualifying rows, Watching rows, open interest by slug). `say` prints the log (the relay passes a function that discards it).
+    `known`: {event slug: (open interest, turnover)} from somewhere else (the relay passes the scan's), used only for a market whose own lookup is incomplete. `mkts`: a dict to fill with the totals found here, the markets the floor hides included."""
     # diagnostic: what the one-sided/empty drops look like
     _c = Counter(k for k, *_ in tally.onesided)
     _in_band = [x for x in tally.onesided if x[3] is not None and ((x[0] == "offers only" and 0.75 <= x[3] <= 0.99) or (x[0] == "bids only" and 0.01 <= x[3] <= 0.25))]  # the side we'd buy must be the side that exists
@@ -395,8 +397,14 @@ def finish(results, events, cfg, tally, oi_source, started, candidates=(), drec=
     order_results(results)
     say(f"Found {len(results)} markets within {cfg.days_ahead} days. Book drops: {dict(tally.book_drop)} | total {time.monotonic() - started:.0f}s", flush=True)
     oi_of = add_market_oi(results, events, oi_source)
+    for r in results:
+        if r["ev_n"] > 1 and r["ev_oi"] is None and r["eslug"] in (known or {}):
+            r["ev_oi"], r["ev_turn"] = known[r["eslug"]]
+            r["mkt_oi"], r["m_known"] = r["ev_oi"], True
+        elif mkts is not None and r["ev_n"] > 1 and r["ev_oi"] is not None:
+            mkts[r["eslug"]] = (r["ev_oi"], r["ev_turn"])
     n_before = len(results)
-    # keep a row when M is big enough, or when the sibling lookups failed and M is unknown
+    # keep a row when M is big enough, or when the sibling lookups failed and M is unknown (the page then shows "M:?")
     results = [r for r in results if r["mkt_oi"] >= MIN_MARKET_OI or (r["ev_n"] > 1 and r["ev_oi"] is None)]
     _nom = [r for r in results if not (r["ev_n"] > 1 and r["ev_oi"] is not None)]  # diagnostic: rows that show no M, and why
     say(f"No-M rows: {len(_nom)} of {len(results)} | single live outcome: {sum(1 for r in _nom if r['ev_n'] <= 1)} | lookup failed: {sum(1 for r in _nom if r['ev_n'] > 1)}", flush=True)
@@ -452,5 +460,6 @@ def run(get_json=get_json, cfg=None):
     with cf.ThreadPoolExecutor(max_workers=16) as pool:
         results = [r for r in pool.map(check, shortlist) if r] if shortlist else []
 
-    results, near, oi_of = finish(results, events, cfg, tally, rest_oi_source(get_json), started, candidates, drec)
-    return SimpleNamespace(cfg=cfg, events=events, candidates=candidates, shortlist=shortlist, raw=raw, tally=tally, results=results, near=near, started=started)
+    mkts = {}
+    results, near, oi_of = finish(results, events, cfg, tally, rest_oi_source(get_json), started, candidates, drec, mkts=mkts)
+    return SimpleNamespace(mkts=mkts, cfg=cfg, events=events, candidates=candidates, shortlist=shortlist, raw=raw, tally=tally, results=results, near=near, started=started)

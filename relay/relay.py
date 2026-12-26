@@ -213,6 +213,7 @@ class State(Account):
         self.cand_ends = {}          # slug -> epoch end time the scan published for each candidate (accurate; preferred over the market-record lookup)
         self.cand_ends = {}          # slug -> epoch end time the scan published for each candidate (accurate; beats a market-record lookup)
         self.cand_at = None          # monotonic time of the last successful candidate read
+        self.cand_mkts = {}          # event slug -> (open interest, turnover) of the whole market, from the scan: the screening's fallback when a sibling's book is missing
         self.cand_meta = {}          # slug -> (side, fee) the scan chose for each candidate: what the row summaries need to read a book
         self.screen_slugs = []       # slugs of the relay's own row list (the last complete pass): /rows serves these too, so a row only the relay's list has still gets live numbers
         self.screen_meta = {}        # slug -> (side, fee) from that list; read before the scan's meta
@@ -622,6 +623,10 @@ async def read_candidates(app):
         state.cand = [x for x in slugs if isinstance(x, str) and x][: cfg.books_max]
         ends = data.get("ends")
         state.cand_ends = {k: int(v) for k, v in ends.items() if isinstance(k, str) and isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0} if isinstance(ends, dict) else {}
+        mkts = data.get("mkts")
+        num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and x >= 0
+        state.cand_mkts = {k: (float(v[0]), None if v[1] is None else float(v[1])) for k, v in mkts.items()
+                           if isinstance(k, str) and isinstance(v, list) and len(v) == 2 and num(v[0]) and (v[1] is None or num(v[1]))} if isinstance(mkts, dict) else {}
         meta = data.get("meta")
         state.cand_meta = {k: (v[0], float(v[1])) for k, v in meta.items()
                            if isinstance(k, str) and isinstance(v, list) and len(v) == 2 and v[0] in ("YES", "NO")
@@ -1023,6 +1028,7 @@ async def shadow_loop(app):
                         continue
                 _shadow_sets(app)
             t0 = time.monotonic()
+            sc.known = state.cand_mkts
             out = await loop.run_in_executor(None, sc.screen, dict(state.shadow_books))
             _shadow_sets(app)
             state.shadow_doc = out["doc"]
@@ -1030,10 +1036,10 @@ async def shadow_loop(app):
                 state.rowlist_doc, state.rowlist_at = out["doc"], time.monotonic()
                 _adopt_screen_rows(app)
             c = out["counts"]
-            line = ("shadow screen: candidates=%d subscribe=%d keep=%d books=%d checked=%d remembered=%d pending=%d nobook=%d expired=%d rows=%d watching=%d siblings_pending=%d sib_ok=%d sib_nobook=%d sib_nooi=%d m_unknown=%d mem=%d retest_ttl=%d retest_quote=%d retest_row=%d retest_again=%d ready=%d"
+            line = ("shadow screen: candidates=%d subscribe=%d keep=%d books=%d checked=%d remembered=%d pending=%d nobook=%d expired=%d rows=%d watching=%d siblings_pending=%d sib_ok=%d sib_nobook=%d sib_nooi=%d m_unknown=%d m_scan=%d mem=%d retest_ttl=%d retest_quote=%d retest_row=%d retest_again=%d ready=%d"
                     % (len(sc.candidates), len(state.shadow_wanted), len(state.shadow_keep), len(state.shadow_books), c.get("checked", 0), c.get("remembered", 0),
                        c.get("pending", 0), c.get("nobook", 0), c.get("expired", 0), c.get("rows", 0), c.get("watching", 0), c.get("siblings_pending", 0),
-                       c.get("sib_ok", 0), c.get("sib_nobook", 0), c.get("sib_nooi", 0), c.get("m_unknown", 0),
+                       c.get("sib_ok", 0), c.get("sib_nobook", 0), c.get("sib_nooi", 0), c.get("m_unknown", 0), c.get("m_scan", 0),
                        c.get("remembered_total", 0), c.get("retest_ttl", 0), c.get("retest_quote", 0), c.get("retest_row", 0), c.get("retest_again", 0), int(out["ready"])))
             now = time.monotonic()
             key = (out["ready"], c.get("rows", 0), c.get("watching", 0), c.get("m_unknown", 0), c.get("retest_ttl", 0) + c.get("retest_quote", 0))   # a retest always gets its line

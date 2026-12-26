@@ -1,0 +1,7 @@
+{
+ "name": "filters-size-open",
+ "description": "Its choices open",
+ "css": ".pb{gap:16px}.pb .m i{font-style:normal;opacity:.7}",
+ "js": "(m)=>{const s=(id,t)=>{document.getElementById(id).innerHTML=t+' <small>▾</small>'};s('flt-e','7d');s('flt-o','75%+');s('flb','$50 floor');const b=document.getElementById('flt-o').cloneNode();b.id='flt-m';b.className='m';b.innerHTML='<i>M</i> $1K+ <small>▴</small>';document.getElementById('flb').before(b);const d=document.createElement('div');d.className='flsheet s1';d.innerHTML=\"<div class='t'>MARKET OPEN INTEREST AT LEAST</div><div class='r'>\"+['$1K+','$5K+','$25K+','$100K+'].map((x,i)=>\"<button class='c\"+(i==0?' on':'')+\"'><b>\"+x+\"</b></button>\").join('')+\"</div>\";document.querySelector('.pb').after(d);}",
+ "height": 290
+}

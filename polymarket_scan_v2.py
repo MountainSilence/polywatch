@@ -274,7 +274,7 @@ function jrow(x,nowS){
   const t=oi?(st&&st.sh!=null?st.sh:0)/oi:null;
   const tail=r.out?`:<span class='out'> ${jesc(r.out)}</span>`:'';
   const chip=r.chip==='n'?"<span class='chip n'>NARROWS</span>":r.chip==='d'?"<span class='chip d'>BY DATE</span>":'';
-  const left=hasM?`<span class='mv${r.mo>1e5||r.mo<5e3?' warn':''}'>M:${usd(r.mo)}</span> ${jmult(r.mt==null?null:r.mt)}`:`<span class='ov${oi<5000?' warn':''}'>M:${usd(oi)}</span> ${jmult(t,'ot')}`;  // one outcome: its open interest IS the market's
+  const left=hasM?`<span class='mv${r.mo>1e5||r.mo<5e3?' warn':''}'>M:${usd(r.mo)}</span> ${jmult(r.mt==null?null:r.mt)}`:r.mu?`<span class='mq warn'>M:?</span>`:`<span class='ov${oi<5000?' warn':''}'>M:${usd(oi)}</span> ${jmult(t,'ot')}`;  // one outcome: its open interest IS the market's; mu: several outcomes and no total could be made
   return `<div class='rw' data-s='${jesc(r.slug)}' data-side='${r.side}' data-f='${r.fee}'${x.near?' data-near=1':''} data-d='${jday(g)}' data-m='${Math.floor(r.grp/60)}' data-g='${jesc(jsub(r,nowS))}' data-c='${x.c.toFixed(6)}' data-p='0' data-k='0' data-e='${r.end}' data-oi='${oi0.toFixed(2)}' data-mi='${hasM?r.mo:''}'><div class='row'><a class='title' href='${jesc(eurl)}' target='_blank' rel='noopener noreferrer'><div><div>${jesc(r.title)}${tail} <span class='tg ${r.side.toLowerCase()}'>${r.side}</span> <span class='cat'>${jesc(r.cat)}</span>${chip}</div><div class='oi'><span class='l'>${left}</span></div></div></a><a class='pick' href='${jesc(ourl)}' target='_blank' rel='noopener noreferrer'><div class='b2'><div class=pl></div></div></a></div></div>`;
 }
 // the newest summary this page has seen per row, so a redraw never steps back to the list's older numbers
@@ -642,6 +642,7 @@ with open(os.path.join(os.path.dirname(os.path.abspath(HTML_FILE)), "version.txt
 # the relay reads this (public: slugs and end times only) to know which books to keep fresh: every row on the page, watching ones included
 with open(os.path.join(os.path.dirname(os.path.abspath(HTML_FILE)), "candidates.json"), "w", encoding="utf-8") as f:
     json.dump({"generated": int(time.time()), "slugs": [m["slug"] for m in results + near],
+               "mkts": {k: [round(oi, 2), None if t is None else round(t, 3)] for k, (oi, t) in S.mkts.items()},  # whole-market open interest and turnover by event, markets under the floor included: the relay uses them when it cannot total a market itself
                "ends": {m["slug"]: int(m["end_dt"].timestamp()) for m in results + near},  # ends: when each market ends (epoch s), the same time the rows carry as data-e
                "meta": {m["slug"]: [m["side"], m.get("fee") or TAKER_FEE] for m in results + near}}, f, separators=(",", ":"))  # meta: the side and fee each row uses, so the relay can read a book the way the page does
 # the row list (rows.json): everything about each row that does not change second to second, plus the book summary at scan time ("s", the same shape the relay's /rows serves). The page draws all its rows from it.

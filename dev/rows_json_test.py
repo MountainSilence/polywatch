@@ -33,5 +33,13 @@ with sync_playwright() as p:
     ctx, pg, errs = load(br, rows_status=404); pg.wait_for_function("document.getElementById('live').textContent.includes('rows.json')", timeout=5000)
     note = pg.evaluate("()=>document.getElementById('live').textContent"); msg = pg.evaluate("()=>document.querySelector('.vw[data-v=main]').textContent")
     check("rows.json missing: a message shows, the header says so, no page errors", "rows.json failed" in note and "Couldn't load" in msg and not errs, (note, msg, errs)); ctx.close()
+    # M unknown (a market with several outcomes and no total): "M:?", never the outcome's own figure, also after live books arrive
+    doc = json.load(open(ROWS)); doc["rows"][0].update(mu=1, mo=None, mt=None); slug = doc["rows"][0]["slug"]
+    books = json.load(open(os.path.join(os.path.dirname(ROWS), "books.json")))
+    ctx = br.new_context(viewport={"width": 430, "height": 900}, timezone_id="America/Los_Angeles"); pg = ctx.new_page(); route_site(pg)
+    pg.route("**/rows.json*", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(doc)))
+    pg.route("https://gateway.polymarket.us/**", lambda r: r.fulfill(status=200, content_type="application/json", headers={"access-control-allow-origin": "*"}, body=json.dumps(books[r.request.url.split("/")[-2]])))
+    pg.goto(SITE); pg.wait_for_function("document.getElementById('live').textContent.includes('ago')", timeout=15000); pg.wait_for_timeout(300)
+    m = pg.evaluate("s=>document.querySelector(`.rw[data-s='${s}'] .oi`).textContent.trim()", slug); check("a market with no known total shows M:?", m == "M:?", m); ctx.close()
     br.close()
 print("ALL PASS" if ok else "FAILED"); sys.exit(0 if ok else 1)

@@ -1,0 +1,7 @@
+{
+ "name": "filters-size-off",
+ "description": "Fourth filter at its default",
+ "css": ".pb{gap:16px}.pb .m i{font-style:normal;opacity:.7}",
+ "js": "(m)=>{const s=(id,t)=>{document.getElementById(id).innerHTML=t+' <small>▾</small>'};s('flt-e','7d');s('flt-o','75%+');s('flb','$50 floor');const b=document.getElementById('flt-o').cloneNode();b.id='flt-m';b.className='m';b.innerHTML='<i>M</i> $1K+ <small>▾</small>';document.getElementById('flb').before(b);}",
+ "height": 290
+}

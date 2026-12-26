@@ -130,6 +130,40 @@ class Readiness(unittest.TestCase):
         clock.t += 31
         self.assertTrue(s.screen(books, NOW)["ready"])
 
+    def _without_siblings(self, known):
+        """A relay that never got the books of the outcomes that are not candidates themselves."""
+        clock = Clock()
+        s = make(clock, book_wait=30.0)
+        s.known = known
+        s.subscribe_set()
+        books = stream_books()
+        for x in {m["slug"] for e in EVENTS for m in e.get("markets", [])} - {it["slug"] for it in s.candidates}:
+            books.pop(x, None)
+        s.screen(books, NOW)
+        clock.t += 31
+        return s.screen(books, NOW)
+
+    def test_a_missing_siblings_total_comes_from_the_scan_and_the_market_floor_holds(self):
+        # found live 2026-12-25: up to 100 of 145 rows had no market total here, slipped past the $1K floor and showed the outcome's own open interest as M
+        scan = {r["slug"]: r for r in SCAN_ROWS["rows"]}
+        leak = self._without_siblings({})
+        self.assertGreater(leak["counts"]["m_unknown"], sum(1 for r in scan.values() if r.get("mu")))
+        known = {k: tuple(v) for k, v in SCAN_CANDS["mkts"].items()}
+        out = self._without_siblings(known)
+        rows = {r["slug"]: r for r in out["doc"]["rows"]}
+        self.assertEqual(set(rows), set(scan))
+        self.assertGreater(out["counts"]["m_scan"], 0)
+        for k, r in rows.items():
+            self.assertEqual(r.get("mu"), scan[k].get("mu"))
+            self.assertAlmostEqual(r["mo"] or 0, scan[k]["mo"] or 0, places=1)
+
+    def test_a_scan_total_under_the_floor_hides_the_row_and_no_total_marks_it(self):
+        leak = self._without_siblings({})
+        r = next(r for r in leak["doc"]["rows"] if r.get("mu"))
+        self.assertIsNone(r["mo"])
+        out = self._without_siblings({r["event"]: (999.0, 3.0)})
+        self.assertNotIn(r["slug"], [x["slug"] for x in out["doc"]["rows"]])
+
     def test_siblings_that_have_books_stay_subscribed(self):
         # the first live run lost them: a sibling was kept only while its book was missing, so its book was dropped as soon as it arrived and the market's open interest was unknown again
         s = make(Clock())

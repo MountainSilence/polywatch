@@ -1,0 +1,7 @@
+{
+ "name": "filters-size-on",
+ "description": "$5K+ on",
+ "css": ".pb{gap:16px}.pb .m i{font-style:normal;opacity:.7}",
+ "js": "(m)=>{const s=(id,t)=>{document.getElementById(id).innerHTML=t+' <small>▾</small>'};s('flt-e','7d');s('flt-o','75%+');s('flb','$50 floor');const b=document.getElementById('flt-o').cloneNode();b.id='flt-m';b.className='m on';b.innerHTML='<i>M</i> $5K+ <small>▾</small>';document.getElementById('flb').before(b);const M=/M:\\$([\\d.]+)(K?)/;for(const r of document.querySelectorAll('.rw')){const m=M.exec(r.textContent);if(m&&+m[1]*(m[2]?1000:1)<5000)r.remove()}for(const v of document.querySelectorAll('.vw')){const k=[...v.children];for(let i=k.length-1;i>=0;i--){const e=k[i],n=e.nextElementSibling;if(e.tagName=='H3'&&(!n||/^H/.test(n.tagName)))e.remove();else if(e.tagName=='H2'&&(!n||n.tagName=='H2'))e.remove()}}}",
+ "height": 290
+}

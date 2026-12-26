@@ -699,7 +699,8 @@ class StreamBooksTests(unittest.IsolatedAsyncioTestCase):
 
         async def cand(request):
             return web.json_response({"slugs": self.cands, "ends": {"c1": 1797915600, "c2": "soon", "c3": -5},
-                                      "meta": {"c1": ["YES", 0.10], "c2": ["NO", 0.11], "c3": ["MAYBE", 0.1], "late": ["YES", 5], "zz": "junk"}})
+                                      "meta": {"c1": ["YES", 0.10], "c2": ["NO", 0.11], "c3": ["MAYBE", 0.1], "late": ["YES", 5], "zz": "junk"},
+                                      "mkts": {"ev": [1234.5, 7.25], "flat": [10, None], "neg": [-1, 2], "bad": "junk", "short": [5]}})
 
         up.router.add_get("/v1/ws/markets", ws_markets)
         up.router.add_get("/gw/markets/{slug}/book", rest_book)
@@ -903,6 +904,7 @@ class StreamBooksTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(c1["st"]["oi"], 9.0)
         self.assertNotIn("late", self.state.cand_meta)               # fee out of range
         self.assertNotIn("zz", self.state.cand_meta)
+        self.assertEqual(self.state.cand_mkts, {"ev": (1234.5, 7.25), "flat": (10.0, None)})   # the scan's market totals; unusable entries are dropped
 
     async def test_rows_follow_the_stream_and_deep_books_pay_each_tier(self):
         await self.start()
@@ -1200,8 +1202,12 @@ class ShadowLoopTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("shadow compare", text)                  # (the fake rows url answers with something that is not a row list: counted, not fatal)
             self.assertIsNotNone(self.state.shadow_doc)
             self.assertTrue(self.state.screener.candidates)
-            subscribed = {s for sub in self.subs for s in sub["marketSlugs"]}
-            self.assertTrue({it["slug"] for it in self.state.screener.candidates} & subscribed)
+            cands = {it["slug"] for it in self.state.screener.candidates}
+            for _ in range(100):                                   # the subscribe message goes out a moment after the first pass
+                if cands & {s for sub in self.subs for s in sub["marketSlugs"]}:
+                    break
+                await asyncio.sleep(0.05)
+            self.assertTrue(cands & {s for sub in self.subs for s in sub["marketSlugs"]})
 
 
 class RowlistEndpointTests(unittest.IsolatedAsyncioTestCase):
