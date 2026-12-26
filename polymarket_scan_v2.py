@@ -76,7 +76,8 @@ h3{margin:0;height:18px;line-height:18px;padding:0 10px;background:#17233b;borde
 #ptr circle+circle{stroke:#bef264;stroke-linecap:round;stroke-dasharray:56.5;stroke-dashoffset:56.5}
 #ptr.spin svg{animation:ptr .8s linear infinite}
 @keyframes ptr{from{transform:rotate(-90deg)}to{transform:rotate(270deg)}}
-.pb{display:flex;align-items:center;justify-content:flex-end;gap:18px;padding:3px 12px 4px}
+.pb{display:flex;align-items:center;justify-content:flex-end;gap:16px;padding:3px 12px 4px}
+.pb button i{font-style:normal;opacity:.7}
 .pb button{font:inherit;font-size:12px;font-weight:500;white-space:nowrap;border:0;padding:5px 0;color:#a9b6ca;background:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .pb button.on{color:#bef264}
 .pb small{font-size:9px;opacity:.7}
@@ -86,6 +87,8 @@ h3{margin:0;height:18px;line-height:18px;padding:0 10px;background:#17233b;borde
 .vt b{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:5px;border-radius:5px;font-size:10px;font-weight:800;letter-spacing:.5px;background:#141d2f;color:#7f8da6;backface-visibility:hidden;-webkit-backface-visibility:hidden}
 .vt b+b{background:#2b4418;color:#bef264;transform:rotateX(180deg)}
 .vt svg{width:11px;height:11px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+@media (max-width:401px){.pb{gap:10px}.pb .vt{width:98px}}  /* four filters and the chip on a narrower phone */
+@media (max-width:374px){.pb{gap:8px;padding:3px 8px 4px}.pb .vt{width:92px}.vt b{letter-spacing:.2px;gap:3px}}
 @media (prefers-reduced-motion:reduce){.vt .in{transition:none}}
 .flsheet{background:#0f1626;border-top:1px solid #26385a;border-bottom:1px solid #26385a;padding:8px 10px 10px;margin-bottom:8px}
 .flsheet .t{font-size:10px;font-weight:700;letter-spacing:.06em;color:#64748b;margin:0 0 6px}
@@ -172,14 +175,18 @@ try{const q=new URLSearchParams(location.search).get('floor'),n=snap(q);if(n){FL
 const WINS=tiersFor(FL)||__WINS__,MIN=WINS[0];
 let every=SLOW;
 // Filters (the pills above the rows): each phone's own, saved here; they only narrow what the list already holds. Off = FDEF.
-// odds = the chance of the side we'd buy (the row's own probability, as the scan judges it); ends = the row's end time from now, in days.
-const TK2='pw_filters',FDEF={o:75,e:7},FO={
-  o:{v:[75,80,85,90,95],t:'ODDS AT LEAST',pill:x=>x+'%+ odds',chip:x=>x+'%+'},
-  e:{v:[1,2,3,5,7],t:'ENDS WITHIN',pill:x=>x===1?'24 hours':x+' days',chip:x=>x===1?'24h':x+'d'}};
+// odds = the chance of the side we'd buy (the row's own probability, as the scan judges it); s = the market's size, the M figure on the row (Rob 2026-12-25; the scan's own $1K floor is the lowest); ends = the row's end time from now, in days.
+const TK2='pw_filters',FDEF={o:75,s:1000,e:7},FO={
+  o:{v:[75,80,85,90,95],t:'ODDS AT LEAST',pill:x=>x+'%+',chip:x=>x+'%+'},
+  s:{v:[1000,5000,25000,100000],t:'MARKET OPEN INTEREST AT LEAST',pill:x=>'<i>M</i> $'+x/1000+'K+',chip:x=>'$'+x/1000+'K+'},
+  e:{v:[1,2,3,5,7],t:'ENDS WITHIN',pill:x=>x===1?'24h':x+'d',chip:x=>x===1?'24h':x+'d'}};
 const FT={...FDEF};
 try{const o=JSON.parse(localStorage.getItem(TK2)||'{}');for(const k in FO)if(FO[k].v.includes(o[k]))FT[k]=o[k]}catch(e){}
 const filtering=()=>Object.keys(FO).some(k=>FT[k]!==FDEF[k]);
-function passes(S,side,end){  // an unknown number never hides a row
+// M now: the list's figure moved by this outcome's change since; one outcome is its own market; null when no total is known
+const mktNow=(S,mo,oi0,mu)=>mu||!S||!S.st||S.st.oi==null?(mo==null?null:mo):mo==null?S.st.oi:mo+S.st.oi-oi0;
+function passes(S,side,end,mkt){  // an unknown number never hides a row
+  if(FT.s!==FDEF.s&&mkt!=null&&mkt<FT.s)return false;
   if(FT.e!==FDEF.e&&end>Date.now()/1000+FT.e*86400)return false;
   if(FT.o!==FDEF.o&&S&&S.p!=null&&(side==='YES'?S.p:1-S.p)*100<FT.o-1e-6)return false;
   return true;
@@ -284,7 +291,7 @@ function jbuild(j){
   const nowS=Date.now()/1000,V={main:[],short:[]},SM=new Map();for(const k in HID)HID[k]=0;
   for(const r of j.rows){  // listed when its book can pay the floor, else Watching (near)
     const l=liveS.get(lkey(r.slug,r.side,r.fee)),S=(l&&Date.now()-l.at<90000?l.S:r.s)||null,wf=S&&S.L&&S.L.w[MIN],ok=!!(wf&&wf[1]>0);SM.set(r.slug,S);
-    const vk=V[r.cls]?r.cls:'main';if(!passes(S,r.side,r.end)){HID[vk]++;continue}
+    const vk=V[r.cls]?r.cls:'main';if(!passes(S,r.side,r.end,mktNow(S,r.mo,r.s&&r.s.st?r.s.st.oi:0,r.mu))){HID[vk]++;continue}
     V[vk].push({r,S,near:!ok,c:ok?wf[0]/wf[1]:(S&&S.L?cost(S.L.p0,r.fee):1),p:S&&S.L?S.L.T[1]:0});
   }
   for(const k in V){
@@ -409,7 +416,7 @@ function stats(row,s){
   if(mv&&hasM){const m=+row.dataset.mi+(oi-+row.dataset.oi);mv.textContent='M:'+usd(m);mv.classList.toggle('warn',m>100000||m<5000)}
 }
 function apply(row,ok,S){
-  ok=ok&&passes(S,row.dataset.side,+row.dataset.e);  // a listed row that drifts past a filter dims here and goes at the next redraw
+  const d=row.dataset;ok=ok&&passes(S,d.side,+d.e,mktNow(S,d.mi===''?null:+d.mi,+d.oi,!!row.querySelector('.mq')));  // a listed row that drifts past a filter dims here and goes at the next redraw
   const near=row.hasAttribute('data-near'),hot=row.classList.contains('hot');
   if(near&&!hot){if(ok){row.classList.add('hot');row.classList.remove('dim');place(row)}}
   else row.classList.toggle('dim',!ok);
@@ -563,11 +570,11 @@ function stamp(){
   el.textContent=['live · '+Math.round((Date.now()-last)/1000)+'s ago',nrel?(ndir?'relay+direct':'relay'):'',srcNote].filter(Boolean).join(' · ');
   el.className='livestamp'+(fails>total*0.2?' bad':'');
 }
-// the pills above the rows: the floor and the two filters. Tapping one opens its choices under the pills, again closes them. A filter redraws the rows in place; the floor reloads the page in that view.
+// the pills above the rows: the floor and the three filters. Tapping one opens its choices under the pills, again closes them. A filter redraws the rows in place; the floor reloads the page in that view.
 {const bar=$('fbar');const pb=el('div','pb'),vt=el('button','vt'),fz=n=>n>=1000?(n/1000)+'K':''+n;let open='';
  vt.id='vt';vt.type='button';vt.onclick=()=>setView(VIEW==='short'?'main':'short',true);bar.append(pb);  // a two-sided chip that names the view a tap switches to, and flips over when tapped
  {const sw="<svg viewBox='0 0 16 16'><path d='M11 1.5l3 3-3 3M14 4.5H3M5 8.5l-3 3 3 3M2 11.5h11'/></svg>";vt.innerHTML=`<span class='in' aria-hidden='true'><b>${sw}SHORT-CYCLE</b><b>${sw}MAIN</b></span>`}
- const pills=['e','o','f'].map(k=>{const b=el('button');b.type='button';b.id=k==='f'?'flb':'flt-'+k;b.dataset.k=k;pb.append(b);return b});pb.prepend(vt);  // the filters sit at the right, in thumb reach; the toggle at the left
+ const pills=['e','s','o','f'].map(k=>{const b=el('button');b.type='button';b.id=k==='f'?'flb':'flt-'+k;b.dataset.k=k;pb.append(b);return b});pb.prepend(vt);  // the filters sit at the right, in thumb reach; the toggle at the left
  const show=()=>{
   for(const b of pills){const k=b.dataset.k,on=k!=='f'&&FT[k]!==FDEF[k];b.innerHTML=(k==='f'?'$'+FL+' floor':FO[k].pill(FT[k]))+' <small>'+(k===open?'▴':'▾')+'</small>';b.classList.toggle('on',on);b.setAttribute('aria-expanded',k===open)}
   const old=$('flsheet');if(old)old.remove();if(!open)return;
