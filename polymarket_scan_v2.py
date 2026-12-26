@@ -81,7 +81,7 @@ h3{margin:0;height:18px;line-height:18px;padding:0 10px;background:#17233b;borde
 .pb button.on{color:#bef264}
 .pb small{font-size:9px;opacity:.7}
 .pb .vt{margin-right:auto;width:104px}
-.vt .in{display:block;position:relative;height:22px;transform-style:preserve-3d;transform:perspective(260px) rotateX(0deg);transition:transform .45s cubic-bezier(.3,.9,.35,1.15)}
+.vt .in{display:block;position:relative;height:22px;transform-style:preserve-3d;transform:perspective(260px) rotateX(0deg);transition:transform .9s cubic-bezier(.45,.1,.3,1.1)}
 .vt.on .in{transform:perspective(260px) rotateX(180deg)}
 .vt b{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:5px;border-radius:5px;font-size:10px;font-weight:800;letter-spacing:.5px;background:#141d2f;color:#7f8da6;backface-visibility:hidden;-webkit-backface-visibility:hidden}
 .vt b+b{background:#2b4418;color:#bef264;transform:rotateX(180deg)}

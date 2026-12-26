@@ -29,7 +29,7 @@ with sync_playwright() as p:
     check("main has no short rows and no sports markets", not set(s["slugs"]) & {"m9", "m10", "m11", "m14", "m15"}, s["slugs"])
     pg.click("#vt"); s = state(pg)
     check("Short-cycle view: its one row", s["vis"] == ["short"] and s["slugs"] == ["m11"], s)
-    pg.wait_for_timeout(600); s = state(pg); check("the chip has flipped to MAIN", s["turn"] == -1 and "main" in s["label"], s)
+    pg.wait_for_timeout(1100); s = state(pg); check("the chip has flipped to MAIN", s["turn"] == -1 and "main" in s["label"], s)
     check("short-cycle sub-bar is an end time countdown", len(s["bars"]) == 1 and re.search(r"\d+[mhd]$", s["bars"][0]), s["bars"])
     pg.click("#vt"); s = state(pg); check("back to Main", s["vis"] == ["main"], s)
     check("no page errors", not errs, errs); ctx.close()
