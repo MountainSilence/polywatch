@@ -353,10 +353,11 @@ const nameEl=p=>{
 };
 // the at-risk sign, drawn so it is a filled triangle on every device (the character \u26a0 is an outline in some fonts); takes the text's color
 const warnEl=label=>{const s=el('span','tri');s.innerHTML=`<svg viewBox='0 0 24 22' role='img' aria-label='${label}'><path fill='currentColor' fill-rule='evenodd' d='M10.3 1.2a2 2 0 0 1 3.4 0l9.9 17.4a2 2 0 0 1-1.7 3H2.1a2 2 0 0 1-1.7-3zM10.6 7.4l.5 6.9h1.8l.5-6.9zM12 16a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z'/></svg>`;return s};
-let heldSig='';
+let heldSig='',shading=false;  // shading: the held panel is opening or closing
 // after a refresh: redraw the held list only when a number changed, or the time-left labels may have (every 15 s); a redraw of the rows calls heldRender itself
 function heldUpdate(){const s=JSON.stringify([hstate,bal,pos,odds,pos&&Object.keys(pos).map(heldM),Math.floor(Date.now()/15000)]);if(s!==heldSig){heldSig=s;heldRender()}}
 function heldRender(){
+  if(shading)return;
   document.querySelectorAll('.mine').forEach(x=>x.remove());document.querySelectorAll('.rw.own').forEach(x=>x.classList.remove('own'));
   const box=$('held');if(!box)return;
   const L=pos?Object.entries(pos).map(([slug,p])=>({slug,side:p.side,title:p.title||slug,outcome:p.outcome||'',cost:+p.cost,win:(+p.qty)-(+p.cost),qty:+p.qty,event:typeof p.event==='string'?p.event:'',odds:odds[slug]==null?null:Math.round(odds[slug]*100),val:Number.isFinite(+p.value)&&p.value!==null?+p.value:(odds[slug]==null?null:(+p.qty)*odds[slug])})).filter(p=>(p.side==='YES'||p.side==='NO')&&p.win>0.005):[];  // win = profit if it settles our way: contracts x $1 minus what we paid
@@ -449,9 +450,53 @@ function stamp(){
  bar.addEventListener('click',e=>{const c=e.target.closest('.c');if(!c)return;const v=+c.dataset.f;
   if(open!=='f'){set({[open]:v});return}
   try{localStorage.setItem(FK,String(v))}catch(x){}
-  const q=new URLSearchParams(location.search);q.delete('floor');q.set('t',Date.now());location.replace(location.pathname+'?'+q)});
+  const q=new URLSearchParams(location.search);q.delete('floor');q.set('t',Date.now());try{sessionStorage.setItem('pw_still','1')}catch(x){}location.replace(location.pathname+'?'+q)});
  show()}
 try{if(sessionStorage.getItem(VK)==='short')VIEW='short'}catch(e){}  // kept across reloads, forgotten when the app is closed: it always opens on the normal list
+// ---- motion (Rob, 2026-12-27) ----
+const calm=()=>matchMedia('(prefers-reduced-motion:reduce)').matches;
+// opening: logo and name hold in the middle, move to their corner, then the rest of the page is drawn down like a window shade. A tap or scroll skips it.
+{const root=document.documentElement,h1=document.querySelector('h1'),below=$('below');
+ if(h1&&root.classList.contains('intro')){
+  const HOLD=500,run=[];let over=false;
+  const A=(el,frames,o)=>{const a=el.animate(frames,{fill:'both',...o});run.push(a);return a.finished};
+  const done=()=>{if(over)return;over=true;root.classList.remove('intro');run.forEach(a=>a.cancel());removeEventListener('pointerdown',skip,true);removeEventListener('wheel',done)};
+  const skip=()=>{done();  // the tap that skips must not also open the row that appears under the finger
+    const eat=e=>{e.preventDefault();e.stopPropagation()};addEventListener('click',eat,{capture:true,once:true});setTimeout(()=>removeEventListener('click',eat,true),600)};
+  addEventListener('pointerdown',skip,true);addEventListener('wheel',done);
+  (async()=>{
+    const r=h1.getBoundingClientRect(),s=Math.min(2,(innerWidth-48)/r.width);
+    const big=`translate(${innerWidth/2-(r.left+r.width/2)}px,${innerHeight*.44-(r.top+r.height/2)}px) scale(${s})`;
+    await A(h1,[{opacity:0,transform:big},{opacity:1,transform:big}],{duration:150});
+    await A(h1,[{opacity:1,transform:big},{opacity:1,transform:big}],{duration:HOLD});
+    await A(h1,[{opacity:1,transform:big},{opacity:1,transform:'none'}],{duration:520,easing:'cubic-bezier(.65,0,.25,1)'});
+    for(let i=0;!over&&!root.classList.contains('built')&&i<40;i++)await new Promise(ok=>setTimeout(ok,50));  // rows still on their way: give them 2 s, so the shade has something to draw
+    if(over)return;
+    const H=below.offsetHeight,see=Math.max(0,Math.min(H,innerHeight-below.getBoundingClientRect().top));
+    const shade=A(below,[{clipPath:`inset(0 0 ${H}px 0)`},{clipPath:`inset(0 0 ${H-see}px 0)`}],{duration:600,easing:'cubic-bezier(.22,.8,.24,1)'});
+    A($('live'),[{opacity:0},{opacity:1}],{duration:400}).catch(()=>{});
+    A(h1,[{opacity:1},{opacity:1}],{duration:1}).catch(()=>{});root.classList.remove('intro');
+    await shade;done();
+  })().catch(done);
+ }}
+// held positions: the panel is a window shade, and everything under it slides as one layer (no re-layout per frame)
+document.addEventListener('click',async e=>{
+  const sm=e.target.closest&&e.target.closest('.hd2>summary');if(!sm||calm()||!sm.animate)return;
+  e.preventDefault();if(shading)return;shading=true;
+  const det=sm.parentNode,opening=!det.open,run=[];
+  try{
+    if(opening)det.open=true;
+    const list=det.children[1],H=list.offsetHeight,after=[];
+    for(let n=$('held').nextElementSibling;n;n=n.nextElementSibling)after.push(n);
+    const o={duration:Math.min(420,240+H*.4),easing:'cubic-bezier(.22,.8,.24,1)',fill:'both'};
+    const go2=(el,shut,open)=>run.push(el.animate(opening?[shut,open]:[open,shut],o));
+    go2(list,{clipPath:`inset(0 0 ${H}px 0)`},{clipPath:'inset(0 0 0 0)'});
+    after.forEach(n=>go2(n,{transform:`translateY(${-H}px)`},{transform:'translateY(0)'}));
+    await Promise.all(run.map(a=>a.finished));
+  }catch(x){}
+  if(!opening)det.open=false;
+  run.forEach(a=>a.cancel());shading=false;heldRender();
+});
 // pull down to refresh, only in the iOS home-screen app: it has no refresh button and iOS gives web apps no pull gesture of their own (Safari has one, so there this stays off)
 if(navigator.standalone===true){
   const box=el('div'),TH=56,HOLD=46;box.id='ptr';box.setAttribute('aria-hidden','true');
