@@ -1,0 +1,8 @@
+{
+ "name": "row-columns-after",
+ "description": "wide amounts in the row box, columns after the change. Figures invented.",
+ "css": ".pl{grid-template-columns:22px 43px 34px 28px}",
+ "js": "()=>{const R={m3:[['$22.2K','$50','2%'],['$45.1K','$100',''],['$88.8K','$200',''],['$488K','$12.8K','3%']],m2:[['$449','$50','11%'],['$2.5K','$100','4%'],['$22.2K','$200','1%'],['$88.8K','$935','']],m5:[['$150','$50','33%'],['$312','$100','32%'],['$680','$200','29%'],['$5.1K','$935','18%']]};\nfor(const k in R)document.querySelectorAll('.rw[data-s='+k+'] .pl .ln').forEach((l,i)=>{const s=[...l.querySelectorAll('span:not(.pod)')];R[k][i].forEach((t,j)=>{s[j].textContent=t;s[j].classList.remove('off')})})}",
+ "marks": {},
+ "height": 0
+}
