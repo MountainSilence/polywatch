@@ -127,10 +127,11 @@ with sync_playwright() as p:
     P = payload()["positions"]; usd = lambda v: "$" + format(int(v + .5), ",")
     mine = [r for r in own if r["own"]]
     check("the 3 on-page rows we own are tinted, no others", sorted(r["s"] for r in mine) == ["m2", "m3", "m4"] and all(r["bg"] == "rgb(21, 35, 27)" for r in mine) and all(r["t"] is None for r in own if not r["own"]), own)
-    check("owned rows: dollars in : dollars to win", all(r["t"].strip() == usd(P[r["s"]]["cost"]) + " : " + usd(P[r["s"]]["qty"] - P[r["s"]]["cost"]) for r in mine), mine)
+    check("owned rows: dollars in : dollars to win", all(r["t"] == (P[r["s"]]["side"] + " " if r["opp"] else "") + usd(P[r["s"]]["cost"]) + " : " + usd(P[r["s"]]["qty"] - P[r["s"]]["cost"]) for r in mine), mine)
     check("owned rows: the amounts end at one right edge", len({r["gap"] for r in mine}) == 1, mine)
-    check("the other side is orange with the filled triangle, our own side is not", all(r["opp"] == r["tri"] == (P[r["s"]]["side"] != r["side"]) for r in mine) and any(r["opp"] for r in mine), mine)
-    check("the at-risk count uses the same triangle", pg.locator(".hd2 .rk .tri svg").count() == 1)
+    check("the other side is orange with our side in front, our own side is not; no triangle", all(r["opp"] == (P[r["s"]]["side"] != r["side"]) and not r["tri"] for r in mine) and any(r["opp"] for r in mine), mine)
+    check("no triangle on the positions themselves", pg.locator(".hv2 .tri").count() == 0)
+    check("the at-risk count has the drawn triangle", pg.locator(".hd2 .rk .tri svg").count() == 1)
     rows = pg.evaluate("()=>[...document.querySelectorAll('.hv2 .hr')].map(r=>({od:r.querySelector('.od span').textContent,dl:(r.querySelector('.dl')||{}).textContent||'',name:r.querySelector('.nm').textContent,glued:[...r.querySelectorAll('.nm .tg')].every(t=>t.parentElement.classList.contains('nw')),sh:r.querySelector('.sh').textContent}))")
     hm = pg.evaluate("()=>[...document.querySelectorAll('.hv2 .hr')].map(r=>{const h=r.querySelector('.hm'),m=h&&h.firstChild;return [r.querySelector('.nm').textContent.slice(0,6),h&&h.textContent,m&&m.className]})")
     hm = {NAMES[a]: (t, c) for a, t, c in hm}

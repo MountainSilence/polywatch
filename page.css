@@ -84,6 +84,7 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .mine{margin-left:auto;font-size:12px;font-weight:700;color:#8fb09c}
 .mine .in{color:#e3efe7}.mine .w{color:#bef264}
 .mine.opp,.mine.opp span{color:#f59e0b}
+.mine b{font-size:10px}
 .tri svg{height:.95em;width:auto;vertical-align:-.1em}
 .hd2{border-bottom:1px solid #24402e;background:#0f1a14}
 .hd2>summary{list-style:none;display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;font-size:11px;color:#8fb09c;cursor:pointer;-webkit-tap-highlight-color:transparent}
