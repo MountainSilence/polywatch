@@ -15,7 +15,7 @@ p{padding:0 10px}
 .oi{display:flex;flex-wrap:wrap;column-gap:10px;font-size:10.5px;font-weight:500;color:#8290a8;margin-top:2px}
 .oi span{white-space:nowrap}
 .oi .warn,.hm .warn{color:#facc15}  /* yellow: watch out */
-.oi .good,.hm .good{color:#22d3ee}  /* cyan: a potential good sign (market open interest over $100K) */
+.oi .good,.hm .good{color:#e07aff}  /* purple: a potential good sign (market open interest over $100K) */
 .title>div{flex:1;min-width:0}
 .cat{font-size:9.5px;font-weight:600;letter-spacing:.04em;color:#8290a8;margin-left:2px;white-space:nowrap}
 .chip{display:inline-block;font-size:9px;font-weight:800;letter-spacing:.4px;padding:1px 5px;border-radius:4px;margin-left:5px;vertical-align:1px}
@@ -79,8 +79,12 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .wd .rw{border-left:2px dashed #334155;opacity:.7}
 .ln.c1 span{color:#bef264}.ln.c2 span{color:#22c55e}.ln.c3 span{color:#14b8a6}.ln.c4 span{color:#a9b6ca}.ln.c4{font-size:10px;line-height:13px}
 .hoff{padding:5px 10px;font-size:11px;color:#facc15;background:#0d1320;border-bottom:1px solid #1e293b}
-.hp{color:#22c55e;font-weight:700;font-size:10.5px;margin-right:7px}
-.hp.opp{color:#f59e0b}
+.rw.own{background:#15231b;border-bottom-color:#24402e}
+.own .b2{background:#1e3328}
+.mine{margin-left:auto;font-size:12px;font-weight:700;color:#8fb09c}
+.mine .in{color:#e3efe7}.mine .w{color:#bef264}
+.mine.opp,.mine.opp span{color:#f59e0b}
+.tri svg{height:.95em;width:auto;vertical-align:-.1em}
 .hd2{border-bottom:1px solid #24402e;background:#0f1a14}
 .hd2>summary{list-style:none;display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;font-size:11px;color:#8fb09c;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .hd2>summary::-webkit-details-marker{display:none}

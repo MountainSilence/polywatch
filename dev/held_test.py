@@ -116,21 +116,27 @@ def check(name, cond, extra=""):
 
 with sync_playwright() as p:
     br = p.chromium.launch()
-    ctx, pg, seen, errs = run(br, "ok", token=""); check("no token: no bar, no markers, no request", pg.locator("#held").inner_text() == "" and pg.locator(".hp").count() == 0 and "auth" not in seen); ctx.close()
+    ctx, pg, seen, errs = run(br, "ok", token=""); check("no token: no bar, no markers, no request", pg.locator("#held").inner_text() == "" and pg.locator(".mine, .own").count() == 0 and "auth" not in seen); ctx.close()
     ctx, pg, seen, errs = run(br, "ok")
     check("bearer header sent", seen.get("auth") == "Bearer " + TOKEN)
     sm = pg.locator("details.hd2 summary").inner_text(); check("summary: count, cash, at-risk status; no invested/win", "4 held" in sm and "$1,240 cash" in sm and "at risk" in sm and " in" not in sm.replace("held", "") and "win $" not in sm, sm)
     import re as _re
     pvm = _re.search(r"\$([\d,]+) value", sm); pvn = int(pvm.group(1).replace(",", "")) if pvm else None
     check("summary: portfolio value (positions now + cash) sits left of cash", pvn is not None and abs(pvn - (21 + 5 + 480 + 1.15 + 1240)) <= 3 and sm.index("value") < sm.index("cash"), sm)
-    check("3 on-page rows get inline %", pg.locator(".rw .hp").count() == 3, pg.locator(".rw .hp").count())
-    check("opposite-side row is orange (m3: held NO)", pg.evaluate("()=>{const r=document.querySelector('.rw[data-s=\"m3\"]'),h=r.querySelector('.hp');return h.classList.contains('opp')===(r.dataset.side!=='NO')}"))
+    own = pg.evaluate("()=>[...document.querySelectorAll('.rw[data-s]')].map(r=>{const m=r.querySelector('.mine');return {s:r.dataset.s,own:r.classList.contains('own'),t:m&&m.textContent,opp:!!m&&m.classList.contains('opp'),tri:!!m&&!!m.querySelector('.tri svg'),side:r.dataset.side,bg:getComputedStyle(r).backgroundColor,gap:m&&Math.round(r.querySelector('.title').getBoundingClientRect().right-m.getBoundingClientRect().right)}})")
+    P = payload()["positions"]; usd = lambda v: "$" + format(int(v + .5), ",")
+    mine = [r for r in own if r["own"]]
+    check("the 3 on-page rows we own are tinted, no others", sorted(r["s"] for r in mine) == ["m2", "m3", "m4"] and all(r["bg"] == "rgb(21, 35, 27)" for r in mine) and all(r["t"] is None for r in own if not r["own"]), own)
+    check("owned rows: dollars in : dollars to win", all(r["t"].strip() == usd(P[r["s"]]["cost"]) + " : " + usd(P[r["s"]]["qty"] - P[r["s"]]["cost"]) for r in mine), mine)
+    check("owned rows: the amounts end at one right edge", len({r["gap"] for r in mine}) == 1, mine)
+    check("the other side is orange with the filled triangle, our own side is not", all(r["opp"] == r["tri"] == (P[r["s"]]["side"] != r["side"]) for r in mine) and any(r["opp"] for r in mine), mine)
+    check("the at-risk count uses the same triangle", pg.locator(".hd2 .rk .tri svg").count() == 1)
     rows = pg.evaluate("()=>[...document.querySelectorAll('.hv2 .hr')].map(r=>({od:r.querySelector('.od span').textContent,dl:(r.querySelector('.dl')||{}).textContent||'',name:r.querySelector('.nm').textContent,glued:[...r.querySelectorAll('.nm .tg')].every(t=>t.parentElement.classList.contains('nw')),sh:r.querySelector('.sh').textContent}))")
     hm = pg.evaluate("()=>[...document.querySelectorAll('.hv2 .hr')].map(r=>{const h=r.querySelector('.hm'),m=h&&h.firstChild;return [r.querySelector('.nm').textContent.slice(0,6),h&&h.textContent,m&&m.className]})")
     hm = {NAMES[a]: (t, c) for a, t, c in hm}
-    onrow = pg.evaluate("()=>Object.fromEntries([...document.querySelectorAll('.rw[data-s]')].map(r=>[r.dataset.s,[...r.querySelectorAll('.oi .l > span:not(.hp)')].map(x=>x.textContent).join(' ')]))")
+    onrow = pg.evaluate("()=>Object.fromEntries([...document.querySelectorAll('.rw[data-s]')].map(r=>[r.dataset.s,[...r.querySelectorAll('.oi .l > span')].map(x=>x.textContent).join(' ')]))")
     check("M on held positions: the row's own figure when it is on the page", all(hm[k][0] == onrow[k] for k in ("m4", "m3", "m2")), (hm, onrow))
-    check("M on held positions: the relay's figure off the page, cyan over $100K", hm["off-page"] == ("M:$412K (38x)", "good"), hm)
+    check("M on held positions: the relay's figure off the page, purple over $100K", hm["off-page"] == ("M:$412K (38x)", "good"), hm)
     check("4 list rows, off-page one included", len(rows) == 4 and any("Fed holds rates in January" in r["name"] for r in rows), rows)
     check("unknown odds shown as a dash", sum(r["od"] == "\u2013" for r in rows) == 1 and all(r["od"].endswith("%") or r["od"] == "\u2013" for r in rows), rows)
     hrefs = pg.evaluate("()=>Object.fromEntries([...document.querySelectorAll('.hv2 .hr')].map(r=>[r.querySelector('.nm').textContent.slice(0,6),[r.tagName,r.getAttribute('href'),r.target,r.rel]]))")
@@ -223,9 +229,9 @@ with sync_playwright() as p:
     check("picker: the choice is remembered on this device", fbt(pg) == "$100 floor ▾", fbt(pg)); check("picker: no page errors", not errs, errs); ctx.close()
     # --- a public token: rows only, positions are never requested ---
     ctx, pg, seen, errs = run(br, "books-public")
-    check("public token: rows come from the relay, /positions is never requested, nothing about positions is shown", "auth" not in seen and not seen.get("gw") and pg.locator("details.hd2").count() == 0 and pg.locator(".hp").count() == 0 and "unavailable" not in pg.locator("#held").inner_text(), (seen.get("auth"), pg.locator("#held").inner_text()))
+    check("public token: rows come from the relay, /positions is never requested, nothing about positions is shown", "auth" not in seen and not seen.get("gw") and pg.locator("details.hd2").count() == 0 and pg.locator(".mine, .own").count() == 0 and "unavailable" not in pg.locator("#held").inner_text(), (seen.get("auth"), pg.locator("#held").inner_text()))
     check("public token: no page errors", not errs, errs); ctx.close()
     for mode in ("503", "old"):
-        ctx, pg, seen, errs = run(br, mode); check(f"relay {mode}: everything hidden", pg.locator(".hp").count() == 0 and pg.locator("details.hd2").count() == 0 and "unavailable" in pg.locator("#held").inner_text(), pg.locator("#held").inner_text()); ctx.close()
+        ctx, pg, seen, errs = run(br, mode); check(f"relay {mode}: everything hidden", pg.locator(".mine, .own").count() == 0 and pg.locator("details.hd2").count() == 0 and "unavailable" in pg.locator("#held").inner_text(), pg.locator("#held").inner_text()); ctx.close()
     br.close()
 sys.exit(0 if ok else 1)

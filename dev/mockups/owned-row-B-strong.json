@@ -1,0 +1,8 @@
+{
+ "name": "owned-row-B-strong",
+ "description": "owned rows in the main list: clearly brighter green row; put in : win at the right; M over $100K bright purple. Figures invented.",
+ "css": "\n.oi .good,.hm .good{color:#d16bff}\n.title>div{width:100%}.oi{justify-content:space-between}\n.mine{font-size:12px;font-weight:700;color:#8fb09c}.mine i{font-style:normal;color:#e3efe7}.mine u{text-decoration:none;color:#bef264}\n.opp .mine,.opp .mine i,.opp .mine u{color:#f59e0b}.mine b{font-size:10px}\n.rw.own{background:#1f3f2b;border-bottom-color:#336045}.own .b2{background:#15291d}.own .oi .l,.own .cat{color:#a3c4b0}",
+ "js": "()=>{\n const M={m1:['M:$3.2K','(14x)','warn'],m3:['M:$412K','(38x)','good'],m2:['M:$18.5K','(22x)',''],m5:['M:$134K','(51x)','good'],m4:['M:$61.0K','(19x)','']};\n for(const k in M){const l=document.querySelector('.rw[data-s='+k+'] .oi .l');if(l)l.innerHTML='<span class=\"'+M[k][2]+'\">'+M[k][0]+'</span> <span>'+M[k][1]+'</span>'}\n const own={m3:['$543','$57'],m2:['$302','$28','YES'],m4:['$1,640','$120']};\n for(const k in own){const r=document.querySelector('.rw[data-s='+k+']'),o=own[k];r.classList.add('own');if(o[2])r.classList.add('opp');\n  const s=document.createElement('span');s.className='mine';s.innerHTML=(o[2]?'<b>'+o[2]+'</b> ':'')+'<i>'+o[0]+'</i> : <u>'+o[1]+'</u>';r.querySelector('.oi').append(s)}\n}",
+ "marks": {},
+ "height": 0
+}

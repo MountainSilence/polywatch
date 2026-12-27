@@ -104,7 +104,7 @@ const jpad=n=>(n<10?'0':'')+n,jday=d=>d.getFullYear()+'-'+jpad(d.getMonth()+1)+'
 const jclock=d=>{const h=d.getHours();return (h%12||12)+':'+jpad(d.getMinutes())+' '+(h<12?'AM':'PM')};
 const jspan=m=>m<60?m+'m':m<2880?Math.floor(m/60)+'h':Math.floor(m/1440)+'d';
 const jmult=(t,cls)=>{const slow=t===null||Math.round(t)<10;return `<span class='${cls||''}${slow?' warn':''}'>(${t===null?'n/a':t<1?'<1x':Math.round(t)+'x'})</span>`};
-const mcls=m=>m>1e5?' good':m<5e3?' warn':'';  // market open interest: over $100K cyan (a potential good sign), under $5K yellow (watch out)
+const mcls=m=>m>1e5?' good':m<5e3?' warn':'';  // market open interest: over $100K purple (a potential good sign), under $5K yellow (watch out)
 function jsub(r,nowS){  // the right side of a group's bar: "5:29 PM \u00b7 30h"
   const g=new Date(r.grp*1000);
   return jclock(g)+' \u00b7 '+jspan(Math.max(0,Math.floor((r.grp-nowS)/60)));
@@ -351,11 +351,13 @@ const nameEl=p=>{
   d.append(heldMEl(heldM(p.slug)));
   return d;
 };
+// the at-risk sign, drawn so it is a filled triangle on every device (the character \u26a0 is an outline in some fonts); takes the text's color
+const warnEl=label=>{const s=el('span','tri');s.innerHTML=`<svg viewBox='0 0 24 22' role='img' aria-label='${label}'><path fill='currentColor' fill-rule='evenodd' d='M10.3 1.2a2 2 0 0 1 3.4 0l9.9 17.4a2 2 0 0 1-1.7 3H2.1a2 2 0 0 1-1.7-3zM10.6 7.4l.5 6.9h1.8l.5-6.9zM12 16a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z'/></svg>`;return s};
 let heldSig='';
 // after a refresh: redraw the held list only when a number changed, or the time-left labels may have (every 15 s); a redraw of the rows calls heldRender itself
 function heldUpdate(){const s=JSON.stringify([hstate,bal,pos,odds,pos&&Object.keys(pos).map(heldM),Math.floor(Date.now()/15000)]);if(s!==heldSig){heldSig=s;heldRender()}}
 function heldRender(){
-  document.querySelectorAll('.hp').forEach(x=>x.remove());
+  document.querySelectorAll('.mine').forEach(x=>x.remove());document.querySelectorAll('.rw.own').forEach(x=>x.classList.remove('own'));
   const box=$('held');if(!box)return;
   const L=pos?Object.entries(pos).map(([slug,p])=>({slug,side:p.side,title:p.title||slug,outcome:p.outcome||'',cost:+p.cost,win:(+p.qty)-(+p.cost),qty:+p.qty,event:typeof p.event==='string'?p.event:'',odds:odds[slug]==null?null:Math.round(odds[slug]*100),val:Number.isFinite(+p.value)&&p.value!==null?+p.value:(odds[slug]==null?null:(+p.qty)*odds[slug])})).filter(p=>(p.side==='YES'||p.side==='NO')&&p.win>0.005):[];  // win = profit if it settles our way: contracts x $1 minus what we paid
   if(!L.length){box.replaceChildren();if(hstate==='bad')box.append(el('div','hoff','positions unavailable \u00b7 tap the title to relink'));return}
@@ -363,7 +365,9 @@ function heldRender(){
   const pc=p=>p.pct<1?'<1%':Math.round(p.pct)+'%',risk=p=>p.odds!==null&&p.odds<RISKPX*100;  // at risk: the side we hold has slipped below 70% (Rob's call; the scan's own window is still 75%)
   const rows={};document.querySelectorAll('.rw[data-s]').forEach(r=>rows[r.dataset.s]=r);
   for(const p of L){const r=rows[p.slug],e=r?+r.dataset.e:0;p.end=e>0?e:(+pos[p.slug].end>0?+pos[p.slug].end:null)}  // the scan's own end time when the row is on the page, else the relay's
-  for(const p of L){const r=rows[p.slug],l=r&&r.querySelector('.oi .l');if(l)l.prepend(el('span','hp'+(p.side!==r.dataset.side?' opp':''),pc(p)))}
+  for(const p of L){const r=rows[p.slug],o=r&&r.querySelector('.oi');if(!o)continue;  // a row we own: tinted like this panel, with dollars in : dollars to win at the right of its M line; orange with the at-risk sign when we hold the other side
+    const opp=p.side!==r.dataset.side,m=el('span','mine'+(opp?' opp':''));if(opp)m.append(warnEl('you hold '+p.side),' ');
+    m.append(el('span','in',money(p.cost)),' : ',el('span','w',money(p.win)));o.append(m);r.classList.add('own')}
   const known=L.filter(p=>p.odds!==null),kc=known.reduce((a,p)=>a+p.cost,0),wodds=kc?Math.round(known.reduce((a,p)=>a+p.cost*p.odds,0)/kc):null;
   const nrisk=L.filter(risk).length;
   let det=box.querySelector('details.hd2');
@@ -375,7 +379,7 @@ function heldRender(){
   const pv=cash!==null&&L.every(p=>p.val!==null)?L.reduce((a,p)=>a+p.val,0)+cash:null;  // portfolio value: what the positions are worth now plus cash (needs every position's value and the cash figure)
   if(pv!==null)sm.append(money(pv)+' value',dot());
   if(cash!==null)sm.append(money(cash)+' cash',dot());
-  sm.append(nrisk?el('span','rk','\u26a0 '+nrisk+' at risk'):el('span','ok','\u2713 none at risk'));
+  if(nrisk){const k=el('span','rk');k.append(warnEl('warning'),' '+nrisk+' at risk');sm.append(k)}else sm.append(el('span','ok','\u2713 none at risk'));
   const iv=(cost,v)=>{const w=el('span','iv');w.append(el('span',null,money(cost)));if(v!==null)w.append(el('small',v>cost+1?'up':v<cost-1?'dn':'',money(v)));return w};  // amount in, with what it is worth now underneath
   const wn=(a,b)=>{const w=el('span','wn');w.append(el('span',null,a),el('span','sh',b));return w};  // win $ with its share of the total win underneath, small
   const list=el('div','hv2'),g=(cls,...kids)=>{const d=el('div','g '+cls);d.append(...kids);return d};
