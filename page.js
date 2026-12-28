@@ -113,7 +113,7 @@ function jhead(first,d){  // the left side: the date; TODAY / TONIGHT (first gro
   if(jday(new Date())===d)return first.getHours()>=17?'TONIGHT':'TODAY';
   return JDN[first.getDay()]+' '+JMN[first.getMonth()]+' '+first.getDate();
 }
-const jbar=(d,m,day,time)=>`<h3 data-d='${d}' data-m='${m}'><span>${day}</span><span>${jesc(time)}</span></h3>`;  // one bar per end time: the day at the left (repeated when a day has several), clock time and time left at the right
+const jbar=(d,m,day,time)=>`<h3 data-d='${d}' data-m='${m}'><span>${day}</span><span>${jesc(time).replace(/[^ ]+$/,'<b>$&</b>')}</span></h3>`;  // one bar per end time: the day at the left (repeated when a day has several), clock time and time left at the right
 function jrow(x,nowS){
   const r=x.r,S=x.S,st=S&&S.st,oi=st?st.oi:0,oi0=r.s&&r.s.st?r.s.st.oi:0,hasM=r.mo!=null,g=new Date(r.grp*1000);
   const eurl='https://polymarket.us/event/'+encodeURIComponent(r.event),ourl=eurl+'?marketSlug='+encodeURIComponent(r.slug);
@@ -393,7 +393,7 @@ function heldRender(){
   const dl=p=>{if(!p.end)return 'NO END TIME';const d=new Date((p.end+(new Date(p.end*1000).getMinutes()===59?60:0))*1000);return d.toDateString()===new Date().toDateString()?'TODAY':DN[d.getDay()]+' '+MN[d.getMonth()]+' '+d.getDate()};
   let pk=null;
   for(const p of L){
-    if(gk(p)!==pk){pk=gk(p);const d=el('div','dv'),t=pk*60;d.append(el('span',null,dl(p)));if(p.end)d.append(el('span',null,jclock(new Date(t*1000))+' \u00b7 '+left(p.end,t)));list.append(d)}  // a bar per end time: the day at the left, clock time and time left at the right; a day with several end times repeats
+    if(gk(p)!==pk){pk=gk(p);const d=el('div','dv'),t=pk*60;d.append(el('span',null,dl(p)));if(p.end){const s=el('span',null,jclock(new Date(t*1000))+' \u00b7 ');s.append(el('b',null,left(p.end,t)));d.append(s)}list.append(d)}  // a bar per end time: the day at the left, clock time and time left at the right; a day with several end times repeats
     const od=el('span','od'+(risk(p)?' lo':'')),ent=Math.round(p.cost/p.qty*100);
     od.append(el('span',null,p.odds===null?'\u2013':p.odds+'%'));
     if(p.odds!==null){const d=p.odds-ent;od.append(el('em','dl'+(d<-1?' dn':d>1?' up':''),(d>0?'+':d<0?'\u2212':'\u00b1')+Math.abs(d)+'%'))}
