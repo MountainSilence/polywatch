@@ -25,7 +25,7 @@ p{padding:0 10px}
 .tg{display:inline-block;font-size:9px;font-weight:800;letter-spacing:.4px;padding:1px 5px;border-radius:4px;margin-left:3px;vertical-align:1px}
 .tg.yes{background:#172b4d;color:#93c5fd}
 .tg.no{background:#43161c;color:#fca5a5}
-h3{display:flex;justify-content:space-between;margin:0;height:20px;line-height:20px;padding:0 10px;background:#1f3268;border-bottom:1px solid #1f3268;font-size:11px;font-weight:700;letter-spacing:.04em;color:#568df9;white-space:nowrap}
+h3{display:flex;justify-content:space-between;margin:0;height:20px;line-height:20px;padding:0 10px;background:#1a2850;border-bottom:1px solid #1a2850;font-size:11px;font-weight:700;letter-spacing:.04em;color:#417ff8;white-space:nowrap}
 h3 b,.hv2 .dv b{color:#fff;font-weight:inherit}  /* the time left at the end of a bar */
 .b2{flex:none;display:flex;align-items:center;gap:10px;box-sizing:border-box;padding:3px 6px;border-radius:7px;background:#131a2a;font-weight:700}
 .pl{display:grid;grid-template-columns:22px 43px 34px 28px;column-gap:4px;row-gap:1px;align-items:center}
@@ -45,7 +45,7 @@ h3 b,.hv2 .dv b{color:#fff;font-weight:inherit}  /* the time left at the end of 
 #ptr.spin svg{animation:ptr .8s linear infinite}
 @keyframes ptr{from{transform:rotate(-90deg)}to{transform:rotate(270deg)}}
 .pb{display:flex;align-items:center;justify-content:flex-end;gap:16px;padding:3px 12px 4px}
-#fbar{background:#2c4fb0;border-bottom:1px solid #2c4fb0}  /* Polymarket blue; the date bars below are a darker shade of it */
+#fbar{background:#24397a;border-bottom:1px solid #24397a}  /* Polymarket blue; the date bars below are a darker shade of it */
 .pb button i{font-style:normal;opacity:.7}
 .pb button{font:inherit;font-size:12px;font-weight:500;white-space:nowrap;border:0;padding:5px 0;color:#dbe6ff;background:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .pb button.on{color:#d9f99d}
@@ -54,7 +54,7 @@ h3 b,.hv2 .dv b{color:#fff;font-weight:inherit}  /* the time left at the end of 
 .vt .in{display:block;position:relative;height:22px;transform-style:preserve-3d;transform:perspective(260px) rotateX(0deg);transition:transform .9s cubic-bezier(.45,.1,.3,1.1)}
 .vt.on .in{transform:perspective(260px) rotateX(180deg)}
 .vt b{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:5px;border-radius:5px;font-size:10px;font-weight:800;letter-spacing:.5px;background:#0f1a3d;color:#a9bcf0;backface-visibility:hidden;-webkit-backface-visibility:hidden}
-.vt b+b{background:#2b4418;color:#bef264;transform:rotateX(180deg)}
+.vt b+b{background:#417ff8;color:#fff;transform:rotateX(180deg)}
 .vt svg{width:11px;height:11px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 @media (max-width:401px){.pb{gap:10px}.pb .vt{width:98px}}  /* four filters and the chip on a narrower phone */
 @media (max-width:374px){.pb{gap:8px;padding:3px 8px 4px}.pb .vt{width:92px}.vt b{letter-spacing:.2px;gap:3px}}
