@@ -512,7 +512,7 @@ if(navigator.standalone===true){
     for(let i=0;busy&&i<100;i++)await wait(100);
     await cycle();
   };
-  document.addEventListener('touchstart',e=>{on=false;from=!running&&e.touches.length===1&&scrollY<=0?[e.touches[0].clientX,e.touches[0].clientY]:null},{passive:true});
+  document.addEventListener('touchstart',e=>{on=false;from=!running&&!bk&&e.touches.length===1&&scrollY<=0?[e.touches[0].clientX,e.touches[0].clientY]:null},{passive:true});
   document.addEventListener('touchmove',e=>{
     if(!from)return;
     if(e.touches.length>1){from=null;if(on)close();on=false;return}
@@ -530,6 +530,115 @@ if(navigator.standalone===true){
   };
   document.addEventListener('touchend',end);document.addEventListener('touchcancel',end);
 }
+// ---- buy box: PAPER ONLY (Rob, 2026-12-28) ----
+// With the relay token saved, tapping a row's numbers opens a box over the page instead of the Polymarket link (the title side keeps its link). Sliding places NO order: the only request the box makes is the same public book read the rows use.
+let bk=null;  // the open box's state; null when closed
+function buyWalk(lad,stake){let s=0,w=0,lim=null;for(const [p,q,f] of lad){const c=cost(p,f);if(c>=1||stake-s<1e-9)break;const take=Math.min(q,(stake-s)/c);s+=c*take;w+=(1-c)*take;lim=p}return {stake:s,win:w,lim}}  // spend up to `stake` from the best price up: what it wins, and the worst price it takes
+function buyOptions(lad){  // the row's lines: the floor's three win sizes as far as the book goes; when it can't pay all three, also the whole book
+  const [sT,pT]=walk(lad,Infinity),o=[];
+  for(const t of WINS)if(t<=pT+1e-6)o.push({k:'w'+t,stake:walk(lad,t)[0]});
+  if(o.length<WINS.length&&sT>0&&!(o.length&&pT-WINS[o.length-1]<1))o.push({k:'all',stake:sT});
+  return {o,max:sT};
+}
+const buyAmt=()=>{const v=parseFloat(String(bk.custom).replace(/[$,\s]/g,''));return v>0&&isFinite(v)?v:0};
+function buyPick(){  // the chosen amount with what it wins on the current book; null when nothing usable is chosen
+  if(!bk||!bk.lad||!bk.sel)return null;
+  const stake=bk.sel==='c'?buyAmt():(buyOptions(bk.lad).o.find(x=>x.k===bk.sel)||{}).stake;
+  if(!stake||stake>walk(bk.lad,Infinity)[0]+0.005)return null;
+  return buyWalk(bk.lad,stake);
+}
+const buyRate=x=>x.win/x.stake;
+const whole=v=>'$'+Math.round(v).toLocaleString('en-US');
+function buyPaint(){
+  if(!bk||bk.done)return;
+  const q=s=>bk.el.querySelector(s),lad=bk.lad,B=buyOptions(lad||[]),P=buyPick(),amt=buyAmt();
+  q('.odds').textContent=bk.odds==null?'\u2013':bk.odds;
+  const list=q('.opts'),sig=B.o.map(x=>x.k).join();
+  if(list.dataset.sig!==sig){list.dataset.sig=sig;list.innerHTML=B.o.map(x=>`<button type='button' class='opt' data-k='${x.k}'><span class='w'></span><span class='w g'></span><span class='r'></span></button>`).join('')}
+  for(const b of list.children){const x=B.o.find(o=>o.k===b.dataset.k),v=buyWalk(lad,x.stake),tag=x.k==='w'+MIN?'your floor':x.k==='all'?'whole book':'';
+    b.children[0].innerHTML=usd(v.stake)+(tag?`<small>${tag}</small>`:'');b.children[1].textContent='+'+usd(v.win);b.children[2].textContent=pct(v.win,v.stake);b.classList.toggle('on',bk.sel===x.k)}
+  const cu=q('.cust'),typed=bk.sel==='c',v=typed&&amt&&lad?buyWalk(lad,amt):null,over=typed&&lad&&amt>B.max+0.005;
+  cu.classList.toggle('on',typed);cu.classList.toggle('open',typed);
+  cu.querySelector('.g').textContent=v&&!over?'+'+whole(v.win):'';cu.querySelector('.r').textContent=v&&!over?pct(v.win,v.stake):typed?'':'enter amount \u203a';
+  const det=q('.det'),cash=bal&&Number.isFinite(+bal.buyingPower)?+bal.buyingPower:null;
+  if(!lad)det.textContent=bk.fail?'Couldn\u2019t read the order book. Trying again.':bk.closed?'This market is not open.':'Reading the order book\u2026';
+  else if(!B.max)det.textContent='Nothing to buy up to '+Math.round(CAP*100)+'\u00a2 right now.';
+  else if(over)det.innerHTML=`<span class='warn'>The book holds at most ${whole(Math.floor(B.max))}.</span> <button type='button' class='max'>Use it</button>`;
+  else if(P)det.innerHTML=`${bk.moved?"<span class='warn'>Price changed.</span> ":''}All or nothing at <b>no worse than ${(P.lim*100).toFixed(1)}\u00a2</b> \u00b7 fee included${cash===null?'':` \u00b7 <span class='${P.stake>cash?'warn':''}'>cash ${whole(cash)}</span>`}`;
+  else det.innerHTML=bk.moved?"<span class='warn'>Price changed. Pick an amount again.</span>":'Pick an amount to arm the slider.';
+  const sl=q('.sl');sl.classList.toggle('on',!!P);
+  sl.querySelector('span').textContent=P?`Slide to buy ${bk.side} \u00b7 ${bk.sel==='c'?whole(amt):usd(P.stake)}`:'Slide to buy';
+}
+async function buyBook(){  // the row's public book, on opening and every 5 s while the box is open
+  const b=bk;if(!b||b.done||b.reading)return;b.reading=true;
+  const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),8000);
+  try{
+    const r=await fetch(BASE+'/markets/'+encodeURIComponent(b.slug)+'/book',{cache:'no-store',signal:ctl.signal});if(!r.ok)throw 0;
+    const j=await r.json(),md=j.marketData||j;if(bk!==b||b.done)return;
+    const was=buyPick(),p=probOf(md);
+    b.lad=ladderFor(md,b.side,b.fee);b.closed=!b.lad&&!!md.state&&md.state!=='MARKET_STATE_OPEN';b.fail=false;if(!b.lad&&!b.closed)b.lad=[];
+    b.odds=p==null?null:Math.round((b.side==='YES'?p:1-p)*100);
+    const now=buyPick();
+    if(was&&(!now||buyRate(now)<buyRate(was)*0.995)){b.sel=null;b.moved=true;b.input.blur();b.reset()}  // the chosen amount got worse: disarm, and say so
+    buyPaint();
+  }catch(e){if(bk===b&&!b.lad){b.fail=true;buyPaint()}}finally{clearTimeout(to);b.reading=false}
+}
+function buyClose(){
+  if(!bk)return;clearInterval(bk.timer);bk.el.remove();
+  if(window.visualViewport){visualViewport.removeEventListener('resize',buyLift);visualViewport.removeEventListener('scroll',buyLift)}
+  bk=null;
+}
+function buyLift(){  // keep the box above the on-screen keyboard
+  if(!bk||!window.visualViewport)return;const k=innerHeight-visualViewport.height-visualViewport.offsetTop;
+  const s=bk.el.querySelector('.bx').style,up=k>80;s.bottom=up?(k+10)+'px':'';s.maxHeight=up?(visualViewport.height-20)+'px':'';  // and no taller than what is left to see
+}
+function buyDone(){
+  const P=buyPick();if(!P){bk.reset();return}
+  bk.done=true;clearInterval(bk.timer);bk.input.blur();
+  bk.el.querySelector('.body').innerHTML=`<div class='done'><div class='paper'>PAPER TRADE</div><h4>No trade was made</h4><p>Nothing was sent to Polymarket and no money moved.</p><div class='would'><span>Would have bought</span><b class='wa'></b><span>For</span><b class='wf'></b><span>To win</span><b class='ww'></b><span>No worse than</span><b class='wl'></b></div><button type='button' class='btn'>Done</button></div>`;
+  const q=s=>bk.el.querySelector(s);q('.wa').textContent=bk.side;q('.wf').textContent=whole(P.stake);q('.ww').textContent='+'+whole(P.win);q('.wl').textContent=(P.lim*100).toFixed(1)+'\u00a2';
+}
+function buyOpen(row){
+  buyClose();
+  const a=row.querySelector('a.pick'),t=row.querySelector('.title>div>div'),name=el('span');
+  for(const n of t.childNodes){if(n.classList&&n.classList.contains('tg'))break;name.append(n.cloneNode(true))}
+  const w=el('div');w.id='buy';
+  w.innerHTML=`<div class='bx-bg'></div><div class='bx' role='dialog' aria-label='Buy (paper only)'><div class='hdr'><div class='t'></div><button type='button' class='x' aria-label='Close'>\u2715</button></div><div class='sub'><span>Odds <b class='odds'></b> \u00b7 live \u00b7 <em>paper only</em></span><a class='lk' target='_blank' rel='noopener noreferrer'>Open in Polymarket \u2197</a></div><div class='body'><div class='colh'><span>You pay</span><span>To win</span><span>Return</span></div><div class='opts'></div><div class='opt cust'><span class='w'><span class='lb'>Custom</span><span class='in'>$<input type='text' inputmode='decimal' enterkeyhint='done' autocomplete='off' aria-label='Amount to pay'><small>custom</small></span></span><span class='w g'></span><span class='r'></span></div><div class='det'></div><div class='sl'><i>\u00bb</i><span></span></div></div></div>`;
+  const q=s=>w.querySelector(s);
+  q('.t').append(name,' ',el('span','tg '+row.dataset.side.toLowerCase(),row.dataset.side));q('.lk').href=a.href;
+  const pod=row.querySelector('.pod'),input=q('input'),sl=q('.sl'),knob=sl.querySelector('i');
+  let from=null,dx=0;
+  const move=(x,ease)=>{knob.style.transition=ease?'transform .2s ease-out':'';knob.style.transform=x?`translateX(${x}px)`:''};
+  const reset=()=>{from=null;dx=0;move(0,true)};
+  bk={el:w,slug:row.dataset.s,side:row.dataset.side,fee:parseFloat(row.dataset.f),odds:pod&&/^\d+$/.test(pod.textContent)?+pod.textContent:null,lad:null,sel:null,custom:'',moved:false,done:false,input,reset};
+  const travel=()=>sl.clientWidth-knob.offsetWidth-8;
+  knob.addEventListener('pointerdown',e=>{if(!sl.classList.contains('on'))return;e.preventDefault();input.blur();from=e.clientX;dx=0;try{knob.setPointerCapture(e.pointerId)}catch(x){}});
+  knob.addEventListener('pointermove',e=>{if(from===null)return;dx=Math.max(0,Math.min(travel(),e.clientX-from));move(dx)});
+  knob.addEventListener('pointerup',()=>{if(from===null)return;from=null;if(dx>=travel()*0.92){move(travel());buyDone()}else reset()});
+  knob.addEventListener('pointercancel',reset);
+  w.addEventListener('click',e=>{
+    const hit=s=>e.target.closest(s);
+    if(hit('.x')||hit('.btn')||hit('.bx-bg'))return buyClose();
+    if(bk.done)return;
+    const b=hit('.opts .opt');
+    if(b){bk.sel=b.dataset.k;bk.moved=false;input.blur();reset();buyPaint()}
+    else if(hit('.cust')){bk.sel='c';bk.moved=false;reset();buyPaint();input.focus()}  // focus inside the tap, or iOS won't show the keyboard
+    else if(hit('.max')){input.value=bk.custom=String(Math.floor(walk(bk.lad,Infinity)[0]));input.blur();buyPaint()}
+    else if(!hit('a'))input.blur();
+  });
+  input.addEventListener('input',()=>{input.value=input.value.replace(/[^\d.]/g,'').slice(0,7);bk.custom=input.value;bk.moved=false;buyPaint()});
+  input.addEventListener('keydown',e=>{if(e.key==='Enter')input.blur()});
+  w.addEventListener('touchmove',e=>{const s=q('.bx');if(e.cancelable&&!(s.contains(e.target)&&!sl.contains(e.target)&&s.scrollHeight>s.clientHeight))e.preventDefault()},{passive:false});  // the page behind stays put; a box too tall for the screen can still scroll
+  document.body.append(w);
+  if(window.visualViewport){visualViewport.addEventListener('resize',buyLift);visualViewport.addEventListener('scroll',buyLift)}
+  bk.timer=setInterval(()=>{if(!document.hidden)buyBook()},5000);
+  buyPaint();buyBook();
+}
+document.addEventListener('click',e=>{
+  const a=e.target.closest&&e.target.closest('.rw[data-s] a.pick');
+  if(!a||e.defaultPrevented||!tok()||rrScope==='public'||e.metaKey||e.ctrlKey||e.shiftKey)return;  // no token, or a view-only token: the numbers stay a link
+  e.preventDefault();buyOpen(a.closest('.rw'));
+});
 drawing=true;const {late}=await firstDraw();setView(VIEW);document.documentElement.classList.add('built');
 Promise.resolve(late).then(L=>{if(L)show(L)}).finally(()=>{drawing=false;rewarm()});
 setInterval(refresh,LIST);

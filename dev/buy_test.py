@@ -1,0 +1,72 @@
+"""The paper-only buy box: opens from a row's numbers when a token is saved, picks and custom amounts, the slider, the paper result, and that nothing is ever sent.
+python3 dev/mock_scan.py first (TZ=America/Los_Angeles). Usage: python3 dev/buy_test.py"""
+import copy, json, os, sys
+from playwright.sync_api import sync_playwright
+from pwsite import route_site, SITE, OUT
+BOOKS = json.load(open(os.path.join(OUT, "books.json"))); ok = True
+def check(name, cond, extra=""):
+    global ok; ok &= bool(cond); print(("PASS " if cond else "FAIL ") + name, extra if not cond else "")
+books = {"b": BOOKS}; sent = []; scope = {"s": "full"}
+with sync_playwright() as p:
+    br = p.chromium.launch(); ctx = br.new_context(viewport={"width": 430, "height": 900}, device_scale_factor=2, has_touch=True); pg = ctx.new_page(); errs = []
+    pg.on("pageerror", lambda e: errs.append(str(e)))
+    ctx.on("request", lambda r: sent.append((r.method, r.url)))
+    ctx.route("https://polymarket.us/**", lambda r: r.fulfill(status=200, content_type="text/html", body="x"))
+    pg.route("https://gateway.polymarket.us/**", lambda r: r.fulfill(status=200, content_type="application/json", headers={"access-control-allow-origin": "*"}, body=json.dumps(books["b"][r.request.url.split("/")[-2]])))
+    H = {"access-control-allow-origin": "*", "access-control-allow-headers": "authorization"}
+    def relay(r):
+        u = r.request.url
+        if r.request.method == "OPTIONS": return r.fulfill(status=204, headers=H)
+        if u.endswith("/rows"): return r.fulfill(status=200, content_type="application/json", headers=H, body=json.dumps({"asOf": 0, "scope": scope["s"], "rows": {}}))
+        if u.endswith("/positions"): return r.fulfill(status=200, content_type="application/json", headers=H, body=json.dumps({"asOf": 4e9, "balance": {"buyingPower": 3100}, "positions": {}}))
+        r.fulfill(status=404, headers=H, body="")
+    pg.route("https://polywatch-relay-production.up.railway.app/**", relay)
+    route_site(pg)
+    def ready():
+        pg.goto(SITE); pg.wait_for_function("document.getElementById('live').textContent.includes('ago')", timeout=20000); pg.wait_for_timeout(400)
+    ready()
+    with ctx.expect_page() as np: pg.click(".rw[data-s=m2] a.pick")
+    np.value.close(); check("no token: the numbers are still a link, no box", pg.locator("#buy").count() == 0)
+    pg.evaluate("localStorage.setItem('pw_tok','x'.repeat(30))"); ready()
+    openbox = lambda: (pg.click(".rw[data-s=m2] a.pick"), pg.wait_for_selector("#buy .opts .opt"))
+    T = lambda s: pg.inner_text(s)
+    openbox()
+    opts = pg.eval_on_selector_all("#buy .opts .opt", "e=>e.map(x=>x.innerText.replace(/\\s+/g,' ').trim())")
+    row = pg.eval_on_selector_all(".rw[data-s=m2] .pl>.ln", "e=>e.map(x=>x.children[0].textContent)")
+    check("the amounts are the row's lines", [o.split()[0].replace("your","") for o in opts] == row[:3] and "your floor" in opts[0], (opts, row))
+    check("slider dead until an amount is picked", "on" not in pg.get_attribute("#buy .sl", "class") and T("#buy .sl span") == "Slide to buy")
+    def slide(frac):
+        k = pg.locator("#buy .sl i").bounding_box(); s = pg.locator("#buy .sl").bounding_box(); y = k["y"] + k["height"] / 2; x = k["x"] + k["width"] / 2
+        pg.mouse.move(x, y); pg.mouse.down(); pg.mouse.move(x + (s["width"] - k["width"] - 8) * frac, y, steps=8); pg.mouse.up(); pg.wait_for_timeout(300)
+    slide(1); check("sliding a dead slider does nothing", pg.locator("#buy .done").count() == 0)
+    pg.click("#buy .opts .opt >> nth=1")
+    check("picking arms it", "on" in pg.get_attribute("#buy .sl", "class") and T("#buy .sl span") == f"Slide to buy NO · {row[1]}", T("#buy .sl span"))
+    check("shows the limit price and cash", "no worse than" in T("#buy .det") and "cash $3,100" in T("#buy .det"), T("#buy .det"))
+    pg.screenshot(path=os.path.join(OUT, "buy-picked.png"))
+    pg.click("#buy .sl"); slide(0.5); check("a tap or half a slide does not execute", pg.locator("#buy .done").count() == 0)
+    pg.click("#buy .cust"); check("custom: focused, slider dead while empty", pg.evaluate("document.activeElement.tagName") == "INPUT" and "on" not in pg.get_attribute("#buy .sl", "class"))
+    pg.keyboard.type("600")
+    w = T("#buy .cust .g"); check("custom is the money paid and shows what it wins", T("#buy .sl span") == "Slide to buy NO · $600" and w.startswith("+$") and 55 < float(w[2:]) < 80, (w, T("#buy .sl span")))
+    pg.screenshot(path=os.path.join(OUT, "buy-custom.png"))
+    pg.keyboard.type("00"); check("more than the book holds: dead, says the most", "at most" in T("#buy .det") and "on" not in pg.get_attribute("#buy .sl", "class"), T("#buy .det"))
+    pg.click("#buy .max"); check("'Use it' takes the whole book", "on" in pg.get_attribute("#buy .sl", "class"))
+    pg.click("#buy .opts .opt >> nth=0"); n = len(sent); slide(1)
+    check("a full slide shows the paper result", "PAPER TRADE" in T("#buy .done") and "No trade was made" in T("#buy .done"), "")
+    pg.screenshot(path=os.path.join(OUT, "buy-paper.png"))
+    pg.click("#buy .btn"); check("Done closes", pg.locator("#buy").count() == 0)
+    openbox(); pg.click("#buy .opts .opt >> nth=0")
+    d = copy.deepcopy(BOOKS)
+    for side, step in (("bids", -0.03), ("offers", 0.03)):
+        for x in d["m2"]["marketData"].get(side, []): x["px"]["value"] = str(round(float(x["px"]["value"]) + step * (-1 if d else 1), 3))
+    for x in d["m2"]["marketData"]["bids"]: x["px"]["value"] = str(round(float(BOOKS["m2"]["marketData"]["bids"][0]["px"]["value"]) - 0.04, 3))
+    books["b"] = d; pg.wait_for_timeout(6500)
+    check("a worse price disarms the slider and says so", "on" not in pg.get_attribute("#buy .sl", "class") and "Price changed" in T("#buy .det"), T("#buy .det"))
+    books["b"] = BOOKS; pg.click("#buy .x"); check("the X closes", pg.locator("#buy").count() == 0)
+    openbox(); pg.mouse.click(10, 10); check("tapping outside closes", pg.locator("#buy").count() == 0)
+    bad = [x for x in sent if x[0] not in ("GET", "OPTIONS")]
+    check("nothing but reads ever left the page", not bad, bad)
+    scope["s"] = "public"; ready(); pg.wait_for_timeout(500)
+    with ctx.expect_page() as np: pg.click(".rw[data-s=m2] a.pick")
+    np.value.close(); check("a view-only token: still a link", pg.locator("#buy").count() == 0)
+    check("no page errors", not errs, errs); br.close()
+print("ALL PASS" if ok else "SOME FAILED"); sys.exit(0 if ok else 1)

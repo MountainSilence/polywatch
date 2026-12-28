@@ -129,3 +129,35 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .vw[hidden]{display:none}
 .jsrc:not(.built) #fbar,.jsrc:not(.built) .vw{visibility:hidden}
 .vw.empty:not([data-v=main])::before{content:'Nothing here right now.';display:block;padding:22px 10px;color:#64748b;font-size:13px}
+/* buy box (paper only): an inset card, low on the screen for one-handed use */
+.bx-bg{position:fixed;inset:0;background:rgba(3,7,18,.68);z-index:99}
+.bx{position:fixed;left:18px;right:18px;bottom:calc(24px + env(safe-area-inset-bottom));max-width:504px;margin:auto;max-height:calc(100% - 48px);overflow-y:auto;box-sizing:border-box;z-index:100;background:#182135;border:1px solid #3a475e;border-radius:18px;padding:14px 16px 18px;color:#f1f5f9;box-shadow:0 -12px 40px #000a;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+.bx button{font:inherit;color:inherit;cursor:pointer}
+.bx .hdr{display:flex;gap:10px;align-items:flex-start}
+.bx .hdr .t{flex:1;font-size:14px;font-weight:600;line-height:19px}
+.bx .x{border:0;background:none;color:#8493ab;font-size:18px;padding:0 2px;line-height:19px}
+.bx .sub{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:#a9b6ca;margin:6px 0 12px}
+.bx .sub b{color:#f1f5f9}.bx .sub em{font-style:normal;color:#facc15}.bx .lk{color:#8493ab;text-decoration:underline;white-space:nowrap}
+.bx .colh,.bx .opt{display:grid;grid-template-columns:1fr 84px 52px;column-gap:8px;align-items:center}
+.bx .colh{font-size:10px;color:#64748b;text-transform:uppercase;padding:0 14px 4px}
+.bx .colh span+span,.bx .opt>span+span{text-align:right;white-space:nowrap}
+.bx .opt{width:100%;box-sizing:border-box;height:46px;text-align:left;border:1.5px solid #2f3a4d;border-radius:11px;padding:0 13px;margin-bottom:8px;font-size:15px;background:#111a2d;cursor:pointer}
+.bx .opt .w{font-weight:700}.bx .opt small{font-weight:400;color:#8493ab;font-size:11px;margin-left:6px}
+.bx .opt .r{color:#a9b6ca;font-size:13px}
+.bx .opt.on{border-color:#bef264;background:#1f2d1a;box-shadow:0 0 0 1px #bef264 inset}
+.bx .cust .in{display:inline-block;width:0;opacity:0;overflow:hidden;white-space:nowrap;vertical-align:bottom}
+.bx .cust.open .in{width:auto;opacity:1}.bx .cust.open .lb{display:none}
+.bx .cust input{width:7ch;font:inherit;font-weight:700;font-size:16px;color:#fff;background:none;border:0;border-bottom:1px solid #4a5974;border-radius:0;padding:0;margin-left:1px;outline:0;-webkit-user-select:text;user-select:text}
+.bx .det{font-size:11.5px;color:#8493ab;line-height:17px;margin:4px 2px 12px;min-height:34px}.bx .det b{color:#cbd5e1;font-weight:600}
+.bx .warn{color:#facc15}
+.bx .max{border:1px solid #4a5974;border-radius:6px;background:#111a2d;font-size:11.5px;padding:2px 8px;margin-left:4px}
+.bx .sl{position:relative;height:56px;border-radius:28px;background:#0b1222;border:1px solid #2f3a4d;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:600;color:#64748b;touch-action:none}
+.bx .sl i{position:absolute;left:4px;top:4px;width:46px;height:46px;border-radius:23px;background:#2f3a4d;color:#64748b;display:flex;align-items:center;justify-content:center;font-style:normal;font-size:20px;touch-action:none}
+.bx .sl.on{color:#d9f99d;border-color:#4d6b23}.bx .sl.on i{background:#bef264;color:#0f1626;cursor:grab}
+.bx .done{text-align:center;padding:4px 0 0}
+.bx .paper{display:inline-block;border:2px dashed #facc15;color:#facc15;border-radius:8px;font-size:20px;font-weight:800;letter-spacing:2px;padding:8px 16px;margin-bottom:12px}
+.bx .done h4{margin:0;font-size:18px}.bx .done p{font-size:12.5px;color:#a9b6ca;margin:6px 0 14px}
+.bx .would{display:grid;grid-template-columns:1fr auto;gap:6px 12px;text-align:left;font-size:13px;color:#8493ab;border-top:1px solid #2f3a4d;border-bottom:1px solid #2f3a4d;padding:10px 4px;margin-bottom:14px}
+.bx .would b{color:#f1f5f9;text-align:right}
+.bx .btn{display:block;width:100%;border:0;border-radius:12px;background:#2f3a4d;padding:13px;font-size:14px;font-weight:600}
+.bx .cust:not(.open) .g{display:none}.bx .cust:not(.open) .r{grid-column:2/4}
