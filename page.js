@@ -549,6 +549,12 @@ function buyPick(){  // the chosen amount with what it wins on the current book;
 }
 const buyRate=x=>x.win/x.stake;
 const whole=v=>'$'+Math.round(v).toLocaleString('en-US');
+// the return cell: yellow by the rows' own rule (all-in cost MISMATCH points or more above the odds), with how far it falls short of the return the odds would give
+function buyRet(cell,v){
+  const o=bk.odds,off=!!v&&o>0&&Math.round(v.stake/(v.stake+v.win)*100)-o>=MISMATCH;
+  cell.textContent=v?pct(v.win,v.stake):'';cell.classList.toggle('off',off);
+  if(off)cell.append(el('small',null,'\u2212'+(Math.round((100-o)/o*100)-Math.round(v.win/v.stake*100))));
+}
 function buyPaint(){
   if(!bk||bk.done)return;
   const q=s=>bk.el.querySelector(s),lad=bk.lad,B=buyOptions(lad||[]),P=buyPick(),amt=buyAmt();
@@ -556,10 +562,10 @@ function buyPaint(){
   const list=q('.opts'),sig=B.o.map(x=>x.k).join();
   if(list.dataset.sig!==sig){list.dataset.sig=sig;list.innerHTML=B.o.map(x=>`<button type='button' class='opt' data-k='${x.k}'><span class='w'></span><span class='w g'></span><span class='r'></span></button>`).join('')}
   for(const b of list.children){const x=B.o.find(o=>o.k===b.dataset.k),v=buyWalk(lad,x.stake),tag=x.k==='w'+MIN?'your floor':x.k==='all'?'whole book':'';
-    b.children[0].innerHTML=usd(v.stake)+(tag?`<small>${tag}</small>`:'');b.children[1].textContent='+'+usd(v.win);b.children[2].textContent=pct(v.win,v.stake);b.classList.toggle('on',bk.sel===x.k)}
+    b.children[0].innerHTML=usd(v.stake)+(tag?`<small>${tag}</small>`:'');b.children[1].textContent='+'+usd(v.win);buyRet(b.children[2],v);b.classList.toggle('on',bk.sel===x.k)}
   const cu=q('.cust'),typed=bk.sel==='c',v=typed&&amt&&lad?buyWalk(lad,amt):null,over=typed&&lad&&amt>B.max+0.005;
   cu.classList.toggle('on',typed);cu.classList.toggle('open',typed);
-  cu.querySelector('.g').textContent=v&&!over?'+'+whole(v.win):'';cu.querySelector('.r').textContent=v&&!over?pct(v.win,v.stake):typed?'':'enter amount \u203a';
+  cu.querySelector('.g').textContent=v&&!over?'+'+whole(v.win):'';if(v&&!over)buyRet(cu.querySelector('.r'),v);else{const r=cu.querySelector('.r');r.classList.remove('off');r.textContent=typed?'':'enter amount \u203a'}
   const det=q('.det'),cash=bal&&Number.isFinite(+bal.buyingPower)?+bal.buyingPower:null;
   if(!lad)det.textContent=bk.fail?'Couldn\u2019t read the order book. Trying again.':bk.closed?'This market is not open.':'Reading the order book\u2026';
   else if(!B.max)det.textContent='Nothing to buy up to '+Math.round(CAP*100)+'\u00a2 right now.';
@@ -612,10 +618,11 @@ function buyOpen(row){
   const reset=()=>{from=null;dx=0;move(0,true)};
   bk={el:w,slug:row.dataset.s,side:row.dataset.side,fee:parseFloat(row.dataset.f),odds:pod&&/^\d+$/.test(pod.textContent)?+pod.textContent:null,lad:null,sel:null,custom:'',moved:false,done:false,input,reset};
   const travel=()=>sl.clientWidth-knob.offsetWidth-8;
-  knob.addEventListener('pointerdown',e=>{if(!sl.classList.contains('on'))return;e.preventDefault();input.blur();from=e.clientX;dx=0;try{knob.setPointerCapture(e.pointerId)}catch(x){}});
+  knob.addEventListener('pointerdown',e=>{if(!sl.classList.contains('on'))return;e.preventDefault();from=e.clientX;dx=0;try{knob.setPointerCapture(e.pointerId)}catch(x){}});
   knob.addEventListener('pointermove',e=>{if(from===null)return;dx=Math.max(0,Math.min(travel(),e.clientX-from));move(dx)});
   knob.addEventListener('pointerup',()=>{if(from===null)return;from=null;if(dx>=travel()*0.92){move(travel());buyDone()}else reset()});
   knob.addEventListener('pointercancel',reset);
+  for(const t of ['touchstart','mousedown'])sl.addEventListener(t,e=>{if(e.cancelable)e.preventDefault()},{passive:false});  // touching the slider must not take focus from the custom field: the keyboard would close and the box would move under the finger
   w.addEventListener('click',e=>{
     const hit=s=>e.target.closest(s);
     if(hit('.x')||hit('.btn')||hit('.bx-bg'))return buyClose();
@@ -624,7 +631,7 @@ function buyOpen(row){
     if(b){bk.sel=b.dataset.k;bk.moved=false;input.blur();reset();buyPaint()}
     else if(hit('.cust')){bk.sel='c';bk.moved=false;reset();buyPaint();input.focus()}  // focus inside the tap, or iOS won't show the keyboard
     else if(hit('.max')){input.value=bk.custom=String(Math.floor(walk(bk.lad,Infinity)[0]));input.blur();buyPaint()}
-    else if(!hit('a'))input.blur();
+    else if(!hit('a')&&!hit('.sl'))input.blur();
   });
   input.addEventListener('input',()=>{input.value=input.value.replace(/[^\d.]/g,'').slice(0,7);bk.custom=input.value;bk.moved=false;buyPaint()});
   input.addEventListener('keydown',e=>{if(e.key==='Enter')input.blur()});

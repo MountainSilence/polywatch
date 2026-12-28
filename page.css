@@ -161,3 +161,4 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .bx .would b{color:#f1f5f9;text-align:right}
 .bx .btn{display:block;width:100%;border:0;border-radius:12px;background:#2f3a4d;padding:13px;font-size:14px;font-weight:600}
 .bx .cust:not(.open) .g{display:none}.bx .cust:not(.open) .r{grid-column:2/4}
+.bx .opt .r.off{color:#facc15}.bx .opt .r small{font-size:11px;margin-left:3px;color:inherit}

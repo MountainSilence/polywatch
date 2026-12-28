@@ -48,6 +48,7 @@ with sync_playwright() as p:
     pg.keyboard.type("600")
     w = T("#buy .cust .g"); check("custom is the money paid and shows what it wins", T("#buy .sl span") == "Slide to buy NO · $600" and w.startswith("+$") and 55 < float(w[2:]) < 80, (w, T("#buy .sl span")))
     pg.screenshot(path=os.path.join(OUT, "buy-custom.png"))
+    slide(0.4); check("touching the slider keeps the keyboard's field focused", pg.evaluate("document.activeElement.tagName") == "INPUT")
     pg.keyboard.type("00"); check("more than the book holds: dead, says the most", "at most" in T("#buy .det") and "on" not in pg.get_attribute("#buy .sl", "class"), T("#buy .det"))
     pg.click("#buy .max"); check("'Use it' takes the whole book", "on" in pg.get_attribute("#buy .sl", "class"))
     pg.click("#buy .opts .opt >> nth=0"); n = len(sent); slide(1)
@@ -65,6 +66,10 @@ with sync_playwright() as p:
     openbox(); pg.mouse.click(10, 10); check("tapping outside closes", pg.locator("#buy").count() == 0)
     bad = [x for x in sent if x[0] not in ("GET", "OPTIONS")]
     check("nothing but reads ever left the page", not bad, bad)
+    pg.click(".rw[data-s=m1] a.pick"); pg.wait_for_selector("#buy .opts .opt"); r = pg.locator("#buy .opts .opt .r").first
+    check("a return short of the odds is yellow, with the shortfall", "off" in r.get_attribute("class") and "\u2212" in r.inner_text(), (r.get_attribute("class"), r.inner_text()))
+    pg.screenshot(path=os.path.join(OUT, "buy-off.png")); pg.click("#buy .x"); openbox()
+    check("a fair return is not flagged", "off" not in pg.locator("#buy .opts .opt .r").first.get_attribute("class")); pg.click("#buy .x")
     scope["s"] = "public"; ready(); pg.wait_for_timeout(500)
     with ctx.expect_page() as np: pg.click(".rw[data-s=m2] a.pick")
     np.value.close(); check("a view-only token: still a link", pg.locator("#buy").count() == 0)
