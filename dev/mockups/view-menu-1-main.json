@@ -1,0 +1,7 @@
+{
+ "name": "view-menu-1-main",
+ "description": "View choice as a dropdown",
+ "css": ".pb .vd{margin-right:auto}",
+ "js": "(m)=>{const v=document.getElementById('vt');if(false)v.click();const short=false,open=false;\nconst b=document.createElement('button');b.type='button';b.className='vd'+(short?' on':'');b.innerHTML=(short?'Short-cycle':'Main')+' <small>'+(open?'▴':'▾')+'</small>';v.replaceWith(b);\nif(open){const d=document.createElement('div');d.className='flsheet s1';d.innerHTML=\"<div class='t'>SHOW</div><div class='r'>\"+['Main','Short-cycle'].map((x,i)=>\"<button class='c\"+(i==(short?1:0)?' on':'')+\"'><b>\"+x+\"</b></button>\").join('')+\"</div>\";document.querySelector('.pb').after(d);}}",
+ "height": 300
+}

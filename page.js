@@ -87,11 +87,11 @@ function paint(row,S){
 }
 const $=id=>document.getElementById(id),wrap=document.querySelector('.wrap');
 // views: the normal list (main) and Short-cycle, one container at a time; the chip at the left of the filter line switches
-const VK='pw_view';let VIEW='main';
+const VK='pw_view';let VIEW='main',viewBtn=()=>{};
 function setView(v,save){
   if(![...document.querySelectorAll('.vw')].some(x=>x.dataset.v===v))v='main';
   VIEW=v;document.querySelectorAll('.vw').forEach(x=>{x.hidden=x.dataset.v!==v});
-  const t=$('vt');if(t){t.classList.toggle('on',v==='short');t.setAttribute('aria-label',v==='short'?'Switch to the main list':'Switch to short-cycle markets')}
+  viewBtn();
   if(save)try{sessionStorage.setItem(VK,v)}catch(e){}
   tidy();
 }
@@ -436,19 +436,23 @@ function stamp(){
 }
 // the pills above the rows: the floor and the three filters. Tapping one opens its choices under the pills, again closes them. A filter redraws the rows in place; the floor reloads the page in that view.
 {const bar=$('fbar');const pb=el('div','pb'),vt=el('button','vt'),fz=n=>n>=1000?(n/1000)+'K':''+n;let open='';
- vt.id='vt';vt.type='button';vt.onclick=()=>setView(VIEW==='short'?'main':'short',true);bar.append(pb);  // a two-sided chip that names the view a tap switches to, and flips over when tapped
- {const sw="<svg viewBox='0 0 16 16'><path d='M11 1.5l3 3-3 3M14 4.5H3M5 8.5l-3 3 3 3M2 11.5h11'/></svg>";vt.innerHTML=`<span class='in' aria-hidden='true'><b>${sw}SHORT-CYCLE</b><b>${sw}MAIN</b></span>`}
+ vt.id='vt';vt.type='button';vt.dataset.k='v';bar.append(pb);  // which list is shown: it names the current one and opens the two choices, like a filter
+ const VIEWS={main:'Main',short:'Short-cycle'},arrow=k=>' <small>'+(k===open?'▴':'▾')+'</small>';
+ viewBtn=()=>{vt.innerHTML=VIEWS[VIEW]+arrow('v');vt.classList.toggle('on',VIEW!=='main');vt.setAttribute('aria-expanded',open==='v')};
  const pills=['e','s','o','f'].map(k=>{const b=el('button');b.type='button';b.id=k==='f'?'flb':'flt-'+k;b.dataset.k=k;pb.append(b);return b});pb.prepend(vt);  // the filters sit at the right, in thumb reach; the toggle at the left
  const show=()=>{
-  for(const b of pills){const k=b.dataset.k,on=k!=='f'&&FT[k]!==FDEF[k];b.innerHTML=(k==='f'?'$'+FL+' floor':FO[k].pill(FT[k]))+' <small>'+(k===open?'▴':'▾')+'</small>';b.classList.toggle('on',on);b.setAttribute('aria-expanded',k===open)}
+  for(const b of pills){const k=b.dataset.k,on=k!=='f'&&FT[k]!==FDEF[k];b.innerHTML=(k==='f'?'$'+FL+' floor':FO[k].pill(FT[k]))+arrow(k);b.classList.toggle('on',on);b.setAttribute('aria-expanded',k===open)}
+  viewBtn();
   const old=$('flsheet');if(old)old.remove();if(!open)return;
   const d=el('div','flsheet'+(open==='f'?'':' s1'));d.id='flsheet';
   const c=(v,on,h)=>"<button type='button' class='c"+(on?" on":"")+"' data-f='"+v+"'><b>"+h+"</button>";
-  d.innerHTML="<div class='t'>"+(open==='f'?'SHOW ROWS THAT CAN PAY AT LEAST':FO[open].t)+"</div><div class='r'>"+(open==='f'?FV.map(f=>c(f,f===FL,'$'+f+'</b><i>'+tiersFor(f).map(fz).join('·')+'</i>')):FO[open].v.map(v=>c(v,v===FT[open],FO[open].chip(v)+'</b>'))).join('')+"</div>";
+  d.innerHTML="<div class='t'>"+(open==='v'?'SHOW':open==='f'?'SHOW ROWS THAT CAN PAY AT LEAST':FO[open].t)+"</div><div class='r'>"+(open==='v'?Object.keys(VIEWS).map(v=>c(v,v===VIEW,VIEWS[v]+'</b>')):open==='f'?FV.map(f=>c(f,f===FL,'$'+f+'</b><i>'+tiersFor(f).map(fz).join('·')+'</i>')):FO[open].v.map(v=>c(v,v===FT[open],FO[open].chip(v)+'</b>'))).join('')+"</div>";
   pb.after(d)};
  const set=o=>{Object.assign(FT,o);try{localStorage.setItem(TK2,JSON.stringify(FT))}catch(e){}open='';show();if(lastJ)render(lastJ,srcNote);else tidy()};
  pb.onclick=e=>{const b=e.target.closest('button');if(b&&b.dataset.k){open=open===b.dataset.k?'':b.dataset.k;show()}};
- bar.addEventListener('click',e=>{const c=e.target.closest('.c');if(!c)return;const v=+c.dataset.f;
+ bar.addEventListener('click',e=>{const c=e.target.closest('.c');if(!c)return;
+  if(open==='v'){open='';setView(c.dataset.f,true);show();return}
+  const v=+c.dataset.f;
   if(open!=='f'){set({[open]:v});return}
   try{localStorage.setItem(FK,String(v))}catch(x){}
   const q=new URLSearchParams(location.search);q.delete('floor');q.set('t',Date.now());try{sessionStorage.setItem('pw_still','1')}catch(x){}location.replace(location.pathname+'?'+q)});

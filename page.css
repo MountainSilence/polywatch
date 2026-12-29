@@ -50,15 +50,9 @@ h3 b,.hv2 .dv b{color:#fff;font-weight:inherit}  /* the time left at the end of 
 .pb button{font:inherit;font-size:12px;font-weight:500;white-space:nowrap;border:0;padding:5px 0;color:#cbd5e1;background:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .pb button.on{color:#bef264}
 .pb small{font-size:9px;opacity:.7}
-.pb .vt{margin-right:auto;width:104px}
-.vt .in{display:block;position:relative;height:22px;transform-style:preserve-3d;transform:perspective(260px) rotateX(0deg);transition:transform .9s cubic-bezier(.45,.1,.3,1.1)}
-.vt.on .in{transform:perspective(260px) rotateX(180deg)}
-.vt b{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:5px;border-radius:5px;font-size:10px;font-weight:800;letter-spacing:.5px;background:#141d2f;color:#7f8da6;backface-visibility:hidden;-webkit-backface-visibility:hidden}
-.vt b+b{background:#cbd5e1;color:#1e293b;transform:rotateX(180deg)}
-.vt svg{width:11px;height:11px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-@media (max-width:401px){.pb{gap:10px}.pb .vt{width:98px}}  /* four filters and the chip on a narrower phone */
-@media (max-width:374px){.pb{gap:8px;padding:3px 8px 4px}.pb .vt{width:92px}.vt b{letter-spacing:.2px;gap:3px}}
-@media (prefers-reduced-motion:reduce){.vt .in{transition:none}}
+.pb .vt{margin-right:auto}  /* the view choice at the left; the filters stay at the right */
+@media (max-width:401px){.pb{gap:10px}}  /* five controls on a narrower phone */
+@media (max-width:374px){.pb{gap:8px;padding:3px 8px 4px}}
 .flsheet{background:#0f1626;border-top:1px solid #26385a;border-bottom:1px solid #26385a;padding:8px 10px 10px;margin-bottom:8px}
 .flsheet .t{font-size:10px;font-weight:700;letter-spacing:.06em;color:#64748b;margin:0 0 6px}
 .flsheet .r{display:flex;gap:6px}

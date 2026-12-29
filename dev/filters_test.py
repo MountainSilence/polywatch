@@ -12,7 +12,7 @@ def ready(pg):
 STATE = """()=>{const v=document.querySelector('.vw:not([hidden])'),q=s=>[...v.querySelectorAll(s)];return {
   listed:q('.rw[data-s]').filter(r=>!r.closest('.wd')).map(r=>r.dataset.s).sort(),dim:q('.rw.dim').map(r=>r.dataset.s),watch:q('.wd .rw').map(r=>r.dataset.s).sort(),
   days:new Set(q('h3').map(x=>x.dataset.d)).size,subs:q('h3').length,p:q(':scope>p').map(x=>x.textContent),
-  pills:[...document.querySelectorAll('.pb button[data-k]')].map(b=>b.textContent),on:[...document.querySelectorAll('.pb .on')].map(b=>b.id),
+  pills:[...document.querySelectorAll('.pb button[data-k]:not(#vt)')].map(b=>b.textContent),on:[...document.querySelectorAll('.pb .on')].map(b=>b.id),
   main:q('.rw[data-s]').filter(r=>!r.closest('.wd')&&!r.classList.contains('dim')).length,same:window.__same||0,over:document.documentElement.scrollWidth-innerWidth}}"""
 with sync_playwright() as p:
     br = p.chromium.launch(); ctx = br.new_context(viewport={"width": 430, "height": 900}); pg = ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
@@ -24,7 +24,7 @@ with sync_playwright() as p:
     s = S(); ALL = ["m1", "m2", "m3", "m4", "m5"]
     check("nothing filtered by default: all rows, gray pills, no hidden count or Clear", s["listed"] == ALL and s["watch"] == ["m6", "m8"] and not s["on"], s)
     check("the pills say what applies", s["pills"] == ["7d ▾", "M $1K+ ▾", "75%+ ▾", "$50 floor ▾"], s["pills"])
-    check("the filters are at the right, the Short-cycle toggle at the left", pg.evaluate("()=>{const b=document.querySelector('.pb').getBoundingClientRect(),f=document.getElementById('flb').getBoundingClientRect(),h=document.getElementById('vt').getBoundingClientRect();return [Math.round(b.right-f.right),h.width?Math.round(h.left-b.left):null]}") == [12, 12])
+    check("the filters are at the right, the view choice at the left", pg.evaluate("()=>{const b=document.querySelector('.pb').getBoundingClientRect(),f=document.getElementById('flb').getBoundingClientRect(),h=document.getElementById('vt').getBoundingClientRect();return [Math.round(b.right-f.right),h.width?Math.round(h.left-b.left):null]}") == [12, 12])
     pick("o", 80); s = S()
     check("and they stay there with a filter on", pg.evaluate("()=>{const b=document.querySelector('.pb').getBoundingClientRect(),f=document.getElementById('flb').getBoundingClientRect(),h=document.getElementById('vt').getBoundingClientRect();return [Math.round(b.right-f.right),h.width?Math.round(h.left-b.left):null]}") == [12, 12])
     check("odds 80%+ hides m3 only (NO rows use the NO side's chance)", s["listed"] == ["m1", "m2", "m4", "m5"] and s["on"] == ["flt-o"], s)
@@ -35,7 +35,7 @@ with sync_playwright() as p:
     check("the filters survive a reload", s["listed"] == ["m1", "m2"] and s["pills"] == ["2d ▾", "M $1K+ ▾", "80%+ ▾", "$50 floor ▾"], s)
     pick("e", 1); s = S(); check("within 24 hours leaves m1 (7h)", s["listed"] == ["m1"] and s["watch"] == [], s)
     pick("o", 95); s = S(); check("nothing left: says so", not s["listed"] and s["p"] == ["No rows pass your filters."], s)
-    pg.click("#vt"); s = S(); check("an empty Short-cycle view says it is the filters", s["p"] == ["No rows pass your filters."], s); pg.click("#vt")
+    pg.click("#vt"); pg.click("#flsheet .c[data-f=short]"); s = S(); check("an empty Short-cycle view says it is the filters", s["p"] == ["No rows pass your filters."], s); pg.click("#vt"); pg.click("#flsheet .c[data-f=main]")
     pick("o", 75); pick("e", 7); s = S(); check("picking 75%+ and 7 days brings everything back", s["listed"] == ALL and s["watch"] == ["m6", "m8"] and not s["on"], s)
     pick("s", 5000); s = S(); check("market size $5K+ hides m1 ($3K) and the Watching rows ($4K), keeps m2 ($5,044)", s["listed"] == ["m2", "m3", "m4", "m5"] and s["watch"] == [] and s["on"] == ["flt-s"], s)
     pick("s", 25000); s = S(); check("$25K+ leaves m4 ($40K)", s["listed"] == ["m4"], s)
@@ -61,8 +61,8 @@ with sync_playwright() as p:
     pick("e", 5); s = S(); check("and it is gone at the next redraw", "m4" not in s["listed"], s)
     pick("e", 1); pick("s", 100000); pg.evaluate("document.getElementById('flb').firstChild.textContent='$100 floor '")  # the widest labels
     for w in (430, 402, 393, 390, 375, 360):
-        pg.set_viewport_size({"width": w, "height": 800}); g = pg.evaluate("()=>{const r=x=>document.getElementById(x).getBoundingClientRect(),i=document.querySelector('.vt .in').getBoundingClientRect();return [i.left,r('flt-e').left-i.right,innerWidth-r('flb').right,Math.max(...[...document.querySelectorAll('.vt b')].map(b=>b.scrollWidth-b.clientWidth))].map(Math.round)}")
-        check(f"chip and widest filters fit a {w} px phone", S()["over"] <= 0 and g[0] >= 7 and g[1] >= 7 and g[2] >= 7 and g[3] <= 0, g)
+        pg.set_viewport_size({"width": w, "height": 800}); g = pg.evaluate("()=>{document.getElementById('vt').firstChild.textContent='Short-cycle ';const r=x=>document.getElementById(x).getBoundingClientRect(),v=r('vt'),h=document.getElementById('vt');return [v.left,r('flt-e').left-v.right,innerWidth-r('flb').right,v.height-r('flb').height,h.scrollWidth-h.clientWidth].map(Math.round)}")
+        check(f"view choice and widest filters fit a {w} px phone", S()["over"] <= 0 and g[0] >= 7 and g[1] >= 7 and g[2] >= 7 and g[3] == 0 and g[4] <= 0, g)
     pick("s", 1000)
     pg.set_viewport_size({"width": 430, "height": 620}); books["b"] = BOOKS; pick("o", 75); pick("e", 7); pick("s", 5000); pg.click("#flt-s"); pg.screenshot(path=os.path.join(OUT, "filters.png")); pg.click("#flb"); pg.screenshot(path=os.path.join(OUT, "filters-floor.png"))
     check("no page errors", not errs, errs); br.close()
