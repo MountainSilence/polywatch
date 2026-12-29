@@ -6,7 +6,7 @@ from pwsite import route_site, SITE, OUT
 BOOKS = json.load(open(os.path.join(OUT, "books.json"))); ok = True
 def check(name, cond, extra=""):
     global ok; ok &= bool(cond); print(("PASS " if cond else "FAIL ") + name, extra if not cond else "")
-books = {"b": BOOKS}; sent = []; scope = {"s": "full"}
+books = {"b": BOOKS}; sent = []; scope = {"s": "full"}; held = {"p": {}}
 with sync_playwright() as p:
     br = p.chromium.launch(); ctx = br.new_context(viewport={"width": 430, "height": 900}, device_scale_factor=2, has_touch=True); pg = ctx.new_page(); errs = []
     pg.on("pageerror", lambda e: errs.append(str(e)))
@@ -18,7 +18,7 @@ with sync_playwright() as p:
         u = r.request.url
         if r.request.method == "OPTIONS": return r.fulfill(status=204, headers=H)
         if u.endswith("/rows"): return r.fulfill(status=200, content_type="application/json", headers=H, body=json.dumps({"asOf": 0, "scope": scope["s"], "rows": {}}))
-        if u.endswith("/positions"): return r.fulfill(status=200, content_type="application/json", headers=H, body=json.dumps({"asOf": 4e9, "balance": {"buyingPower": 3100}, "positions": {}}))
+        if u.endswith("/positions"): return r.fulfill(status=200, content_type="application/json", headers=H, body=json.dumps({"asOf": 4e9, "balance": {"buyingPower": 3100}, "positions": held["p"]}))
         r.fulfill(status=404, headers=H, body="")
     pg.route("https://polywatch-relay-production.up.railway.app/**", relay)
     route_site(pg)
@@ -70,6 +70,16 @@ with sync_playwright() as p:
     check("a return short of the odds is yellow, with the shortfall", "off" in r.get_attribute("class") and "\u2212" in r.inner_text(), (r.get_attribute("class"), r.inner_text()))
     pg.screenshot(path=os.path.join(OUT, "buy-off.png")); pg.click("#buy .x"); openbox()
     check("a fair return is not flagged", "off" not in pg.locator("#buy .opts .opt .r").first.get_attribute("class")); pg.click("#buy .x")
+    check("no position: no position block", pg.evaluate("!document.querySelector('#buy')")); openbox(); check("nothing held: block hidden", not pg.locator("#buy .pos").is_visible()); pg.click("#buy .x")
+    held["p"] = {"m2": {"side": "NO", "qty": 346, "cost": 310, "title": "t"}}; ready(); pg.wait_for_selector(".rw[data-s=m2].own")
+    openbox(); t = T("#buy .pos"); check("held: now, and a dash for after", "$310" in t and "+$36" in t and "\u2013" in t, t)
+    pg.click("#buy .opts .opt >> nth=0"); a = pg.inner_text("#buy .pos .new"); first = float(row[0].strip("$").replace(",", ""))
+    check("after = position plus the pick", f"${310 + first:,.0f}" in a and "+$86" in a, a)
+    pg.screenshot(path=os.path.join(OUT, "buy-position.png")); pg.click("#buy .x")
+    held["p"] = {"m2": {"side": "YES", "qty": 330, "cost": 302, "title": "t"}}; ready(); pg.wait_for_selector(".rw[data-s=m2].own")
+    openbox(); pg.click("#buy .opts .opt >> nth=0"); t = T("#buy .pos")
+    check("other side held: said so, no combined total", "other side" in t.lower() and pg.locator("#buy .pos .new").count() == 0, t)
+    pg.click("#buy .x"); held["p"] = {}
     scope["s"] = "public"; ready(); pg.wait_for_timeout(500)
     with ctx.expect_page() as np: pg.click(".rw[data-s=m2] a.pick")
     np.value.close(); check("a view-only token: still a link", pg.locator("#buy").count() == 0)

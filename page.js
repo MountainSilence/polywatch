@@ -568,6 +568,14 @@ function buyRet(cell,v){
   cell.textContent=v?pct(v.win,v.stake):'';cell.classList.toggle('off',off);
   if(off)cell.append(el('small',null,'\u2212'+(Math.round((100-o)/o*100)-Math.round(v.win/v.stake*100))));
 }
+// what he already holds on this market (the relay's /positions), and after an amount is picked what he would hold once it is added
+function buyPos(P){
+  const box=bk.el.querySelector('.pos'),h=pos&&pos[bk.slug],qty=h?+h.qty:0,paid=h?+h.cost:0;
+  if(!h||(h.side!=='YES'&&h.side!=='NO')||!(qty>0)||!(paid>0)){box.hidden=true;return}
+  const opp=h.side!==bk.side,line=(k,c,w,cls)=>`<div class='g3 ${cls}'><span><span class='k'>${k}</span>${c===null?'\u2013':whole(c)}</span><span class='w'>${c===null?'\u2013':'+'+whole(w)}</span><span class='r'>${c===null?'':pct(w,c)}</span></div>`;
+  box.hidden=false;box.classList.toggle('opp',opp);
+  box.innerHTML=`<div class='ph'>Your position \u00b7 ${h.side}${opp?' (other side)':''}</div>`+line('Now',paid,qty-paid,'now')+(opp?`<div class='note'>You\u2019d be buying against what you hold.</div>`:line('After',P?paid+P.stake:null,P?qty-paid+P.win:null,'new'));
+}
 function buyPaint(){
   if(!bk||bk.done)return;
   const q=s=>bk.el.querySelector(s),lad=bk.lad,B=buyOptions(lad||[]),P=buyPick(),amt=buyAmt();
@@ -585,6 +593,7 @@ function buyPaint(){
   else if(over)det.innerHTML=`<span class='warn'>The book holds at most ${whole(Math.floor(B.max))}.</span> <button type='button' class='max'>Use it</button>`;
   else if(P)det.innerHTML=`${bk.moved?"<span class='warn'>Price changed.</span> ":''}All or nothing at <b>no worse than ${(P.lim*100).toFixed(1)}\u00a2</b> \u00b7 fee included${cash===null?'':` \u00b7 <span class='${P.stake>cash?'warn':''}'>cash ${whole(cash)}</span>`}`;
   else det.innerHTML=bk.moved?"<span class='warn'>Price changed. Pick an amount again.</span>":'Pick an amount to arm the slider.';
+  buyPos(P);
   const sl=q('.sl');sl.classList.toggle('on',!!P);
   sl.querySelector('span').textContent=P?`Slide to buy ${bk.side} \u00b7 ${bk.sel==='c'?whole(amt):usd(P.stake)}`:'Slide to buy';
 }
@@ -610,6 +619,7 @@ function buyClose(){
 function buyLift(){  // keep the box above the on-screen keyboard
   if(!bk||!window.visualViewport)return;const k=innerHeight-visualViewport.height-visualViewport.offsetTop;
   const s=bk.el.querySelector('.bx').style,up=k>80;s.bottom=up?(k+10)+'px':'';s.maxHeight=up?(visualViewport.height-20)+'px':'';  // and no taller than what is left to see
+  if(up){const b=bk.el.querySelector('.bx');b.scrollTop=b.scrollHeight}  // too tall for what is left: show the end (custom, position, slider)
 }
 function buyDone(){
   const P=buyPick();if(!P){bk.reset();return}
@@ -622,7 +632,7 @@ function buyOpen(row){
   const a=row.querySelector('a.pick'),t=row.querySelector('.title>div>div'),name=el('span');
   for(const n of t.childNodes){if(n.classList&&n.classList.contains('tg'))break;name.append(n.cloneNode(true))}
   const w=el('div');w.id='buy';
-  w.innerHTML=`<div class='bx-bg'></div><div class='bx' role='dialog' aria-label='Buy (paper only)'><div class='hdr'><div class='t'></div><button type='button' class='x' aria-label='Close'>\u2715</button></div><div class='sub'><span>Odds <b class='odds'></b> \u00b7 live \u00b7 <em>paper only</em></span><a class='lk' target='_blank' rel='noopener noreferrer'>Open in Polymarket \u2197</a></div><div class='body'><div class='colh'><span>You pay</span><span>To win</span><span>Return</span></div><div class='opts'></div><div class='opt cust'><span class='w'><span class='lb'>Custom</span><span class='in'>$<input type='text' inputmode='decimal' enterkeyhint='done' autocomplete='off' aria-label='Amount to pay'><small>custom</small></span></span><span class='w g'></span><span class='r'></span></div><div class='det'></div><div class='sl'><i>\u00bb</i><span></span></div></div></div>`;
+  w.innerHTML=`<div class='bx-bg'></div><div class='bx' role='dialog' aria-label='Buy (paper only)'><div class='hdr'><div class='t'></div><button type='button' class='x' aria-label='Close'>\u2715</button></div><div class='sub'><span>Odds <b class='odds'></b> \u00b7 live \u00b7 <em>paper only</em></span><a class='lk' target='_blank' rel='noopener noreferrer'>Open in Polymarket \u2197</a></div><div class='body'><div class='colh'><span>You pay</span><span>To win</span><span>Return</span></div><div class='opts'></div><div class='opt cust'><span class='w'><span class='lb'>Custom</span><span class='in'>$<input type='text' inputmode='decimal' enterkeyhint='done' autocomplete='off' aria-label='Amount to pay'><small>custom</small></span></span><span class='w g'></span><span class='r'></span></div><div class='det'></div><div class='pos' hidden></div><div class='sl'><i>\u00bb</i><span></span></div></div></div>`;
   const q=s=>w.querySelector(s);
   q('.t').append(name,' ',el('span','tg '+row.dataset.side.toLowerCase(),row.dataset.side));q('.lk').href=a.href;
   const pod=row.querySelector('.pod'),input=q('input'),sl=q('.sl'),knob=sl.querySelector('i');
