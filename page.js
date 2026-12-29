@@ -380,8 +380,7 @@ function heldRender(){
     const opp=p.side!==r.dataset.side,m=el('span','mine'+(opp?' opp':''));if(opp)m.append(el('b',null,p.side),' ');
     const was=Math.round(p.cost/p.qty*100),d=p.odds===null?null:p.odds-was;m.append(el('span','was',String(was)));
     if(d!==null)m.append(el('em',d<-1?'dn':d>1?'up':'','('+(d>0?'+':d<0?'\u2212':'\u00b1')+Math.abs(d)+')'));
-    m.append(el('q',null,'\u00b7'));
-    m.append(el('span','in',money(p.cost)),' : ',el('span','w',money(p.win)));o.append(m);r.classList.add('own')}
+    m.append(el('q',null,'|'),el('span','in',money(p.cost)),'\u00b7',el('span','w',money(p.win)));o.append(m);r.classList.add('own')}
   const known=L.filter(p=>p.odds!==null),kc=known.reduce((a,p)=>a+p.cost,0),wodds=kc?Math.round(known.reduce((a,p)=>a+p.cost*p.odds,0)/kc):null;
   const nrisk=L.filter(risk).length;
   let det=box.querySelector('details.hd2');
@@ -408,11 +407,11 @@ function heldRender(){
   for(const p of L){
     if(gk(p)!==pk){pk=gk(p);const d=el('div','dv'),t=pk*60;d.append(el('span',null,dl(p)));if(p.end){const s=el('span',null,jclock(new Date(t*1000))+' \u00b7 ');s.append(el('b',null,left(p.end,t)));d.append(s)}list.append(d)}  // a bar per end time: the day at the left, clock time and time left at the right; a day with several end times repeats
     const od=el('span','od'+(risk(p)?' lo':'')),ent=Math.round(p.cost/p.qty*100);
-    od.append(el('span',null,p.odds===null?'\u2013':p.odds+'%'));
-    if(p.odds!==null){const d=p.odds-ent;od.append(el('em','dl'+(d<-1?' dn':d>1?' up':''),(d>0?'+':d<0?'\u2212':'\u00b1')+Math.abs(d)+'%'))}
+    od.append(el('span',null,p.odds===null?'\u2013':String(p.odds)));
+    if(p.odds!==null){const d=p.odds-ent;od.append(el('em','dl'+(d<-1?' dn':d>1?' up':''),'('+(d>0?'+':d<0?'\u2212':'\u00b1')+Math.abs(d)+')'))}
     list.append(ga('hr'+(risk(p)?' risk':''),mkt(p),nameEl(p),od,iv(p.cost,p.val),wn(money(p.win),pc(p))));
   }
-  list.append(ga('ht','https://polymarket.us/portfolio',el('span','nm','Total \u00b7 '+L.length+' position'+(L.length===1?'':'s')),el('span','od',wodds===null?'\u2013':wodds+'%'),iv(ct,L.every(p=>p.val!==null)?L.reduce((a,p)=>a+p.val,0):null),wn(money(wt),'100%')));
+  list.append(ga('ht','https://polymarket.us/portfolio',el('span','nm','Total \u00b7 '+L.length+' position'+(L.length===1?'':'s')),el('span','od',wodds===null?'\u2013':String(wodds)),iv(ct,L.every(p=>p.val!==null)?L.reduce((a,p)=>a+p.val,0):null),wn(money(wt),'100%')));
   det.replaceChildren(sum,list);
 }
 const refreshHeld=async()=>{await pull();heldUpdate();if(pos){await pullOdds();heldUpdate()}};

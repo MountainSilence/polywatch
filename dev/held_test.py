@@ -127,8 +127,8 @@ with sync_playwright() as p:
     P = payload()["positions"]; usd = lambda v: "$" + format(int(v + .5), ",")
     mine = [r for r in own if r["own"]]
     check("the 3 on-page rows we own are tinted, no others", sorted(r["s"] for r in mine) == ["m2", "m3", "m4"] and all(r["bg"] == "rgb(21, 35, 27)" for r in mine) and all(r["t"] is None for r in own if not r["own"]), own)
-    want = lambda r, p: re.fullmatch(("%s " % p["side"] if r["opp"] else "") + "%d(\\([+\u2212\u00b1]\\d+\\))?\u00b7" % int(p["cost"] / p["qty"] * 100 + 0.5) + re.escape(usd(p["cost"]) + " : " + usd(p["qty"] - p["cost"])), r["t"])
-    check("owned rows: odds paid (change), then dollars in : dollars to win", all(want(r, P[r["s"]]) for r in mine), mine)
+    want = lambda r, p: re.fullmatch(("%s " % p["side"] if r["opp"] else "") + "%d(\\([+\u2212\u00b1]\\d+\\))?\\|" % int(p["cost"] / p["qty"] * 100 + 0.5) + re.escape(usd(p["cost"]) + "\u00b7" + usd(p["qty"] - p["cost"])), r["t"])
+    check("owned rows: odds paid (change), then dollars in \u00b7 dollars to win", all(want(r, P[r["s"]]) for r in mine), mine)
     check("owned rows: the amounts end at one right edge", len({r["gap"] for r in mine}) == 1, mine)
     check("the other side is orange with our side in front, our own side is not; no triangle", all(r["opp"] == (P[r["s"]]["side"] != r["side"]) and not r["tri"] for r in mine) and any(r["opp"] for r in mine), mine)
     check("no triangle on the positions themselves", pg.locator(".hv2 .tri").count() == 0)
@@ -140,7 +140,7 @@ with sync_playwright() as p:
     check("M on held positions: the row's own figure when it is on the page", all(hm[k][0] == onrow[k] for k in ("m4", "m3", "m2")), (hm, onrow))
     check("M on held positions: the relay's figure off the page, purple over $100K", hm["off-page"] == ("M:$412K (38x)", "good"), hm)
     check("4 list rows, off-page one included", len(rows) == 4 and any("Fed holds rates in January" in r["name"] for r in rows), rows)
-    check("unknown odds shown as a dash", sum(r["od"] == "\u2013" for r in rows) == 1 and all(r["od"].endswith("%") or r["od"] == "\u2013" for r in rows), rows)
+    check("unknown odds shown as a dash", sum(r["od"] == "\u2013" for r in rows) == 1 and all(r["od"].isdigit() or r["od"] == "\u2013" for r in rows), rows)
     hrefs = pg.evaluate("()=>Object.fromEntries([...document.querySelectorAll('.hv2 .hr')].map(r=>[r.querySelector('.nm').textContent.slice(0,6),[r.tagName,r.getAttribute('href'),r.target,r.rel]]))")
     byname = {k: v for k, v in hrefs.items()}
     check("every position row is a link opening in a new tab", all(v[0] == "A" and v[1] and v[2] == "_blank" and "noopener" in v[3] for v in byname.values()) and len(byname) == 4, byname)
@@ -150,7 +150,7 @@ with sync_playwright() as p:
     check("the Total row is one link to the portfolio page", tot[0] == "A" and tot[1] == "https://polymarket.us/portfolio" and tot[2] == "_blank" and "noopener" in tot[3], tot)
     order_check(pg, "default order")
     check("at risk means held odds below 70%", pg.evaluate("()=>[...document.querySelectorAll('.hv2 .hr')].every(r=>{const o=parseInt(r.querySelector('.od span').textContent);return isNaN(o)||r.classList.contains('risk')===(o<70)})"))
-    check("delta format +X% / -X%", all(__import__("re").fullmatch(r"[+\u2212\u00b1]\d+%", r["dl"]) for r in rows if r["od"] != "\u2013"), rows)
+    check("delta format (+X) / (-X)", all(__import__("re").fullmatch(r"\([+\u2212\u00b1]\d+\)", r["dl"]) for r in rows if r["od"] != "\u2013"), rows)
     check("chip glued to the last word", all(r["glued"] for r in rows))
     check("share sits under win, right-aligned, no separate column", pg.evaluate("()=>{const r=[...document.querySelectorAll('.hv2 .hr')];return r.length>0&&r.every(x=>x.querySelector('.wn .sh'))&&getComputedStyle(r[0]).gridTemplateColumns.split(' ').length===4&&document.querySelectorAll('.hv2 .hh2 span').length===4&&getComputedStyle(r[0].querySelector('.wn')).alignItems.endsWith('-end')}"))
     pv = pg.evaluate("()=>Object.fromEntries([...document.querySelectorAll('.hv2 .hr')].map(r=>[r.querySelector('.nm').textContent.slice(0,6),(r.querySelector('.iv small')||{}).textContent+'|'+((r.querySelector('.iv small')||{}).className)]))")
