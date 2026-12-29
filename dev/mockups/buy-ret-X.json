@@ -1,0 +1,8 @@
+{
+ "name": "buy-ret-X",
+ "description": "buy box return with the difference from the odds' return in parentheses",
+ "css": ".bx .colh,.bx .opt{grid-template-columns:1fr 72px 76px}.bx .opt .r small{margin-left:0;font-size:13px}.bx .opt .r small.dn{color:#f59e0b}.bx .opt .r small.up{color:#4ade80}.bx .opt .r small.fl{color:#8fb09c}",
+ "js": "async()=>{localStorage.setItem('pw_tok','x'.repeat(30));document.querySelector('.rw[data-s=m4] a.pick').click();await new Promise(r=>setTimeout(r,1200));\n const o=+document.querySelector('#buy .odds').textContent,T=Math.round((100-o)/o*100);\n for(const c of document.querySelectorAll('#buy .opt .r')){const s=c.querySelector('small');if(!c.textContent.includes('%'))continue;if(s)s.remove();\n  const d=parseInt(c.textContent)-T;if(false||c.classList.contains('off')){const e=document.createElement('small');if(false)e.className=d>1?'up':d<-1?'dn':'fl';e.textContent='('+(d>0?'+':d<0?'\\u2212':'')+Math.abs(d)+')';c.append(e)}}}",
+ "marks": {},
+ "height": 900
+}

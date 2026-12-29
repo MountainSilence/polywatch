@@ -1,0 +1,8 @@
+{
+ "name": "own-entry-A",
+ "description": "owned rows: original odds in front of dollars in : to win. Figures invented.",
+ "css": ".oi .good,.hm .good{color:#e07aff}.title>div{width:100%}.oi{justify-content:space-between}.mine s{text-decoration:none;color:#8fb09c}.mine em{font-style:normal}.mine q{quotes:none;margin:0 6px;color:#567463}.mine em.up{color:#4ade80}.mine em.dn{color:#f59e0b}.mine em.fl{color:#8fb09c}",
+ "js": "()=>{\n const M={m1:['M:$3.2K','(14x)','warn'],m3:['M:$412K','(38x)','good'],m2:['M:$18.5K','(22x)',''],m5:['M:$134K','(51x)','good'],m4:['M:$61.0K','(19x)','']};\n for(const k in M){const l=document.querySelector('.rw[data-s='+k+'] .oi .l');if(l)l.innerHTML='<span class=\"'+M[k][2]+'\">'+M[k][0]+'</span> <span>'+M[k][1]+'</span>'}\n const own={m3:[82,78,'$543','$119'],m2:[80,11,'$302','$75','YES'],m4:[79,83,'$1,640','$436']};\n for(const k in own){const r=document.querySelector('.rw[data-s='+k+']'),o=own[k],d=o[1]-o[0],c=d>1?'up':d<-1?'dn':'fl';r.classList.add('own');\n  const s=document.createElement('span');s.className='mine'+(o[4]?' opp':'');s.innerHTML=(o[4]?'<b>'+o[4]+'</b> ':'')+'<s>'+o[0]+'</s><em class=\"'+c+'\">('+(d>0?'+':'')+d+')</em>'+'<q>\u00b7</q><span class=\"in\">'+o[2]+'</span> : <span class=\"w\">'+o[3]+'</span>';r.querySelector('.oi').append(s)}\n}",
+ "marks": {},
+ "height": 0
+}

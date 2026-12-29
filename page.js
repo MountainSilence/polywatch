@@ -376,8 +376,11 @@ function heldRender(){
   const pc=p=>p.pct<1?'<1%':Math.round(p.pct)+'%',risk=p=>p.odds!==null&&p.odds<RISKPX*100;  // at risk: the side we hold has slipped below 70% (Rob's call; the scan's own window is still 75%)
   const rows={};document.querySelectorAll('.rw[data-s]').forEach(r=>rows[r.dataset.s]=r);
   for(const p of L){const r=rows[p.slug],e=r?+r.dataset.e:0;p.end=e>0?e:(+pos[p.slug].end>0?+pos[p.slug].end:null)}  // the scan's own end time when the row is on the page, else the relay's
-  for(const p of L){const r=rows[p.slug],o=r&&r.querySelector('.oi');if(!o)continue;  // a row we own: tinted like this panel, with dollars in : dollars to win at the right of its M line; orange with our side in front when we hold the other side
+  for(const p of L){const r=rows[p.slug],o=r&&r.querySelector('.oi');if(!o)continue;  // a row we own: tinted like this panel, with dollars in : dollars to win at the right of its M line; orange with our side in front when we hold the other side; in front, the odds we paid and the move since
     const opp=p.side!==r.dataset.side,m=el('span','mine'+(opp?' opp':''));if(opp)m.append(el('b',null,p.side),' ');
+    const was=Math.round(p.cost/p.qty*100),d=p.odds===null?null:p.odds-was;m.append(el('span','was',String(was)));
+    if(d!==null)m.append(el('em',d<-1?'dn':d>1?'up':'','('+(d>0?'+':d<0?'\u2212':'\u00b1')+Math.abs(d)+')'));
+    m.append(el('q',null,'\u00b7'));
     m.append(el('span','in',money(p.cost)),' : ',el('span','w',money(p.win)));o.append(m);r.classList.add('own')}
   const known=L.filter(p=>p.odds!==null),kc=known.reduce((a,p)=>a+p.cost,0),wodds=kc?Math.round(known.reduce((a,p)=>a+p.cost*p.odds,0)/kc):null;
   const nrisk=L.filter(risk).length;
@@ -603,7 +606,7 @@ const whole=v=>'$'+Math.round(v).toLocaleString('en-US');
 function buyRet(cell,v){
   const o=bk.odds,off=!!v&&o>0&&Math.round(v.stake/(v.stake+v.win)*100)-o>=MISMATCH;
   cell.textContent=v?pct(v.win,v.stake):'';cell.classList.toggle('off',off);
-  if(off)cell.append(el('small',null,'\u2212'+(Math.round((100-o)/o*100)-Math.round(v.win/v.stake*100))));
+  if(off)cell.append(el('small',null,'(\u2212'+(Math.round((100-o)/o*100)-Math.round(v.win/v.stake*100))+')'));
 }
 // what he already holds on this market (the relay's /positions), and after an amount is picked what he would hold once it is added
 function buyPos(P){
