@@ -28,7 +28,7 @@ function passes(S,side,end,mkt){  // an unknown number never hides a row
   if(FT.o!==FDEF.o&&S&&S.p!=null&&(side==='YES'?S.p:1-S.p)*100<FT.o-1e-6)return false;
   return true;
 }
-let lastJ=null;const HID={main:0,short:0};  // the list last drawn; how many rows the filters hide per view (only to word an empty view)
+let lastJ=null;const HID={main:0,sports:0,short:0};  // the list last drawn; how many rows the filters hide per view (only to word an empty view)
 const num=v=>{if(v&&typeof v==='object')v=v.value;v=parseFloat(v);return isNaN(v)?0:v};
 const pxv=v=>{const p=num(v);return p>0&&p<1?p:null};
 const cost=(p,f)=>p+f*p*(1-p);
@@ -88,7 +88,7 @@ function paint(row,S){
   return !!wf&&L.p0>=MINPX-1e-9;
 }
 const $=id=>document.getElementById(id),wrap=document.querySelector('.wrap');
-// views: the normal list (main) and Short-cycle, one container at a time; the chip at the left of the filter line switches
+// views: the normal list (main), Sports and Short-cycle, one container at a time; the chip at the left of the filter line switches
 const VK='pw_view';let VIEW='main',viewBtn=()=>{};
 function setView(v,save){
   if(![...document.querySelectorAll('.vw')].some(x=>x.dataset.v===v))v='main';
@@ -97,6 +97,10 @@ function setView(v,save){
   if(save)try{sessionStorage.setItem(VK,v)}catch(e){}
   tidy();
 }
+// the Sports view's league line: which US leagues to show (none picked = all of them), remembered on this phone
+const LK='pw_leagues',LEAGUES=['nfl','nba','nhl','cfb','cbb','mlb','wnba','mls'],LALWAYS=5;  // the first five always have a button; the rest only when they have rows
+let LG=new Set();try{LG=new Set(JSON.parse(localStorage.getItem(LK)||'[]').filter(x=>LEAGUES.includes(x)))}catch(e){}
+const leagueOff=r=>r.cls==='sports'&&LG.size>0&&!LG.has(String(r.cat).toLowerCase());
 // ---- the page draws all its rows from rows.json ----
 // rows.json (written by the scan) lists every candidate row with its fixed fields plus its book summary at scan time (same shape as the relay's /rows). Grouping, the listed/Watching split at THIS floor and the sorting are done here.
 let srcNote='';
@@ -109,6 +113,7 @@ const jmult=(t,cls)=>{const slow=t===null||Math.round(t)<10;return `<span class=
 const mcls=m=>m>1e5?' good':m<5e3?' warn':'';  // market open interest: over $100K purple (a potential good sign), under $5K yellow (watch out)
 function jsub(r,nowS){  // the right side of a group's bar: "5:29 PM \u00b7 30h"
   const g=new Date(r.grp*1000);
+  if(r.cls==='sports'&&r.start){const m=Math.floor((r.grp-nowS)/60);return jclock(g)+' \u00b7 '+(m>0?'kickoff in '+jspan(m):'started '+jspan(-m)+' ago')}  // sports group by kickoff
   return jclock(g)+' \u00b7 '+jspan(Math.max(0,Math.floor((r.grp-nowS)/60)));
 }
 function jhead(first,d){  // the left side: the date; TODAY / TONIGHT (first group at 5 PM or later) for today
@@ -129,10 +134,10 @@ function jrow(x,nowS){
 const liveS=new Map(),lkey=(slug,side,fee)=>slug+'|'+side+'|'+fee;
 function jbuild(j){
   if(!j||!Array.isArray(j.rows))throw 0;
-  const nowS=Date.now()/1000,V={main:[],short:[]},SM=new Map();for(const k in HID)HID[k]=0;
+  const nowS=Date.now()/1000,V={main:[],sports:[],short:[]},SM=new Map();for(const k in HID)HID[k]=0;
   for(const r of j.rows){  // listed when its book can pay the floor, else Watching (near)
     const l=liveS.get(lkey(r.slug,r.side,r.fee)),S=(l&&Date.now()-l.at<90000?l.S:r.s)||null,wf=S&&S.L&&S.L.w[MIN],ok=!!(wf&&wf[1]>0);SM.set(r.slug,S);
-    const vk=V[r.cls]?r.cls:'main';if(!passes(S,r.side,r.end,mktNow(S,r.mo,r.s&&r.s.st?r.s.st.oi:0,r.mu))){HID[vk]++;continue}
+    const vk=V[r.cls]?r.cls:'main';if(leagueOff(r)){HID[vk]++;continue}if(!passes(S,r.side,r.end,mktNow(S,r.mo,r.s&&r.s.st?r.s.st.oi:0,r.mu))){HID[vk]++;continue}
     V[vk].push({r,S,near:!ok,c:ok?wf[0]/wf[1]:(S&&S.L?cost(S.L.p0,r.fee):1),p:S&&S.L?S.L.T[1]:0});
   }
   for(const k in V){
@@ -426,7 +431,7 @@ async function one(row){
 }
 async function cycle(){
   if(busy)return;busy=true;fails=0;nrel=0;ndir=0;await pullRows();refreshHeld();
-  if(rr&&lastJ&&filtering())for(const r of lastJ.rows){const c=rr[r.slug];if(c&&c.s&&rrAsOf-c.at<=rrStale&&c.m&&c.m[0]===r.side&&Math.abs(c.m[1]-r.fee)<1e-9)liveS.set(lkey(r.slug,r.side,r.fee),{S:c.s,at:Date.now()})}  // rows the filters hide are not on the page: keep their numbers live too, so a redraw judges them on current prices
+  if(rr&&lastJ&&(filtering()||LG.size))for(const r of lastJ.rows){const c=rr[r.slug];if(c&&c.s&&rrAsOf-c.at<=rrStale&&c.m&&c.m[0]===r.side&&Math.abs(c.m[1]-r.fee)<1e-9)liveS.set(lkey(r.slug,r.side,r.fee),{S:c.s,at:Date.now()})}  // rows the filters hide are not on the page: keep their numbers live too, so a redraw judges them on current prices
   const rows=[...document.querySelectorAll('.rw[data-s]')];total=rows.length;let i=0;
   await Promise.all(Array.from({length:6},async()=>{while(i<rows.length)await one(rows[i++])}));
   last=Date.now();busy=false;resort();tidy();stamp();
@@ -441,8 +446,18 @@ function stamp(){
 // the pills above the rows: the floor and the three filters. Tapping one opens its choices under the pills, again closes them. A filter redraws the rows in place; the floor reloads the page in that view.
 {const bar=$('fbar');const pb=el('div','pb'),vt=el('button','vt'),fz=n=>n>=1000?(n/1000)+'K':''+n;let open='';
  vt.id='vt';vt.type='button';vt.dataset.k='v';bar.append(pb);  // which list is shown: it names the current one and opens the two choices, like a filter
- const VIEWS={main:'Main',short:'Short-cycle'},arrow=k=>' <small>'+(k===open?'▴':'▾')+'</small>';
- viewBtn=()=>{vt.innerHTML=VIEWS[VIEW]+arrow('v');vt.classList.toggle('on',VIEW!=='main');vt.setAttribute('aria-expanded',open==='v')};
+ const VIEWS={main:'Main',sports:'Sports',short:'Short-cycle'},arrow=k=>' <small>'+(k===open?'▴':'▾')+'</small>';
+ viewBtn=()=>{vt.innerHTML=VIEWS[VIEW]+arrow('v');vt.classList.toggle('on',VIEW!=='main');vt.setAttribute('aria-expanded',open==='v');leagueLine()};
+ const lgl=el('div','lg');lgl.id='lgl';bar.append(lgl);
+ const leagueLine=()=>{
+  lgl.hidden=VIEW!=='sports';if(lgl.hidden)return;
+  const have=new Set((lastJ?lastJ.rows:[]).filter(r=>r.cls==='sports').map(r=>String(r.cat).toLowerCase()));
+  const show=LEAGUES.filter((k,i)=>i<LALWAYS||have.has(k)||LG.has(k));
+  lgl.innerHTML=['',...show].map(k=>{const on=k?LG.has(k):!LG.size;return "<button type='button' data-l='"+k+"' aria-pressed='"+on+"'"+(on?" class='on'":'')+">"+(k?k.toUpperCase():'All')+"</button>"}).join('')};
+ lgl.onclick=e=>{const b=e.target.closest('button');if(!b)return;const k=b.dataset.l;
+  if(!k)LG.clear();else if(!LG.delete(k))LG.add(k);
+  try{localStorage.setItem(LK,JSON.stringify([...LG]))}catch(x){}
+  if(lastJ)render(lastJ,srcNote);else leagueLine()};
  const pills=['e','s','o','f'].map(k=>{const b=el('button');b.type='button';b.id=k==='f'?'flb':'flt-'+k;b.dataset.k=k;pb.append(b);return b});pb.prepend(vt);  // the filters sit at the right, in thumb reach; the toggle at the left
  const show=()=>{
   for(const b of pills){const k=b.dataset.k,on=k!=='f'&&FT[k]!==FDEF[k];b.innerHTML=(k==='f'?'$'+FL+' floor':FO[k].pill(FT[k]))+arrow(k);b.classList.toggle('on',on);b.setAttribute('aria-expanded',k===open)}
@@ -461,7 +476,7 @@ function stamp(){
   try{localStorage.setItem(FK,String(v))}catch(x){}
   const q=new URLSearchParams(location.search);q.delete('floor');q.set('t',Date.now());try{sessionStorage.setItem('pw_still','1')}catch(x){}location.replace(location.pathname+'?'+q)});
  show()}
-try{if(sessionStorage.getItem(VK)==='short')VIEW='short'}catch(e){}  // kept across reloads, forgotten when the app is closed: it always opens on the normal list
+try{VIEW=sessionStorage.getItem(VK)||'main'}catch(e){}  // kept across reloads, forgotten when the app is closed: it always opens on the normal list
 // ---- motion (Rob, 2026-12-27) ----
 const calm=()=>matchMedia('(prefers-reduced-motion:reduce)').matches;
 // opening: logo and name hold in the middle, move to their corner, then the rest of the page is drawn down like a window shade. A tap or scroll skips it.

@@ -53,6 +53,9 @@ h3 b,.hv2 .dv b{color:#fff;font-weight:inherit}  /* the time left at the end of 
 .pb .vt{margin-right:auto}  /* the view choice at the left; the filters stay at the right */
 @media (max-width:401px){.pb{gap:10px}}  /* five controls on a narrower phone */
 @media (max-width:374px){.pb{gap:8px;padding:3px 8px 4px}}
+.lg{display:flex;gap:6px;padding:7px 10px;background:#141c2e;border-bottom:1px solid #26385a}.lg[hidden]{display:none}
+.lg button{flex:1;min-width:0;font:inherit;font-size:12px;font-weight:700;padding:5px 0;border-radius:8px;border:1px solid #26385a;background:#17233b;color:#cbd5e1;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.lg button.on{border-color:#bef264;background:#1c2b1a;color:#bef264}
 .flsheet{background:#0f1626;border-top:1px solid #26385a;border-bottom:1px solid #26385a;padding:8px 10px 10px;margin-bottom:8px}
 .flsheet .t{font-size:10px;font-weight:700;letter-spacing:.06em;color:#64748b;margin:0 0 6px}
 .flsheet .r{display:flex;gap:6px}

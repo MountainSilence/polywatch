@@ -28,7 +28,7 @@ except ImportError:  # in the repo the scan's module sits one folder up; in the 
     import screen
 
 HARD = ("done (best return under 1%)", "never traded", "one-sided/empty", "price outside bands", "no buy-side book", "not open")
-FIXED = ("event", "title", "out", "side", "fee", "cls", "cat", "chip", "end", "grp", "mo", "mt")   # a row's fixed fields (everything but its book summary "s")
+FIXED = ("event", "title", "out", "side", "fee", "cls", "cat", "chip", "end", "grp", "start", "mo", "mt")   # a row's fixed fields (everything but its book summary "s")
 LOOSE = {"mo": 0.05, "mt": 0.05}   # market open interest and turnover drift between the scan's clock and now: compared to within 5%
 _quiet = lambda *a, **k: None
 

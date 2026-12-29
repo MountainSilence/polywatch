@@ -38,19 +38,19 @@ OI.update({'m6':'4000','m7':'4000','m8':'4000'})
 EV += [ev(6,"Near Miss Thin Book","Outcome X",.88,.90,h(40),100,100),   # in the price band but book too thin: goes to the Watching list
        ev(7,"Done Outcome","Outcome Y",.97,.99,h(41),50000,100),          # best price returns < 1%: dropped as "done"
        ev(8,"Near Miss In A Listed Group","Outcome Z",.86,.88,T55,100,100)]  # same end time as m4: lands in m4's group drawer
-# sports markets (m9, m10, m12, m14, m15 here) are never scanned (removed 2026-12-20): they stay in the mock so a test can check that none of them reaches the rows; m11 and m13 are short-cycle (own view)
+# sports: only US leagues are scanned (series slug). m9 and m10 are Italian soccer (dropped), m14 (NBA) and m15 (college football) are rows in the Sports view; m11 and m13 are short-cycle (own view)
 OI.update({'m9':'6000','m10':'6000','m11':'3000'})
-EV += [ev(9,"Atalanta BC vs. SSC Napoli","Tie (Reg. Time)",.23,.24,h(20),5000,5000,cat="sports",evx={"startTime":iso(h(9))}),
-       ev(10,"Torino FC vs. Cagliari Calcio","Cagliari Calcio (Reg. Time)",.23,.24,h(20),5000,5000,cat="sports",evx={"startTime":iso(h(13))}),
+EV += [ev(9,"Atalanta BC vs. SSC Napoli","Tie (Reg. Time)",.23,.24,h(20),5000,5000,cat="sports",evx={"startTime":iso(h(9)),"seriesSlug":"sea-2026"}),
+       ev(10,"Torino FC vs. Cagliari Calcio","Cagliari Calcio (Reg. Time)",.23,.24,h(20),5000,5000,cat="sports",evx={"startTime":iso(h(13)),"seriesSlug":"sea-2026"}),
        ev(11,"BTC Up or Down Hourly","Dec 20, 1:00AM - 2:00AM",.80,.82,h(2),3000,3000,cat="crypto",evx={"tags":["up-or-down"]})]
-# two-team game markets as the API sends them (marketType moneyline, the sides are the two teams): sports, so they must be dropped too
+# two-team game markets as the API sends them (marketType moneyline, the sides are the two teams)
 OI.update({'m14':'6000','m15':'6000'})
 game=lambda a,b:{"marketType":"moneyline","marketSides":[{"description":a.split()[-1],"long":True,"identifier":"x","team":{"name":a}},{"description":b.split()[-1],"long":False,"identifier":"x","team":{"name":b}}]}
-EV += [ev(14,"UTA Jazz vs. CLE Cavaliers","Utah Jazz vs Cleveland Cavaliers",.23,.24,h(20),5000,5000,cat="sports",evx={"startTime":iso(h(10))},mx=game("Utah Jazz","Cleveland Cavaliers")),
-       ev(15,"UTSA vs. Air Force","UTSA vs Air Force",.82,.83,h(20),5000,5000,cat="sports",evx={"startTime":iso(h(11))},mx=game("UTSA","Air Force"))]
-# beyond the 2-day window for short-cycle (the main list keeps 7 days; m12 is a sports market as well): these two must never reach the page
+EV += [ev(14,"UTA Jazz vs. CLE Cavaliers","Utah Jazz vs Cleveland Cavaliers",.23,.24,h(20),5000,5000,cat="sports",evx={"startTime":iso(h(10)),"seriesSlug":"nba-2025"},mx=game("Utah Jazz","Cleveland Cavaliers")),
+       ev(15,"UTSA vs. Air Force","UTSA vs Air Force",.82,.83,h(20),5000,5000,cat="sports",evx={"startTime":iso(h(11)),"seriesSlug":"cfb-2026"},mx=game("UTSA","Air Force"))]
+# beyond the 2-day window for short-cycle (the main list keeps 7 days; m12 is an NFL market as well): these two must never reach the page
 OI.update({'m12':'6000','m13':'3000'})
-EV += [ev(12,"Season Winner Far Out","Team Z",.23,.24,h(72),5000,5000,cat="sports",evx={"startTime":iso(h(70))}),
+EV += [ev(12,"Season Winner Far Out","Team Z",.23,.24,h(72),5000,5000,cat="sports",evx={"startTime":iso(h(70)),"seriesSlug":"nfl-2025"}),
        ev(13,"BTC price at 5 PM ET on a day 3 days out","Above 90k",.80,.82,h(72),3000,3000,cat="crypto",evx={"tags":["up-or-down"]})]
 BOOKS["m4"]["marketData"]["offers"]=[{"px":amt(.83),"qty":"400"},{"px":amt(.97),"qty":"90000"}]
 BOOKS["m4"]["marketData"]["bids"]=[{"px":amt(.82),"qty":"3000"}]

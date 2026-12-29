@@ -6,7 +6,7 @@ on:
     inputs:
       include:
         description: "classes to let in, comma separated (only: short)"
-        default: "short"
+        default: "sports,short"
 permissions:
   contents: read
 jobs:

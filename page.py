@@ -8,7 +8,7 @@ from screen import BASE, DAYS_AHEAD, MIN_PROFIT, PRICE_CAP
 SITE = "https://mountainsilence.github.io/polywatch/"
 RELAY_URL = os.environ.get("RELAY_URL", "https://polywatch-relay-production.up.railway.app")  # public address; the bearer token lives only on Rob's phone
 WINS = (50, 100, 200)  # every row shows the stake needed to win each of these (as far as its book goes)
-VIEWS = (("main", "Main", ""), ("short", "Short-cycle", "short"))  # key, name, candidate class
+VIEWS = (("main", "Main", ""), ("sports", "Sports", "sports"), ("short", "Short-cycle", "short"))  # key, name, candidate class
 
 def read(name):
     with open(os.path.join(HERE, name), encoding="utf-8") as f: return f.read()
