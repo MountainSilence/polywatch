@@ -18,7 +18,7 @@ def serve(state):
         else: route.fulfill(status=404,body="")
     return handler
 def rows(pg):
-    return pg.evaluate("""()=>[...document.querySelectorAll('.rw[data-s]')].map(r=>({s:r.dataset.s,cls:r.className,hot:r.classList.contains('hot'),day:(()=>{let e=r.closest('.wd')||r;while(e&&e.tagName!=='H3')e=e.previousElementSibling;return e?[...e.children].map(x=>x.textContent).join(' / '):''})(),inWatch:!!r.closest('.wd'),pl:[...r.querySelectorAll('.ln')].map(l=>[...l.querySelectorAll('span')].map(x=>x.textContent).join(',')).join(' / ')}))""")
+    return pg.evaluate("""()=>[...document.querySelectorAll('.rw[data-s]')].map(r=>({s:r.dataset.s,cls:r.className,odds:(r.querySelector('.pod')||{}).textContent||'',hot:r.classList.contains('hot'),day:(()=>{let e=r.closest('.wd')||r;while(e&&e.tagName!=='H3')e=e.previousElementSibling;return e?[...e.children].map(x=>x.textContent).join(' / '):''})(),inWatch:!!r.closest('.wd'),pl:[...r.querySelectorAll('.ln')].map(l=>[...l.querySelectorAll('span')].map(x=>x.textContent).join(',')).join(' / ')}))""")
 with sync_playwright() as p:
     br=p.chromium.launch()
     def run(state,shot=None,open_watch=False):
@@ -38,10 +38,15 @@ with sync_playwright() as p:
     r2,head2=run(st,os.path.join(OUT,"live.png"),open_watch=True)
     print("AFTER BOOK CHANGES:",head2)
     for x in r2: print("  ",x['s'],("watch" if x['inWatch'] else "main"),x['day'],x['cls'],x['pl'])
-    # 4) m2 (listed below m3 in the same end-time group) gets a much cheaper book -> should re-sort above m3
-    st=copy.deepcopy(books)
-    st['m2']['marketData']['bids']=[{"px":amt(.24),"qty":"5000"}]  # m2 buys NO against the bids, so NO costs 0.76
-    r3,_=run(st)
-    order=[x['s'] for x in r3 if not x['inWatch']]
-    print("RESORT:", "OK" if order.index('m2')<order.index('m3') else "FAIL", order)
+    # 4) rows of one end time run lowest odds first: m2 starts on one side of m3, then its live price moves its odds past m3's and it must cross over
+    odds=lambda R:{x['s']:int(x['odds']) for x in R if x['odds'].isdigit()}
+    pos=lambda R:[x['s'] for x in R if not x['inWatch']]
+    def follows(R):
+        o,order=odds(R),pos(R); return (o['m2']<o['m3'])==(order.index('m2')<order.index('m3'))
+    seen=[]
+    for no_cost in (.76,.98):  # m2 buys NO: these books put NO's odds near 76, then near 98
+        st=copy.deepcopy(books); yes=round(1-no_cost,2)
+        st['m2']['marketData']['bids']=[{"px":amt(yes),"qty":"20000"}]; st['m2']['marketData']['offers']=[{"px":amt(round(yes+.01,2)),"qty":"20000"}]
+        R,_=run(st); seen.append((follows(R),odds(R)['m2']<odds(R)['m3'],odds(R),pos(R)))
+    print("RESORT:", "OK" if all(x[0] for x in seen) and seen[0][1]!=seen[1][1] else "FAIL", seen)
     br.close()

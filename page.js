@@ -65,6 +65,8 @@ function summarize(md,side,fee,tiers){
   return {o:open,p:p===null?null:rd(p),L,st};
 }
 const MISMATCH=3;
+// odds as the row shows them (whole points, the side we'd buy; null when unknown) and the key the rows are ordered by: unknown goes last
+const oddsOf=(S,side)=>!S||S.p==null?null:Math.round((side==='YES'?S.p:1-S.p)*100),okey=o=>o===null?101:o;
 const pct=(win,stake)=>Math.round(win/stake*100)+'%';  // returns are shown as whole numbers (sorting uses the exact cost)
 const ln=(c,st,wn,t,off)=>`<div class='ln ${c}'><span>${usd(st)}</span><span>${usd(wn)}</span><span class='pc${off?' off':''}'>${t}</span></div>`;
 // the drawer's "best:" line: a whole-book line with the label in the odds cell, so its columns line up with the rows'
@@ -79,7 +81,7 @@ function paint(row,S){
   const pts=shown.map((w,i)=>[L.w[w][0],w,'c'+(i+1)]);
   if(!shown.length||pT-shown[shown.length-1]>=1)pts.push([sT,pT,'c4']);
   // odds = the chance of the side we'd buy. The return is flagged when the all-in cost of the first line is MISMATCH points or more above the odds (the book is too thin, or too wide, for the odds to mean that return)
-  const side=row.dataset.side,odds=S.p==null?null:Math.round((side==='YES'?S.p:1-S.p)*100);
+  const odds=oddsOf(S,row.dataset.side);row.dataset.o=okey(odds);
   const off=odds!==null&&pts.length&&Math.round(pts[0][0]/(pts[0][0]+pts[0][1])*100)-odds>=MISMATCH;
   let prev=null;  // each line's average return, written only when it differs from the line above (same rule as the Python render)
   pl.innerHTML=pts.map(([st,wn,c],i)=>{const t=pct(wn,st),h=ln(c,st,wn,t===prev?'':t,!i&&off);prev=t;return h}).join('')+(pts.length?`<span class='pod' style='grid-row:1/span ${pts.length}'>${odds===null?'\u2013':odds}</span>`:'');
@@ -121,7 +123,7 @@ function jrow(x,nowS){
   const tail=r.out?`:<span class='out'> ${jesc(r.out)}</span>`:'';
   const chip=r.chip==='n'?"<span class='chip n'>NARROWS</span>":r.chip==='d'?"<span class='chip d'>BY DATE</span>":'';
   const left=hasM?`<span class='mv${mcls(r.mo)}'>M:${usd(r.mo)}</span> ${jmult(r.mt==null?null:r.mt)}`:r.mu?`<span class='mq warn'>M:?</span>`:`<span class='ov${mcls(oi)}'>M:${usd(oi)}</span> ${jmult(t,'ot')}`;  // one outcome: its open interest IS the market's; mu: several outcomes and no total could be made
-  return `<div class='rw' data-s='${jesc(r.slug)}' data-side='${r.side}' data-f='${r.fee}'${x.near?' data-near=1':''} data-d='${jday(g)}' data-m='${Math.floor(r.grp/60)}' data-g='${jesc(jsub(r,nowS))}' data-c='${x.c.toFixed(6)}' data-p='0' data-k='0' data-e='${r.end}' data-oi='${oi0.toFixed(2)}' data-mi='${hasM?r.mo:''}'><div class='row'><a class='title' href='${jesc(eurl)}' target='_blank' rel='noopener noreferrer'><div><div>${jesc(r.title)}${tail} <span class='tg ${r.side.toLowerCase()}'>${r.side}</span> <span class='cat'>${jesc(r.cat)}</span>${chip}</div><div class='oi'><span class='l'>${left}</span></div></div></a><a class='pick' href='${jesc(ourl)}' target='_blank' rel='noopener noreferrer'><div class='b2'><div class=pl></div></div></a></div></div>`;
+  return `<div class='rw' data-s='${jesc(r.slug)}' data-side='${r.side}' data-f='${r.fee}'${x.near?' data-near=1':''} data-d='${jday(g)}' data-m='${Math.floor(r.grp/60)}' data-g='${jesc(jsub(r,nowS))}' data-c='${x.c.toFixed(6)}' data-o='${okey(oddsOf(S,r.side))}' data-p='0' data-k='0' data-e='${r.end}' data-oi='${oi0.toFixed(2)}' data-mi='${hasM?r.mo:''}'><div class='row'><a class='title' href='${jesc(eurl)}' target='_blank' rel='noopener noreferrer'><div><div>${jesc(r.title)}${tail} <span class='tg ${r.side.toLowerCase()}'>${r.side}</span> <span class='cat'>${jesc(r.cat)}</span>${chip}</div><div class='oi'><span class='l'>${left}</span></div></div></a><a class='pick' href='${jesc(ourl)}' target='_blank' rel='noopener noreferrer'><div class='b2'><div class=pl></div></div></a></div></div>`;
 }
 // the newest summary this page has seen per row, so a redraw never steps back to the list's older numbers
 const liveS=new Map(),lkey=(slug,side,fee)=>slug+'|'+side+'|'+fee;
@@ -143,7 +145,7 @@ function jbuild(j){
       for(const m of ms){
         const G=D[m],any=G.l[0]||G.w[0];
         out.push(jbar(d,m,day,jsub(any.r,nowS)));
-        G.l.sort((a,b)=>a.c-b.c||a.r.end-b.r.end||b.p-a.p).forEach(x=>out.push(jrow(x,nowS)));  // best return first, as the scan sorts
+        G.l.sort((a,b)=>okey(oddsOf(a.S,a.r.side))-okey(oddsOf(b.S,b.r.side))||a.c-b.c||a.r.end-b.r.end||b.p-a.p).forEach(x=>out.push(jrow(x,nowS)));  // lowest odds first, then best return
         if(G.w.length){
           G.w.sort((a,b)=>b.p-a.p);const T=G.w[0].S&&G.w[0].S.L?G.w[0].S.L.T:null;  // nearest to qualifying first; the bar shows the best one's whole-book line
           const best=T&&T[0]>0?bestLn(T[0],T[1]):'';
@@ -220,9 +222,9 @@ async function refresh(){
     await draw();rewarm();
   }finally{drawing=false}
 }
-// a Watching row whose book refilled moves out of its group's drawer into the listed rows of the same group, in its live return order, with the lime edge
+// a Watching row whose book refilled moves out of its group's drawer into the listed rows of the same group, in its live odds order
 function place(row){
-  const W=row.closest('.vw')||wrap,d=row.dataset.d,m=+row.dataset.m,c=+row.dataset.c,e=+row.dataset.e,bars=[...W.children].filter(x=>x.tagName==='H3');
+  const W=row.closest('.vw')||wrap,d=row.dataset.d,m=+row.dataset.m,bars=[...W.children].filter(x=>x.tagName==='H3');
   const stop=x=>!x||x.tagName==='H3'||x.classList.contains('wd');  // a group's rows end at the next bar or its drawer
   W.querySelectorAll(':scope>p').forEach(p=>p.remove());
   let start=bars.find(x=>+x.dataset.m===m);
@@ -233,16 +235,18 @@ function place(row){
   }
   let nx=start.nextElementSibling;
   while(!stop(nx)){
-    if(nx.classList.contains('rw')&&(+nx.dataset.c>c||(+nx.dataset.c===c&&+nx.dataset.e>e)))break;
+    if(nx.classList.contains('rw')&&rowCmp(nx,row)>0)break;
     nx=nx.nextElementSibling;
   }
   W.insertBefore(row,nx);
 }
-// after each refresh, re-sort every same-end-time group in the main list by live $50-line return (dimmed rows last), as the scan does
+// the order inside a same-end-time group: lowest odds first, then the better floor-line return, then the earlier end
+const rowCmp=(a,b)=>(+a.dataset.o-+b.dataset.o)||(+a.dataset.c-+b.dataset.c)||(+a.dataset.e-+b.dataset.e);
+// after each refresh, re-sort every same-end-time group by the live odds (dimmed rows last)
 function resort(){
   document.querySelectorAll('.vw').forEach(W=>{  // each view on its own
   const kids=[...W.children];let seg=[];
-  const flush=()=>{if(seg.length>1){const s=[...seg].sort((a,b)=>(a.classList.contains('dim')-b.classList.contains('dim'))||(+a.dataset.c-+b.dataset.c)||(+a.dataset.e-+b.dataset.e));
+  const flush=()=>{if(seg.length>1){const s=[...seg].sort((a,b)=>(a.classList.contains('dim')-b.classList.contains('dim'))||rowCmp(a,b));
     if(s.some((r,i)=>r!==seg[i])){const after=seg[seg.length-1].nextSibling;s.forEach(r=>W.insertBefore(r,after))}}seg=[]};
   for(const x of kids){if(x.classList&&x.classList.contains('rw'))seg.push(x);else flush()}flush();
   });
