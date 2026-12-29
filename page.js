@@ -283,18 +283,18 @@ function tidy(){
 }
 // ---- held positions (private): fetched from the token-protected relay with a bearer token kept only in this phone's localStorage ----
 const RELAY='__RELAY__',TK='pw_tok',HO='pw_held_open';
-let pos=null,bal=null,hstate='off';  // pos: slug -> {side, qty, cost, name}; null = hide every marker (no token, relay stale, or failing)
+let pos=null,bal=null,hstate='off',trade=null;  // trade: {max} when the relay will place real orders for this token (the owner's only)  // pos: slug -> {side, qty, cost, name}; null = hide every marker (no token, relay stale, or failing)
 const tok=()=>{try{return localStorage.getItem(TK)||''}catch(e){return ''}};
 async function pull(){
-  const t=tok();if(!t||rrScope==='public'){pos=null;bal=null;hstate='off';return}  // a public token (a view for someone else) has no positions to show
+  const t=tok();if(!t||rrScope==='public'){pos=null;bal=null;trade=null;hstate='off';return}  // a public token (a view for someone else) has no positions to show
   const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),8000);
   try{
     const r=await fetch(RELAY+'/positions',{headers:{Authorization:'Bearer '+t},cache:'no-store',signal:ctl.signal});
     if(!r.ok)throw 0;
     const j=await r.json();
     if(!j||!j.positions||typeof j.positions!=='object'||Date.now()/1000-j.asOf>600)throw 0;
-    pos=j.positions;bal=j.balance&&typeof j.balance==='object'?j.balance:null;hstate='ok';  // bal: cash fields from the account balance (dollars)
-  }catch(e){pos=null;bal=null;hstate='bad'}finally{clearTimeout(to)}
+    pos=j.positions;bal=j.balance&&typeof j.balance==='object'?j.balance:null;hstate='ok';trade=j.trade&&+j.trade.max>0?{max:+j.trade.max}:null;  // bal: cash fields from the account balance (dollars)
+  }catch(e){pos=null;bal=null;trade=null;hstate='bad'}finally{clearTimeout(to)}
 }
 const el=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e};
 const money=n=>'$'+Math.round(n).toLocaleString('en-US'),kfmt=n=>n>=1000?'$'+(n/1000).toFixed(1)+'K':money(n);
@@ -547,8 +547,9 @@ if(navigator.standalone===true){
   };
   document.addEventListener('touchend',end);document.addEventListener('touchcancel',end);
 }
-// ---- buy box: PAPER ONLY (Rob, 2026-12-28) ----
-// With the relay token saved, tapping a row's numbers opens a box over the page instead of the Polymarket link (the title side keeps its link). Sliding places NO order: the only request the box makes is the same public book read the rows use.
+// ---- buy box (Rob, 2026-12-28) ----
+// With a relay token saved, tapping a row's numbers opens a box over the page instead of the Polymarket link (the title side keeps its link).
+// PAPER unless the relay said this token may trade (`trade`): paper sends nothing. Live: one POST /order per slide, a fill-or-kill limit order, never retried.
 let bk=null;  // the open box's state; null when closed
 function buyWalk(lad,stake){let s=0,w=0,lim=null;for(const [p,q,f] of lad){const c=cost(p,f);if(c>=1||stake-s<1e-9)break;const take=Math.min(q,(stake-s)/c);s+=c*take;w+=(1-c)*take;lim=p}return {stake:s,win:w,lim}}  // spend up to `stake` from the best price up: what it wins, and the worst price it takes
 function buyOptions(lad){  // the row's lines: the floor's three win sizes as far as the book goes; when it can't pay all three, also the whole book
@@ -562,7 +563,20 @@ function buyPick(){  // the chosen amount with what it wins on the current book;
   if(!bk||!bk.lad||!bk.sel)return null;
   const stake=bk.sel==='c'?buyAmt():(buyOptions(bk.lad).o.find(x=>x.k===bk.sel)||{}).stake;
   if(!stake||stake>walk(bk.lad,Infinity)[0]+0.005)return null;
-  return buyWalk(bk.lad,stake);
+  if(bk.live&&(stake>bk.live.max+0.005||buyOpposite()))return null;
+  return buyOrder(stake);
+}
+const buyOpposite=()=>{const h=pos&&pos[bk.slug];return !!h&&+h.qty>0&&h.side!==bk.side};
+function buyOrder(stake){  // live orders are in whole contracts, so what is paid rounds down a little
+  const v=buyWalk(bk.lad,stake);if(!bk.live)return v;
+  let qty=Math.floor(v.stake+v.win+1e-6);
+  while(qty>=1){
+    let left=qty,s=0,lim=null,top=0;for(const [p,q,f] of bk.lad){if(left<=1e-9)break;const c=cost(p,f);if(c>=1)break;const t=Math.min(q,left);s+=c*t;left-=t;lim=p;top=c}
+    const most=Math.floor(bk.live.max/top+1e-9);   // the relay caps every contract priced at the limit, so size to that
+    if(qty<=most||left>1e-9)return {stake:s,win:qty-left-s,lim,qty};
+    qty=most;
+  }
+  return null;
 }
 const buyRate=x=>x.win/x.stake;
 const whole=v=>'$'+Math.round(v).toLocaleString('en-US');
@@ -587,13 +601,16 @@ function buyPaint(){
   const list=q('.opts'),sig=B.o.map(x=>x.k).join();
   if(list.dataset.sig!==sig){list.dataset.sig=sig;list.innerHTML=B.o.map(x=>`<button type='button' class='opt' data-k='${x.k}'><span class='w'></span><span class='w g'></span><span class='r'></span></button>`).join('')}
   for(const b of list.children){const x=B.o.find(o=>o.k===b.dataset.k),v=buyWalk(lad,x.stake),tag=x.k==='w'+MIN?'your floor':x.k==='all'?'whole book':'';
-    b.children[0].innerHTML=usd(v.stake)+(tag?`<small>${tag}</small>`:'');b.children[1].textContent='+'+usd(v.win);buyRet(b.children[2],v);b.classList.toggle('on',bk.sel===x.k)}
+    const big=!!bk.live&&x.stake>bk.live.max+0.005;b.disabled=big;if(big&&bk.sel===x.k)bk.sel=null;
+    b.children[0].innerHTML=usd(v.stake)+(big?`<small>over ${whole(bk.live.max)} limit</small>`:tag?`<small>${tag}</small>`:'');b.children[1].textContent='+'+usd(v.win);buyRet(b.children[2],v);b.classList.toggle('on',bk.sel===x.k)}
   const cu=q('.cust'),typed=bk.sel==='c',v=typed&&amt&&lad?buyWalk(lad,amt):null,over=typed&&lad&&amt>B.max+0.005;
   cu.classList.toggle('on',typed);cu.classList.toggle('open',typed);
   cu.querySelector('.g').textContent=v&&!over?'+'+whole(v.win):'';if(v&&!over)buyRet(cu.querySelector('.r'),v);else{const r=cu.querySelector('.r');r.classList.remove('off');r.textContent=typed?'':'enter amount \u203a'}
   const det=q('.det'),cash=bal&&Number.isFinite(+bal.buyingPower)?+bal.buyingPower:null;
   if(!lad)det.textContent=bk.fail?'Couldn\u2019t read the order book. Trying again.':bk.closed?'This market is not open.':'Reading the order book\u2026';
   else if(!B.max)det.textContent='Nothing to buy up to '+Math.round(CAP*100)+'\u00a2 right now.';
+  else if(bk.live&&buyOpposite())det.innerHTML="<span class='warn'>Buying against a side you hold is off here.</span> Use Polymarket.";
+  else if(bk.live&&typed&&amt>bk.live.max+0.005&&B.max>bk.live.max)det.innerHTML=`<span class='warn'>The limit is ${whole(bk.live.max)} a trade.</span> <button type='button' class='max'>Use it</button>`;
   else if(over)det.innerHTML=`<span class='warn'>The book holds at most ${whole(Math.floor(B.max))}.</span> <button type='button' class='max'>Use it</button>`;
   else if(P)det.innerHTML=`${bk.moved?"<span class='warn'>Price changed.</span> ":''}All or nothing at <b>no worse than ${(P.lim*100).toFixed(1)}\u00a2</b> \u00b7 fee included${cash===null?'':` \u00b7 <span class='${P.stake>cash?'warn':''}'>cash ${whole(cash)}</span>`}`;
   else det.innerHTML=bk.moved?"<span class='warn'>Price changed. Pick an amount again.</span>":'Pick an amount to arm the slider.';
@@ -628,22 +645,49 @@ function buyLift(){  // keep the box above the on-screen keyboard
 function buyDone(){
   const P=buyPick();if(!P){bk.reset();return}
   bk.done=true;clearInterval(bk.timer);bk.input.blur();
+  if(bk.live)return buySend(P);
   bk.el.querySelector('.body').innerHTML=`<div class='done'><div class='paper'>PAPER TRADE</div><h4>No trade was made</h4><p>Nothing was sent to Polymarket and no money moved.</p><div class='would'><span>Would have bought</span><b class='wa'></b><span>For</span><b class='wf'></b><span>To win</span><b class='ww'></b><span>No worse than</span><b class='wl'></b></div><button type='button' class='btn'>Done</button></div>`;
   const q=s=>bk.el.querySelector(s);q('.wa').textContent=bk.side;q('.wf').textContent=whole(P.stake);q('.ww').textContent='+'+whole(P.win);q('.wl').textContent=(P.lim*100).toFixed(1)+'\u00a2';
+}
+function buyShow(tag,cls,head,text,rows){
+  if(!bk)return;
+  bk.el.querySelector('.body').innerHTML=`<div class='done'><div class='paper ${cls}'></div><h4></h4><p></p><div class='would'></div><a class='lk' href='https://polymarket.us/portfolio' target='_blank' rel='noopener noreferrer'>Check in Polymarket \u2197</a><button type='button' class='btn'>Done</button></div>`;
+  const q=s=>bk.el.querySelector(s);q('.paper').textContent=tag;q('.done h4').textContent=head;q('.done p').textContent=text;
+  if(!rows)q('.would').remove();else for(const [k,v] of rows)q('.would').append(el('span',null,k),el('b',null,v));
+}
+async function buySend(P){  // one POST, never repeated: with no answer we don't know whether it went through, and say that
+  const b=bk;b.sending=true;
+  buyShow('SENDING','wait','Placing the order\u2026',`Buy ${P.qty} ${b.side} at no worse than ${(P.lim*100).toFixed(1)}\u00a2.`);
+  b.el.querySelector('.btn').hidden=true;
+  const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),25000);let j=null;
+  try{
+    const r=await fetch(RELAY+'/order',{method:'POST',headers:{Authorization:'Bearer '+tok(),'Content-Type':'application/json'},signal:ctl.signal,
+      body:JSON.stringify({id:crypto.randomUUID(),slug:b.slug,side:b.side,qty:P.qty,limit:+P.lim.toFixed(4)})});
+    j=await r.json();
+    if(!j.result)j=r.status>=400&&r.status<500?{result:'rejected',why:'The relay refused it ('+r.status+').'}:null;
+  }catch(e){j=null}finally{clearTimeout(to);b.sending=false}
+  if(bk!==b)return;
+  const res=j&&j.result,all=[['Bought',`${P.qty} ${b.side}`],['No worse than',(P.lim*100).toFixed(1)+'\u00a2'],['Paid at most',whole(P.stake)],['To win at least','+'+whole(P.win)]];
+  if(res==='filled')buyShow('BOUGHT','ok','Order filled','Real money. Your position updates shortly.',all);
+  else if(res==='none')buyShow('NOT FILLED','',"Nothing was bought",'The price or size was gone, so the whole order was canceled.');
+  else if(res==='rejected')buyShow('NOT PLACED','','Nothing was bought',String(j.why||'The order was refused.'));
+  else if(res==='partial')buyShow('PARTLY FILLED','wait','Only part was bought',`${j.filled} of ${P.qty} contracts. Check Polymarket.`);
+  else buyShow('UNKNOWN','wait','It may or may not have gone through','Check Polymarket before trying again.');
 }
 function buyOpen(row){
   buyClose();
   const a=row.querySelector('a.pick'),t=row.querySelector('.title>div>div'),name=el('span');
   for(const n of t.childNodes){if(n.classList&&n.classList.contains('tg'))break;name.append(n.cloneNode(true))}
   const w=el('div');w.id='buy';
-  w.innerHTML=`<div class='bx-bg'></div><div class='bx' role='dialog' aria-label='Buy (paper only)'><div class='hdr'><div class='t'></div><button type='button' class='x' aria-label='Close'>\u2715</button></div><div class='sub'><span>Odds <b class='odds'></b> \u00b7 live \u00b7 <em>paper only</em></span><a class='lk' target='_blank' rel='noopener noreferrer'>Open in Polymarket \u2197</a></div><div class='body'><div class='colh'><span>You pay</span><span>To win</span><span>Return</span></div><div class='opts'></div><div class='opt cust'><span class='w'><span class='lb'>Custom</span><span class='in'>$<input type='text' inputmode='decimal' enterkeyhint='done' autocomplete='off' aria-label='Amount to pay'><small>custom</small></span></span><span class='w g'></span><span class='r'></span></div><div class='det'></div><div class='pos' hidden></div><div class='sl'><i>\u00bb</i><span></span></div></div></div>`;
-  const q=s=>w.querySelector(s);
+  w.innerHTML=`<div class='bx-bg'></div><div class='bx' role='dialog' aria-label='Buy (paper only)'><div class='hdr'><div class='t'></div><button type='button' class='x' aria-label='Close'>\u2715</button></div><div class='sub'><span>Odds <b class='odds'></b> \u00b7 live \u00b7 <em class='mode'></em></span><a class='lk' target='_blank' rel='noopener noreferrer'>Open in Polymarket \u2197</a></div><div class='body'><div class='colh'><span>You pay</span><span>To win</span><span>Return</span></div><div class='opts'></div><div class='opt cust'><span class='w'><span class='lb'>Custom</span><span class='in'>$<input type='text' inputmode='decimal' enterkeyhint='done' autocomplete='off' aria-label='Amount to pay'><small>custom</small></span></span><span class='w g'></span><span class='r'></span></div><div class='det'></div><div class='pos' hidden></div><div class='sl'><i>\u00bb</i><span></span></div></div></div>`;
+  const q=s=>w.querySelector(s),live=trade;
+  q('.mode').textContent=live?'real money':'paper only';q('.mode').classList.toggle('real',!!live);
   q('.t').append(name,' ',el('span','tg '+row.dataset.side.toLowerCase(),row.dataset.side));q('.lk').href=a.href;
   const pod=row.querySelector('.pod'),input=q('input'),sl=q('.sl'),knob=sl.querySelector('i');
   let from=null,dx=0;
   const move=(x,ease)=>{knob.style.transition=ease?'transform .2s ease-out':'';knob.style.transform=x?`translateX(${x}px)`:''};
   const reset=()=>{from=null;dx=0;move(0,true)};
-  bk={el:w,slug:row.dataset.s,side:row.dataset.side,fee:parseFloat(row.dataset.f),odds:pod&&/^\d+$/.test(pod.textContent)?+pod.textContent:null,lad:null,sel:null,custom:'',moved:false,done:false,input,reset};
+  bk={el:w,slug:row.dataset.s,side:row.dataset.side,fee:parseFloat(row.dataset.f),odds:pod&&/^\d+$/.test(pod.textContent)?+pod.textContent:null,lad:null,sel:null,custom:'',moved:false,done:false,sending:false,live,input,reset};
   const travel=()=>sl.clientWidth-knob.offsetWidth-8;
   knob.addEventListener('pointerdown',e=>{if(!sl.classList.contains('on'))return;e.preventDefault();from=e.clientX;dx=0;try{knob.setPointerCapture(e.pointerId)}catch(x){}});
   knob.addEventListener('pointermove',e=>{if(from===null)return;dx=Math.max(0,Math.min(travel(),e.clientX-from));move(dx)});
@@ -652,12 +696,12 @@ function buyOpen(row){
   for(const t of ['touchstart','mousedown'])sl.addEventListener(t,e=>{if(e.cancelable)e.preventDefault()},{passive:false});  // touching the slider must not take focus from the custom field: the keyboard would close and the box would move under the finger
   w.addEventListener('click',e=>{
     const hit=s=>e.target.closest(s);
-    if(hit('.x')||hit('.btn')||hit('.bx-bg'))return buyClose();
+    if(hit('.x')||hit('.btn')||hit('.bx-bg'))return bk.sending?undefined:buyClose();  // not while an order is on its way: its answer has to be seen
     if(bk.done)return;
     const b=hit('.opts .opt');
     if(b){bk.sel=b.dataset.k;bk.moved=false;input.blur();reset();buyPaint()}
     else if(hit('.cust')){bk.sel='c';bk.moved=false;reset();buyPaint();input.focus()}  // focus inside the tap, or iOS won't show the keyboard
-    else if(hit('.max')){input.value=bk.custom=String(Math.floor(walk(bk.lad,Infinity)[0]));input.blur();buyPaint()}
+    else if(hit('.max')){input.value=bk.custom=String(Math.floor(Math.min(walk(bk.lad,Infinity)[0],bk.live?bk.live.max:Infinity)));input.blur();buyPaint()}
     else if(!hit('a')&&!hit('.sl'))input.blur();
   });
   input.addEventListener('input',()=>{input.value=input.value.replace(/[^\d.]/g,'').slice(0,7);bk.custom=input.value;bk.moved=false;buyPaint()});
@@ -670,7 +714,7 @@ function buyOpen(row){
 }
 document.addEventListener('click',e=>{
   const a=e.target.closest&&e.target.closest('.rw[data-s] a.pick');
-  if(!a||e.defaultPrevented||!tok()||rrScope==='public'||e.metaKey||e.ctrlKey||e.shiftKey)return;  // no token, or a view-only token: the numbers stay a link
+  if(!a||e.defaultPrevented||!tok()||e.metaKey||e.ctrlKey||e.shiftKey)return;  // no token: the numbers stay a link
   e.preventDefault();buyOpen(a.closest('.rw'));
 });
 drawing=true;const {late}=await firstDraw();setView(VIEW);document.documentElement.classList.add('built');

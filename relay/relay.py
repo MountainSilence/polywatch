@@ -143,6 +143,7 @@ class Config:
         self.ryan_secret = env.get("PM_SECRET_RYAN", "").strip()
         self.ryan_token = env.get("RYAN_TOKEN", "").strip()
         self.tiers = _parse_tiers(env.get("TIERS", "5,10,20,50,100,200,500,1000"))      # win sizes every row summary carries ($)
+        self.trading = env.get("TRADING", "0").strip() == "1"               # real orders from the page: off unless set; RELAY_TOKEN only
         self.api_base = env.get("PM_API_BASE", "https://api.polymarket.us").rstrip("/")
         self.allowed_origin = env.get("ALLOWED_ORIGIN", "https://mountainsilence.github.io").strip()
         self.poll_seconds = float(env.get("POLL_SECONDS", "20"))
@@ -203,6 +204,8 @@ class Account:
 class State(Account):
     def __init__(self):
         super().__init__()
+        self.order_ids = set()       # ids of orders already sent since start: a repeat is refused
+        self.ordering = False        # one order at a time
         self.ryan = Account("second account: ", "poller_ryan")
         self.event_of = {}           # held market slug -> its event slug (from the position's metadata)
         self.event_end = {}          # event slug -> (end epoch, fetched at monotonic): the event's own endDate is the real one; markets' are padded
@@ -1471,8 +1474,8 @@ async def cors_middleware(request, handler):
             resp = e
     if allowed:
         resp.headers["Access-Control-Allow-Origin"] = origin
-        resp.headers["Access-Control-Allow-Methods"] = "GET, OPTIONS"
-        resp.headers["Access-Control-Allow-Headers"] = "Authorization"
+        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        resp.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
         resp.headers["Access-Control-Max-Age"] = "600"
     resp.headers["Vary"] = "Origin"
     return resp
@@ -1643,9 +1646,105 @@ async def positions(request):
             q["event"] = ev   # the event's slug (public): the page links a position to its market page with it
         q["m"] = held_market(state, k)   # the whole market's open interest and turnover; null = not known (yet)
         held[k] = q
-    return web.json_response({"asOf": int(acct.ok_epoch), "positions": held,
-                              "balance": acct.balance if cash_fresh else None},
-                             headers={"Cache-Control": "no-store"})
+    body = {"asOf": int(acct.ok_epoch), "positions": held, "balance": acct.balance if cash_fresh else None}
+    if acct is state and cfg.trading and request.app.get("key") is not None:
+        body["trade"] = {"max": MAX_ORDER_DOLLARS}   # only the first account's full token may place orders; the page shows paper for everyone else
+    return web.json_response(body, headers={"Cache-Control": "no-store"})
+
+
+# ---- orders: a fill-or-kill limit buy from the page's slider. RELAY_TOKEN only, TRADING=1 only, never retried ----
+
+ORDERS_PATH = "/v1/orders"
+MAX_ORDER_DOLLARS = 1000.0          # the most one order can cost, fee included (Rob, 2026-12-28). Deliberately not a variable
+ORDER_FEE_DEFAULT = 0.11            # fee coefficient assumed for the limit when the market's own is unknown (the highest seen)
+ORDER_SLUG = re.compile(r"^[a-z0-9][a-z0-9._-]{0,199}$", re.I)
+ORDER_ID = re.compile(r"^[A-Za-z0-9-]{16,64}$")
+
+
+def _order_reply(result, status=200, **extra):
+    log.info("order: result=%s%s", result, " why=%s" % extra["why"] if extra.get("why") else "")   # never the market, size or price
+    return web.json_response(dict(extra, result=result), status=status, headers={"Cache-Control": "no-store"})
+
+
+def order_outcome(payload, qty):
+    """What a synchronous 200 says happened: ('filled'|'partial'|'none'|'unknown', contracts filled)."""
+    ex = payload.get("executions") if isinstance(payload, dict) else None
+    got, kinds = 0.0, set()
+    for e in ex if isinstance(ex, list) else []:
+        if not isinstance(e, dict):
+            continue
+        kind = str(e.get("type", "")).replace("EXECUTION_TYPE_", "")
+        kinds.add(kind)
+        if kind in ("FILL", "PARTIAL_FILL"):
+            got += float(_num(e.get("lastShares")) or 0)
+    if "FILL" in kinds:
+        return "filled", got or qty
+    if "PARTIAL_FILL" in kinds:
+        return "partial", got
+    if kinds & {"CANCELED", "REJECTED", "EXPIRED"}:
+        return "none", 0.0
+    return "unknown", 0.0
+
+
+async def order(request):
+    cfg, state = request.app["cfg"], request.app["state"]
+    if not _bearer_ok(request, cfg.token):   # not the second account's token, not the public one
+        return web.json_response({"error": "unauthorized"}, status=401, headers={"Cache-Control": "no-store"})
+    if not cfg.trading or request.app.get("key") is None:
+        return _order_reply("rejected", 403, why="trading is off")
+    try:
+        b = await request.json()
+        oid, slug, side, qty, limit = b["id"], b["slug"], b["side"], b["qty"], b["limit"]
+        ok = (isinstance(oid, str) and ORDER_ID.match(oid) and isinstance(slug, str) and ORDER_SLUG.match(slug) and side in ("YES", "NO")
+              and type(qty) is int and qty >= 1 and type(limit) in (int, float) and 0.01 <= limit <= 0.99)
+    except Exception:
+        ok = False
+    if not ok:
+        return _order_reply("rejected", 400, why="bad request")
+    limit = round(float(limit), 4)
+    meta = _meta(request.app, slug)
+    fee = float(meta[1]) if meta else ORDER_FEE_DEFAULT
+    if qty * (limit + fee * limit * (1 - limit)) > MAX_ORDER_DOLLARS + 0.005:
+        return _order_reply("rejected", 400, why="over the $1,000 limit")
+    held = state.positions.get(slug)
+    if held and held.get("side") != side:
+        return _order_reply("rejected", 409, why="you hold the other side")
+    if oid in state.order_ids:
+        return _order_reply("rejected", 409, why="already sent")
+    if state.ordering:
+        return _order_reply("rejected", 409, why="another order is in progress")
+    state.order_ids.add(oid)
+    state.ordering = True
+    try:
+        yes = limit if side == "YES" else round(1 - limit, 4)   # price.value is always the YES price
+        body = {"marketSlug": slug, "type": "ORDER_TYPE_LIMIT", "price": {"value": "%.4f" % yes, "currency": "USD"}, "quantity": qty,
+                "tif": "TIME_IN_FORCE_FILL_OR_KILL", "intent": "ORDER_INTENT_BUY_LONG" if side == "YES" else "ORDER_INTENT_BUY_SHORT",
+                "manualOrderIndicator": "MANUAL_ORDER_INDICATOR_MANUAL", "synchronousExecution": True, "maxBlockTime": "10"}
+        headers = sign_headers(cfg.key_id, request.app["key"], "POST", ORDERS_PATH)
+        async with request.app["session"].post(cfg.api_base + ORDERS_PATH, headers=headers, json=body) as r:   # one attempt: there is no client order id, so a retry would be a second order
+            status = r.status
+            try:
+                payload = await r.json(content_type=None)
+            except Exception:
+                payload = None
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        return _order_reply("unknown", why=type(e).__name__)
+    finally:
+        state.ordering = False
+    if status == 200:
+        result, got = order_outcome(payload, qty)
+        return _order_reply(result, filled=got)
+    text = json.dumps(payload) if payload is not None else ""
+    if "FOK_NOT_FILLED" in text:
+        return _order_reply("none", filled=0)
+    if 400 <= status < 500:
+        msg = payload.get("message") if isinstance(payload, dict) else None
+        log.info("order: result=rejected upstream=%d", status)   # the upstream's words go to the page only, never to the log
+        return web.json_response({"result": "rejected", "why": "Polymarket refused it (%d)%s" % (status, ": " + str(msg)[:120] if msg else "")},
+                                 headers={"Cache-Control": "no-store"})
+    return _order_reply("unknown", why="upstream %d" % status)
 
 
 async def preflight(request):
@@ -1724,6 +1823,7 @@ def make_app(cfg=None):
     app["state"] = State()
     app.router.add_get("/health", health)
     app.router.add_get("/positions", positions)
+    app.router.add_post("/order", order)
     app.router.add_get("/books", books)
     app.router.add_get("/rows", rows)
     app.router.add_get("/rowlist", rowlist_endpoint)

@@ -234,7 +234,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
             "Origin": ORIGIN, "Access-Control-Request-Method": "GET",
             "Access-Control-Request-Headers": "authorization"})
         self.assertEqual(r.status, 204)
-        self.assertEqual(r.headers.get("Access-Control-Allow-Headers"), "Authorization")
+        self.assertEqual(r.headers.get("Access-Control-Allow-Headers"), "Authorization, Content-Type")
 
     async def test_health_has_no_position_data(self):
         await self.wait_fresh()
@@ -695,6 +695,103 @@ class SecondAccountTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_second_token_equal_to_the_public_one_is_refused(self):
         await self.start(RYAN_TOKEN=self.PUB)
         self.assertEqual((await self.get("/positions", self.PUB)).status, 401)
+
+
+class OrderTests(unittest.IsolatedAsyncioTestCase):
+    """POST /order: who may, the $1,000 cap, what is sent upstream, and that nothing is ever sent twice."""
+    async def asyncSetUp(self):
+        self.sent = []; self.reply = (200, {"id": "x", "executions": [{"type": "EXECUTION_TYPE_FILL", "lastShares": "100"}]})
+        async def orders(request):
+            PUB.verify(base64.b64decode(request.headers["X-PM-Signature"]), (request.headers["X-PM-Timestamp"] + "POST/v1/orders").encode())
+            self.sent.append(await request.json())
+            return web.json_response(self.reply[1], status=self.reply[0])
+        async def nothing(request):
+            return web.json_response({"positions": {}, "balances": []})
+        up = web.Application(); up.router.add_post("/v1/orders", orders); up.router.add_route("GET", "/{t:.*}", nothing)
+        self.up = TestServer(up); await self.up.start_server(); self.clients = []
+
+    async def asyncTearDown(self):
+        for c in self.clients:
+            await c.close()
+        await self.up.close()
+
+    async def make(self, **extra):
+        base = str(self.up.make_url("")).rstrip("/")
+        env = {"PM_KEY_ID": "kid", "PM_SECRET": SECRET_32, "RELAY_TOKEN": TOKEN, "PUBLIC_TOKEN": "p" * 32, "RYAN_TOKEN": "r" * 32,
+               "PM_KEY_ID_RYAN": "kid2", "PM_SECRET_RYAN": SECRET_32, "PM_API_BASE": base, "GATEWAY_BASE": base + "/gw", "CANDIDATES_URL": base + "/none", "TRADING": "1"}
+        env.update(extra)
+        c = TestClient(TestServer(relay.make_app(relay.Config(env)))); await c.start_server(); self.clients.append(c); return c
+
+    def order(self, c, token=TOKEN, **kw):
+        body = dict({"id": "a" * 36, "slug": "m1", "side": "YES", "qty": 100, "limit": 0.89}, **kw)
+        return c.post("/order", json=body, headers={"Authorization": "Bearer " + token, "Origin": ORIGIN})
+
+    async def test_only_the_owners_token(self):
+        c = await self.make()
+        for t in ("p" * 32, "r" * 32, "x" * 32, ""):
+            self.assertEqual((await self.order(c, t)).status, 401)
+        self.assertEqual(self.sent, [])
+        for t, has in ((TOKEN, True), ("r" * 32, False)):
+            body = None
+            for _ in range(100):
+                r = await c.get("/positions", headers={"Authorization": "Bearer " + t})
+                if r.status == 200:
+                    body = await r.json(); break
+                await asyncio.sleep(0.02)
+            self.assertEqual("trade" in body, has)
+        r = await c.options("/order", headers={"Origin": ORIGIN})
+        self.assertIn("POST", r.headers["Access-Control-Allow-Methods"]); self.assertIn("Content-Type", r.headers["Access-Control-Allow-Headers"])
+
+    async def test_off_unless_switched_on(self):
+        c = await self.make(TRADING="0")
+        r = await self.order(c)
+        self.assertEqual((r.status, (await r.json())["why"]), (403, "trading is off"))
+        self.assertEqual(self.sent, [])
+
+    async def test_fill_or_kill_body_and_the_no_price(self):
+        c = await self.make()
+        self.assertEqual((await (await self.order(c)).json())["result"], "filled")
+        await self.order(c, id="b" * 36, side="NO")
+        yes, no = self.sent
+        self.assertEqual((yes["intent"], yes["price"]["value"], yes["quantity"], yes["tif"], yes["type"]),
+                         ("ORDER_INTENT_BUY_LONG", "0.8900", 100, "TIME_IN_FORCE_FILL_OR_KILL", "ORDER_TYPE_LIMIT"))
+        self.assertEqual((no["intent"], no["price"]["value"]), ("ORDER_INTENT_BUY_SHORT", "0.1100"))   # price.value is the YES price
+
+    async def test_the_cap_counts_the_fee_and_bad_requests_are_refused(self):
+        c = await self.make()
+        for kw in ({"qty": 1200}, {"qty": 1115}, {"qty": 10 ** 9, "limit": 0.01}):
+            r = await self.order(c, **kw)
+            self.assertEqual((r.status, (await r.json())["why"]), (400, "over the $1,000 limit"), kw)
+        for kw in ({"qty": 1.5}, {"qty": 0}, {"qty": True}, {"qty": -5}, {"limit": 0}, {"limit": 1}, {"limit": "0.5"}, {"side": "yes"}, {"slug": "../x"}, {"id": "short"}):
+            self.assertEqual((await self.order(c, **kw)).status, 400, kw)
+        self.assertEqual(self.sent, [])
+        self.assertEqual((await self.order(c, qty=1000)).status, 200)   # $900 with its fee: allowed
+
+    async def test_never_twice_and_one_at_a_time(self):
+        c = await self.make()
+        await self.order(c)
+        r = await self.order(c)
+        self.assertEqual((await r.json())["why"], "already sent"); self.assertEqual(len(self.sent), 1)
+        c.app["state"].ordering = True
+        self.assertEqual((await (await self.order(c, id="c" * 36)).json())["why"], "another order is in progress")
+        self.assertEqual(len(self.sent), 1)
+
+    async def test_the_other_side_is_refused(self):
+        c = await self.make()
+        c.app["state"].positions = {"m1": {"side": "NO", "qty": 5}}
+        self.assertEqual((await (await self.order(c)).json())["why"], "you hold the other side")
+        self.assertEqual(self.sent, [])
+
+    async def test_outcomes(self):
+        c = await self.make()
+        cases = [((409, {"message": "FOK_NOT_FILLED"}), "none"), ((200, {"executions": [{"type": "EXECUTION_TYPE_CANCELED"}]}), "none"),
+                 ((200, {"executions": [{"type": "EXECUTION_TYPE_PARTIAL_FILL", "lastShares": "4"}]}), "partial"), ((200, {"id": "x"}), "unknown"),
+                 ((500, {}), "unknown"), ((400, {"message": "bad tick"}), "rejected"), ((403, {}), "rejected")]
+        for i, (reply, want) in enumerate(cases):
+            self.reply = reply
+            body = await (await self.order(c, id=str(i) * 36)).json()
+            self.assertEqual(body["result"], want, reply)
+        self.assertEqual(len(self.sent), len(cases))   # one upstream call each: no retries
 
 
 class RowMathFixtureTests(unittest.TestCase):

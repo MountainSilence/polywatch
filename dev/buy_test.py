@@ -1,4 +1,4 @@
-"""The paper-only buy box: opens from a row's numbers when a token is saved, picks and custom amounts, the slider, the paper result, and that nothing is ever sent.
+"""The buy box: opens from a row's numbers when a token is saved, picks and custom amounts, the slider, the paper result (nothing sent), and the live path when the relay allows trading.
 python3 dev/mock_scan.py first (TZ=America/Los_Angeles). Usage: python3 dev/buy_test.py"""
 import copy, json, os, sys
 from playwright.sync_api import sync_playwright
@@ -6,7 +6,7 @@ from pwsite import route_site, SITE, OUT
 BOOKS = json.load(open(os.path.join(OUT, "books.json"))); ok = True
 def check(name, cond, extra=""):
     global ok; ok &= bool(cond); print(("PASS " if cond else "FAIL ") + name, extra if not cond else "")
-books = {"b": BOOKS}; sent = []; scope = {"s": "full"}; held = {"p": {}}
+books = {"b": BOOKS}; sent = []; scope = {"s": "full"}; held = {"p": {}, "trade": None, "reply": {"result": "filled"}}; orders = []
 with sync_playwright() as p:
     br = p.chromium.launch(); ctx = br.new_context(viewport={"width": 430, "height": 900}, device_scale_factor=2, has_touch=True); pg = ctx.new_page(); errs = []
     pg.on("pageerror", lambda e: errs.append(str(e)))
@@ -16,9 +16,12 @@ with sync_playwright() as p:
     H = {"access-control-allow-origin": "*", "access-control-allow-headers": "authorization"}
     def relay(r):
         u = r.request.url
-        if r.request.method == "OPTIONS": return r.fulfill(status=204, headers=H)
+        if r.request.method == "OPTIONS": return r.fulfill(status=204, headers=dict(H, **{"access-control-allow-headers": "authorization, content-type", "access-control-allow-methods": "GET, POST"}))
+        if u.endswith("/order"):
+            orders.append(r.request.post_data_json)
+            return r.abort() if held["reply"] is None else r.fulfill(status=200, content_type="application/json", headers=H, body=json.dumps(held["reply"]))
         if u.endswith("/rows"): return r.fulfill(status=200, content_type="application/json", headers=H, body=json.dumps({"asOf": 0, "scope": scope["s"], "rows": {}}))
-        if u.endswith("/positions"): return r.fulfill(status=200, content_type="application/json", headers=H, body=json.dumps({"asOf": 4e9, "balance": {"buyingPower": 3100}, "positions": held["p"]}))
+        if u.endswith("/positions"): return r.fulfill(status=200, content_type="application/json", headers=H, body=json.dumps({"asOf": 4e9, "balance": {"buyingPower": 3100}, "positions": held["p"], **({"trade": held["trade"]} if held["trade"] else {})}))
         r.fulfill(status=404, headers=H, body="")
     pg.route("https://polywatch-relay-production.up.railway.app/**", relay)
     route_site(pg)
@@ -80,8 +83,28 @@ with sync_playwright() as p:
     openbox(); pg.click("#buy .opts .opt >> nth=0"); t = T("#buy .pos")
     check("other side held: said so, no combined total", "other side" in t.lower() and pg.locator("#buy .pos .new").count() == 0, t)
     pg.click("#buy .x"); held["p"] = {}
-    scope["s"] = "public"; ready(); pg.wait_for_timeout(500)
-    with ctx.expect_page() as np: pg.click(".rw[data-s=m2] a.pick")
-    np.value.close(); check("a view-only token: still a link", pg.locator("#buy").count() == 0)
+    # live: only when the relay says this token may trade
+    held["trade"] = {"max": 1000}; ready(); pg.wait_for_timeout(800)
+    openbox(); check("live box says real money", T("#buy .mode") == "real money", T("#buy .sub"))
+    third = pg.locator("#buy .opts .opt").nth(2)
+    check("an amount over the limit is off", third.is_disabled() and "over $1,000 limit" in third.inner_text(), third.inner_text())
+    pg.click("#buy .cust"); pg.keyboard.type("1500"); check("custom over the limit: dead, says so", "limit is $1,000" in T("#buy .det") and "on" not in pg.get_attribute("#buy .sl", "class"), T("#buy .det"))
+    pg.click("#buy .max"); check("'Use it' takes the limit", pg.input_value("#buy input") == "1000" and "on" in pg.get_attribute("#buy .sl", "class"))
+    slide(1); pg.wait_for_selector("#buy .paper.ok"); o = orders.pop(); pg.click("#buy .btn"); openbox()
+    check("at the limit: every contract at the limit price still fits $1,000", o["qty"] * o["limit"] <= 1000, o)
+    pg.click("#buy .opts .opt >> nth=0"); pg.screenshot(path=os.path.join(OUT, "buy-live.png"))
+    check("nothing sent before the slide", not orders)
+    slide(1); pg.wait_for_selector("#buy .paper.ok"); o = orders[-1]
+    check("one order, whole contracts under the cap", len(orders) == 1 and o["slug"] == "m2" and o["side"] == "NO" and isinstance(o["qty"], int) and 0.01 <= o["limit"] <= 0.99 and o["qty"] * o["limit"] <= 1000 and len(o["id"]) == 36, orders)
+    check("filled screen", "BOUGHT" in T("#buy .done"), T("#buy .done")); pg.screenshot(path=os.path.join(OUT, "buy-filled.png")); pg.click("#buy .btn")
+    for reply, word in (({"result": "none"}, "NOT FILLED"), ({"result": "rejected", "why": "nope"}, "NOT PLACED"), ({"result": "unknown"}, "UNKNOWN"), (None, "UNKNOWN")):
+        held["reply"] = reply; n = len(orders); openbox(); pg.click("#buy .opts .opt >> nth=0"); slide(1); pg.wait_for_function("document.querySelector('#buy .done .paper') && !document.querySelector('#buy .paper.wait') || document.querySelector('#buy .done h4').textContent.startsWith('It may')")
+        check(f"{word}: shown, and sent once", word in T("#buy .done") and len(orders) == n + 1, T("#buy .done")); pg.click("#buy .btn")
+    held["p"] = {"m2": {"side": "YES", "qty": 330, "cost": 302, "title": "t"}}; ready(); pg.wait_for_selector(".rw[data-s=m2].own")
+    openbox(); pg.click("#buy .opts .opt >> nth=0"); check("live, other side held: slider dead", "on" not in pg.get_attribute("#buy .sl", "class") and "off here" in T("#buy .det"), T("#buy .det"))
+    pg.click("#buy .x"); held["p"] = {}
+    scope["s"] = "public"; ready(); pg.wait_for_timeout(500); n = len(orders); openbox()
+    check("a view-only token: paper box", T("#buy .mode") == "paper only")
+    pg.click("#buy .opts .opt >> nth=0"); slide(1); check("and sliding sends nothing", "PAPER TRADE" in T("#buy .done") and len(orders) == n)
     check("no page errors", not errs, errs); br.close()
 print("ALL PASS" if ok else "SOME FAILED"); sys.exit(0 if ok else 1)
