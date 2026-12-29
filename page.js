@@ -175,6 +175,7 @@ async function scanList(){
 }
 // The list is redrawn in place: the page does not reload, so nothing flashes. A full reload happens only when a new version of the page has been published (version.txt).
 const VER='__VER__',LIST=120000;
+let introDone=Promise.resolve();  // settles when the opening animation that is playing has ended
 const OK='pw_open',gk=d=>((d.closest('.vw')||{dataset:{}}).dataset.v||'')+'|'+d.dataset.d+'|'+d.dataset.m;
 // each group's Watching drawer remembers whether it was left open; stale keys are dropped on the next toggle
 function reopen(){try{const o=new Set(JSON.parse(localStorage.getItem(OK)||'[]'));document.querySelectorAll('.wd').forEach(d=>{if(o.has(gk(d)))d.open=true})}catch(e){}}
@@ -215,7 +216,7 @@ async function refresh(){
   if(drawing||document.hidden)return;drawing=true;
   try{
     try{const r=await fetch('version.txt?t='+Date.now(),{cache:'no-store'}),v=r.ok?(await r.text()).trim():'';
-      if(/^[0-9a-f]{12}$/.test(v)&&v!==VER&&typeof go==='function'){go();return}}catch(e){}
+      if(/^[0-9a-f]{12}$/.test(v)&&v!==VER&&typeof go==='function'){await introDone;go();return}}catch(e){}  // a new version waits for the opening to finish
     await draw();rewarm();
   }finally{drawing=false}
 }
@@ -456,11 +457,14 @@ try{if(sessionStorage.getItem(VK)==='short')VIEW='short'}catch(e){}  // kept acr
 // ---- motion (Rob, 2026-12-27) ----
 const calm=()=>matchMedia('(prefers-reduced-motion:reduce)').matches;
 // opening: logo and name hold in the middle, move to their corner, then the rest of the page is drawn down like a window shade. A tap or scroll skips it.
+// It plays on every open or refresh, and once a day on coming back to a page that stayed open, if it has not played yet that day (Rob, 2026-12-28).
 {const root=document.documentElement,h1=document.querySelector('h1'),below=$('below');
- if(h1&&root.classList.contains('intro')){
-  const HOLD=500,run=[];let over=false;
+ const DK='pw_intro_day';
+ const play=()=>{
+  try{localStorage.setItem(DK,jday(new Date()))}catch(e){}
+  const HOLD=500,run=[];let over=false,end;introDone=new Promise(ok=>end=ok);
   const A=(el,frames,o)=>{const a=el.animate(frames,{fill:'both',...o});run.push(a);return a.finished};
-  const done=()=>{if(over)return;over=true;root.classList.remove('intro');run.forEach(a=>a.cancel());removeEventListener('pointerdown',skip,true);removeEventListener('wheel',done)};
+  const done=()=>{if(over)return;over=true;end();root.classList.remove('intro');run.forEach(a=>a.cancel());removeEventListener('pointerdown',skip,true);removeEventListener('wheel',done)};
   const skip=()=>{done();  // the tap that skips must not also open the row that appears under the finger
     const eat=e=>{e.preventDefault();e.stopPropagation()};addEventListener('click',eat,{capture:true,once:true});setTimeout(()=>removeEventListener('click',eat,true),600)};
   addEventListener('pointerdown',skip,true);addEventListener('wheel',done);
@@ -478,7 +482,16 @@ const calm=()=>matchMedia('(prefers-reduced-motion:reduce)').matches;
     A(h1,[{opacity:1},{opacity:1}],{duration:1}).catch(()=>{});root.classList.remove('intro');
     await shade;done();
   })().catch(done);
- }}
+  setTimeout(done,5000);  // whatever happens to the animations, the page must not stay hidden
+ };
+ if(h1&&root.classList.contains('intro'))play();
+ document.addEventListener('visibilitychange',()=>{
+  if(document.hidden||!h1||!h1.animate||calm()||root.classList.contains('intro')||document.querySelector('.bx'))return;  // not over an open buy box: it plays on a later return
+  let day=null;try{day=localStorage.getItem(DK)}catch(e){return}  // no storage, no way to keep it to once a day
+  if(day===jday(new Date()))return;
+  scrollTo(0,0);root.classList.add('intro');play();
+ });
+}
 // held positions: the panel is a window shade, and everything under it slides as one layer (no re-layout per frame)
 document.addEventListener('click',async e=>{
   const sm=e.target.closest&&e.target.closest('.hd2>summary');if(!sm||calm()||!sm.animate)return;
