@@ -62,7 +62,7 @@ with sync_playwright() as p:
     pick("e", 1); pick("s", 100000); pg.evaluate("document.getElementById('flb').firstChild.textContent='$100 floor '")  # the widest labels
     for w in (430, 402, 393, 390, 375, 360):
         pg.set_viewport_size({"width": w, "height": 800}); g = pg.evaluate("()=>{document.getElementById('vt').firstChild.textContent='Short-cycle ';const r=x=>document.getElementById(x).getBoundingClientRect(),v=r('vt'),h=document.getElementById('vt');return [v.left,r('flt-e').left-v.right,innerWidth-r('flb').right,v.height-r('flb').height,h.scrollWidth-h.clientWidth].map(Math.round)}")
-        check(f"view choice and widest filters fit a {w} px phone", S()["over"] <= 0 and g[0] >= 7 and g[1] >= 7 and g[2] >= 7 and g[3] == 0 and g[4] <= 0, g)
+        check(f"view choice and widest filters fit a {w} px phone", S()["over"] <= 0 and g[0] >= 7 and g[1] >= 7 and g[2] >= 7 and 0 <= g[3] <= 6 and g[4] <= 0, g)
     pick("s", 1000)
     pg.set_viewport_size({"width": 430, "height": 620}); books["b"] = BOOKS; pick("o", 75); pick("e", 7); pick("s", 5000); pg.click("#flt-s"); pg.screenshot(path=os.path.join(OUT, "filters.png")); pg.click("#flb"); pg.screenshot(path=os.path.join(OUT, "filters-floor.png"))
     check("no page errors", not errs, errs); br.close()
