@@ -121,6 +121,17 @@ class OutcomeTests(unittest.TestCase):
         self.assertEqual(relay.pick_outcome({"title": q, "marketSides": [{"long": True, "description": "Over"}]}, q), "Over")
 
 
+class SportsNameTests(unittest.TestCase):
+    def test_a_held_game_is_named_like_its_row(self):
+        game = {"slug": "g", "marketType": "moneyline", "question": "UTSA vs Air Force", "marketSides": [
+            {"long": True, "description": "UTSA", "team": {"name": "UTSA"}}, {"long": False, "description": "Force", "team": {"name": "Air Force"}}]}
+        total = {"slug": "t", "marketType": "totals", "title": "Over 50.5 points"}
+        got = relay.sports_names({"title": "UTSA vs. Air Force", "category": "sports", "markets": [game, total]})
+        self.assertEqual(got["g"], {"YES": ("UTSA vs. Air Force", "UTSA"), "NO": ("UTSA vs. Air Force", "Air Force")})
+        self.assertEqual(got["t"]["YES"], ("UTSA vs. Air Force", "Over 50.5 points"))
+        self.assertEqual(relay.sports_names({"title": "Oscars", "category": "culture", "markets": [{"slug": "c", "title": "Movie A"}]}), {})
+
+
 def upstream_app(calls):
     async def handler(request):
         h = request.headers

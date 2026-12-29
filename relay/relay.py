@@ -215,6 +215,7 @@ class State(Account):
         self.held_log = None         # held-total counts, to log only on change
         self.event_miss = {}         # event slug -> monotonic time of the last failed lookup
         self.names = {}              # slug -> (title, outcome, end epoch|None), from the public market record; never changes, cached
+        self.sport_names = {}        # slug -> {side: (title, outcome)} for a sports market, from its event record: named as the page's rows are
         self.name_miss = {}          # slug -> monotonic time of a failed lookup (retried after NAME_RETRY_SECONDS)
         self.cand = []               # candidate slugs from the scan's public candidates.json
         self.cand_ends = {}          # slug -> epoch end time the scan published for each candidate (accurate; preferred over the market-record lookup)
@@ -432,14 +433,41 @@ async def lookup_name(cfg, session, slug):
 EVENT_TTL_SECONDS = 3600
 
 
+def sports_names(event):
+    """{slug: {"YES": (title, outcome), "NO": (title, outcome)}} for the sports markets of an event record, named by the same rule as the page's rows
+    (screen.row_json): the event's title, then the team behind the side held (a game market) or the market's own outcome. A position on a game has no outcome of its own."""
+    if rowlist is None:
+        return {}
+    screen, out = rowlist.screen, {}
+    title = str(event.get("title") or "").strip()
+    slugs = lambda tags: {str(t.get("slug") if isinstance(t, dict) else t).lower() for t in tags or []}
+    for m in event.get("markets") or []:
+        if not (title and isinstance(m, dict) and m.get("slug")):
+            continue
+        if str(m.get("category") or event.get("category") or "").lower() not in screen.SPORTS and not (slugs(event.get("tags")) | slugs(m.get("tags"))) & screen.SPORTS:
+            continue
+        sides = {}
+        for side in ("YES", "NO"):
+            if screen.is_game(m):
+                name = screen.game_team(m, side)
+            else:
+                base_q = m.get("question") or m.get("title") or title
+                name = screen.get_outcome(m, title, base_q) or (base_q if base_q != title else "")
+                if name.lower() in title.lower():
+                    name = ""
+            sides[side] = (title, name)
+        out[m["slug"]] = sides
+    return out
+
+
 async def lookup_event(cfg, session, event_slug):
-    """(end, siblings) from the event's public record (GET {gateway}/events?slug=...): epoch seconds of its own endDate, or None, and the
+    """(end, siblings, sports names) from the event's public record (GET {gateway}/events?slug=...): epoch seconds of its own endDate, or None, and the
     slugs of its live outcomes (the scan's rule), or None when the record lists no markets. A market's own endDate is padded
     about two weeks past the real end (Oscars: ceremony Mar 14, market record Mar 28); the event's is the real one."""
     async with session.get(f"{cfg.gateway_base}/events", params={"slug": event_slug},
                            headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"}) as r:
         if r.status != 200:
-            return None, None
+            return None, None, {}
         d = await r.json(content_type=None)
     events = d if isinstance(d, list) else d.get("events") if isinstance(d, dict) else None
     for e in events or []:
@@ -447,8 +475,8 @@ async def lookup_event(cfg, session, event_slug):
             dt = _parse_dt(e.get("endDate"))
             mk = [m for m in e.get("markets") or [] if isinstance(m, dict) and isinstance(m.get("slug"), str) and m["slug"]]
             sibs = [m["slug"] for m in mk if not (m.get("closed") or m.get("hidden") or m.get("active") is False)]
-            return (int(dt.timestamp()) if dt else None), (sibs or None)
-    return None, None
+            return (int(dt.timestamp()) if dt else None), (sibs or None), sports_names(e)
+    return None, None, {}
 
 
 async def resolve_event_ends(app, slugs, acct=None):
@@ -463,11 +491,12 @@ async def resolve_event_ends(app, slugs, acct=None):
             break
         done += 1
         try:
-            end, sibs = await lookup_event(cfg, session, ev)
+            end, sibs, sports = await lookup_event(cfg, session, ev)
         except asyncio.CancelledError:
             raise
         except Exception:
-            end, sibs = None, None
+            end, sibs, sports = None, None, {}
+        state.sport_names.update(sports)
         if sibs:
             state.event_sibs[ev] = sibs
         if end:
@@ -566,6 +595,8 @@ async def poll_loop(app, acct=None, key=None, key_id=None):
                 market_end_at = None
                 if slug in state.names:
                     p["title"], p["outcome"], market_end_at = state.names[slug]
+                if slug in state.sport_names:
+                    p["title"], p["outcome"] = state.sport_names[slug][p["side"]]
                 ev_end = state.event_end.get(state.event_of.get(slug), (None, 0))[0]
                 ends = [e for e in (market_end_at, ev_end) if e]
                 if ends:
