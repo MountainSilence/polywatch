@@ -173,3 +173,19 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .bx .opt:disabled{opacity:.4;cursor:default}
 .bx .paper.ok{border-color:#bef264;color:#bef264;border-style:solid}.bx .paper.wait{border-style:solid}
 .bx .done .lk{display:block;font-size:12.5px;margin:0 0 12px}
+/* closed positions (last 8 hours): neutral gray so they read apart from the open ones */
+.hv2 .cl{background:#1b1e25;border-bottom:3px solid #0f1a14}
+.hv2 .cl .cbar{display:flex;align-items:center;gap:8px;width:100%;height:34px;margin:0;padding:0 10px;border:0;border-radius:0;border-bottom:1px solid #353a46;background:#282c35;font:inherit;font-size:11px;color:#8a93a3;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.hv2 .cbar .ar{width:10px;color:#c3cad6}.hv2 .cbar b{color:#d5dae3;font-weight:700}.hv2 .cbar .sub{font-weight:600}
+.hv2 .cbar .cpl{font-size:12px;font-weight:800;color:#c3cad6}
+.hv2 .ch{height:20px;font-size:9px;font-weight:700;letter-spacing:.05em;color:#9aa3b2;background:#282c35;border-bottom:1px solid #353a46}
+.hv2 .ch span{text-align:right;white-space:nowrap}
+.hv2 .cr{padding-top:6px;padding-bottom:6px;border-bottom:1px solid #2c313b}
+.hv2 .cr .nm{color:#b9c0cc}
+.hv2 .cr .wh{font-size:10px;line-height:13px;font-weight:600;color:#737c8c}
+.hv2 .cr .res{text-align:right}
+.hv2 .cr .res b{font-size:8.5px;font-weight:800;letter-spacing:.04em;padding:1px 3px;border-radius:3px;background:#3a404c;color:#d5dae3}
+.hv2 .cr .res.w b{background:#1f4d33;color:#86efac}.hv2 .cr .res.l b{background:#57272b;color:#fca5a5}
+.hv2 .cr .iv,.hv2 .cr .iv small{color:#9aa3b2}
+.hv2 .cr .pl{text-align:right;font-size:12px;font-weight:800;white-space:nowrap;color:#c3cad6}
+.hv2 .cr .pl.w,.hv2 .cbar .cpl.w{color:#4ade80}.hv2 .cr .pl.l,.hv2 .cbar .cpl.l{color:#f87171}

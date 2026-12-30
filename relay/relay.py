@@ -19,6 +19,7 @@ import sys
 import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
+from collections import Counter
 from decimal import Decimal, InvalidOperation
 
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, WSServerHandshakeError, web
@@ -34,6 +35,10 @@ log = logging.getLogger("relay")
 
 POSITIONS_PATH = "/v1/portfolio/positions"
 BALANCES_PATH = "/v1/account/balances"
+ACTIVITIES_PATH = "/v1/portfolio/activities"
+CLOSED_WINDOW = 8 * 3600      # how long a closed position stays in the list (Rob, 2026-12-30)
+CLOSED_POLL_SECONDS = 60      # activity is read at most this often, and at once when the set of held markets changes
+CLOSED_MAX_PAGES = 5
 MAX_PAGES = 20
 
 MONEY_FIELDS = ("cost", "avgPx", "costPerShare", "baseCost", "cashValue", "realized", "fees")
@@ -199,6 +204,11 @@ class Account:
         self.pos_demand_at = None    # monotonic time of the last full-token request: the account is polled only while one is recent
         self.pos_wake = None         # asyncio.Event set by such a request so the idle poll loop starts at once
         self.pos_fresh = None        # asyncio.Event: clear while the poll loop is idle or has not finished its first poll since waking
+        self.closed = {}             # slug -> closed position (parse_closed), from the account's recent activity
+        self.closed_read = None      # monotonic time of the last activity read
+        self.closed_held = None      # the held markets at that read
+        self.closed_shapes = set()   # activity kinds whose field types have been logged
+        self.closed_log = None       # closed count / errors, to log only on change
 
 
 class State(Account):
@@ -207,6 +217,7 @@ class State(Account):
         self.order_ids = set()       # ids of orders already sent since start: a repeat is refused
         self.ordering = False        # one order at a time
         self.ryan = Account("second account: ", "poller_ryan")
+        self.seen_side = {}          # slug -> side last held, to name a sold sports position
         self.event_of = {}           # held market slug -> its event slug (from the position's metadata)
         self.event_end = {}          # event slug -> (end epoch, fetched at monotonic): the event's own endDate is the real one; markets' are padded
         self.event_sibs = {}         # event slug -> slugs of its live outcomes, from the same event record; absent when the record did not list them
@@ -348,6 +359,168 @@ async def fetch_positions(cfg, key, session, key_id=None):
     else:
         stats["truncated"] = True  # hit MAX_PAGES with a cursor still pending
     return merged, stats, top_keys, pos_keys
+
+
+def _when(a):
+    """(body, epoch) of one activity: the nested trade or positionResolution object and its update time."""
+    if not isinstance(a, dict):
+        return None, None
+    kind = str(a.get("type", ""))
+    body = a.get("trade") if kind == "ACTIVITY_TYPE_TRADE" else a.get("positionResolution") if kind == "ACTIVITY_TYPE_POSITION_RESOLUTION" else None
+    if not isinstance(body, dict):
+        return None, None
+    dt = _parse_dt(body.get("updateTime") or body.get("createTime"))
+    return body, (dt.timestamp() if dt else None)
+
+
+def parse_closed(activities, held, now):
+    """{slug: {result, cost, pnl, at, side, meta}} for positions closed within CLOSED_WINDOW and no longer held.
+    A settlement is a position resolution; an early sale is a trade that carries a non-zero realized P&L (trades carry no buy/sell field)."""
+    res, sales, settled_by = [], [], set()
+    for a in activities:
+        body, at = _when(a)
+        if body is None or at is None or at < now - CLOSED_WINDOW:
+            continue
+        slug = body.get("marketSlug")
+        if not slug or slug in held:
+            continue
+        if a["type"] == "ACTIVITY_TYPE_POSITION_RESOLUTION":
+            res.append((slug, body, at))
+            if body.get("tradeId"):
+                settled_by.add(body["tradeId"])
+        else:
+            sales.append((slug, body, at))
+    out = {}
+
+    def add(slug, result, cost, pnl, at, side=None, meta=None):
+        e = out.get(slug)
+        if e is None:
+            out[slug] = {"result": result, "cost": cost, "pnl": pnl, "at": int(at), "side": side, "meta": meta}
+            return
+        e["cost"] = None if e["cost"] is None or cost is None else e["cost"] + cost
+        e["pnl"] += pnl
+        e["at"] = max(e["at"], int(at))
+        if result != "sold":
+            e["result"] = result
+        e["side"], e["meta"] = e["side"] or side, e["meta"] or meta
+
+    for slug, body, at in res:
+        before = body.get("beforePosition") if isinstance(body.get("beforePosition"), dict) else {}
+        after = body.get("afterPosition") if isinstance(body.get("afterPosition"), dict) else {}
+        q = _num(before.get("netPositionDecimal", before.get("netPosition")))
+        if not q:
+            continue                      # nothing was held at settlement (sold earlier: the trades cover it)
+        cost = _num(before.get("cost"))
+        cost = None if cost is None else float(abs(cost))
+        r0, r1 = _num(before.get("realized")), _num(after.get("realized"))
+        pnl = None if r1 is None else float(r1 - (r0 or 0))
+        winner = str(body.get("side", "")).upper()
+        won = None if ("LONG" in winner) == ("SHORT" in winner) else ("LONG" in winner) == (q > 0)
+        if not pnl and won is not None and cost is not None:
+            pnl = float(abs(q)) - cost if won else -cost     # no realized figure: each winning contract pays $1
+        if pnl is None:
+            continue
+        result = "won" if pnl > 0.005 else "lost" if pnl < -0.005 else "settled"
+        meta = before.get("marketMetadata") or after.get("marketMetadata")
+        add(slug, result, cost, pnl, at, "YES" if q > 0 else "NO", meta if isinstance(meta, dict) else None)
+    for slug, body, at in sales:
+        if body.get("id") in settled_by or any(w in str(body.get("state", "")) for w in ("BUSTED", "REJECTED")):
+            continue
+        pnl = _num(body.get("realizedPnl"))
+        if not pnl:
+            continue                      # a buy
+        cost = _num(body.get("costBasis"))
+        add(slug, "sold", None if cost is None else float(abs(cost)), float(pnl), at)
+    return out
+
+
+async def fetch_activities(cfg, key, session, key_id=None):
+    """Newest-first activity, back to the closed window."""
+    items, cursor, seen, floor = [], None, set(), time.time() - CLOSED_WINDOW
+    for _ in range(CLOSED_MAX_PAGES):
+        headers = sign_headers(key_id or cfg.key_id, key, "GET", ACTIVITIES_PATH)
+        params = {"limit": "100"}
+        if cursor:
+            params["cursor"] = cursor
+        async with session.get(cfg.api_base + ACTIVITIES_PATH, headers=headers, params=params) as r:
+            if r.status != 200:
+                raise UpstreamError(r.status)
+            payload = await r.json(content_type=None)
+        page = payload.get("activities") if isinstance(payload, dict) else None
+        if not isinstance(page, list):
+            raise ValueError("no activities field")
+        items += page
+        times = [t for t in (_when(a)[1] for a in page) if t is not None]
+        cursor = payload.get("nextCursor")
+        if not cursor or cursor in seen or (times and min(times) < floor):
+            break
+        seen.add(cursor)
+    return items
+
+
+def describe_activities(items):
+    """Counts, field names and types, and protocol constants only: never a slug, size or amount."""
+    kinds, shapes, constants = Counter(), {}, set()
+    for a in items:
+        kind = str(a.get("type", "")) if isinstance(a, dict) else ""
+        kinds[kind] += 1
+        body = _when(a)[0]
+        if body is None:
+            continue
+        shapes.setdefault(kind, _describe(body))
+        for f in ("side", "state"):
+            v = str(body.get(f, ""))
+            if re.fullmatch(r"[A-Z_]{1,60}", v):
+                constants.add(v)
+    return sorted(kinds.items()), sorted(constants), shapes
+
+
+async def refresh_closed(app, acct, key, key_id, held):
+    """Read the account's recent activity into acct.closed. A failure keeps the last list and never touches positions."""
+    cfg, session = app["cfg"], app["session"]
+    now = time.monotonic()
+    if acct.closed_read is not None and now - acct.closed_read < CLOSED_POLL_SECONDS and held == acct.closed_held:
+        return
+    acct.closed_read, acct.closed_held = now, held
+    try:
+        items = await fetch_activities(cfg, key, session, key_id)
+        acct.closed = parse_closed(items, held, time.time())
+        kinds, constants, shapes = describe_activities(items)
+        note = "closed: positions=%d" % len(acct.closed)
+        for kind, shape in shapes.items():
+            if kind not in acct.closed_shapes:
+                acct.closed_shapes.add(kind)
+                log.info("%sactivity shape (no values): %s %s constants=%s", acct.label, kind, shape, constants)
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        note = "closed unavailable: %s" % (f"status {e.status}" if isinstance(e, UpstreamError) else type(e).__name__)
+    if note != acct.closed_log:
+        acct.closed_log = note
+        log.info("%s%s", acct.label, note)
+
+
+def closed_rows(state, acct, now=None):
+    """The closed positions as served: newest first, expired ones dropped, named like the held ones."""
+    now = time.time() if now is None else now
+    rows = []
+    for slug, c in acct.closed.items():
+        if c["at"] < now - CLOSED_WINDOW or slug in acct.positions:
+            continue
+        meta = c["meta"] or {}
+        title, outcome = _title_outcome(meta)
+        if slug in state.names:
+            title, outcome = state.names[slug][0], state.names[slug][1]
+        side = c["side"] or state.seen_side.get(slug)
+        if slug in state.sport_names:
+            title, outcome = state.sport_names[slug][side] if side else (state.sport_names[slug]["YES"][0], "")
+        q = {"slug": slug, "title": title or slug, "outcome": outcome, "result": c["result"], "at": c["at"],
+             "cost": None if c["cost"] is None else round(c["cost"], 4), "pnl": round(c["pnl"], 4)}
+        ev = state.event_of.get(slug)
+        if isinstance(ev, str) and ev:
+            q["event"] = ev
+        rows.append(q)
+    return sorted(rows, key=lambda q: -q["at"])
 
 
 NAME_RETRY_SECONDS = 300
@@ -589,8 +762,16 @@ async def poll_loop(app, acct=None, key=None, key_id=None):
                 ev = p.pop("eventSlug", None)
                 if ev:
                     state.event_of[slug] = ev
-            await resolve_names(app, list(positions), acct)
-            await resolve_event_ends(app, list(positions), acct)
+            for slug, p in positions.items():
+                state.seen_side[slug] = p["side"]
+            await refresh_closed(app, acct, key, key_id, frozenset(positions))
+            for slug, c in acct.closed.items():
+                ev = (c["meta"] or {}).get("eventSlug")
+                if isinstance(ev, str) and ev:
+                    state.event_of[slug] = ev
+            named = list(positions) + [s for s in acct.closed if s not in positions]   # held first: lookups per poll are capped
+            await resolve_names(app, named, acct)
+            await resolve_event_ends(app, named, acct)
             for slug, p in positions.items():
                 market_end_at = None
                 if slug in state.names:
@@ -1677,7 +1858,8 @@ async def positions(request):
             q["event"] = ev   # the event's slug (public): the page links a position to its market page with it
         q["m"] = held_market(state, k)   # the whole market's open interest and turnover; null = not known (yet)
         held[k] = q
-    body = {"asOf": int(acct.ok_epoch), "positions": held, "balance": acct.balance if cash_fresh else None}
+    body = {"asOf": int(acct.ok_epoch), "positions": held, "balance": acct.balance if cash_fresh else None,
+            "closed": closed_rows(state, acct)}
     if acct is state and cfg.trading and request.app.get("key") is not None:
         body["trade"] = {"max": MAX_ORDER_DOLLARS}   # only the first account's full token may place orders; the page shows paper for everyone else
     return web.json_response(body, headers={"Cache-Control": "no-store"})

@@ -156,6 +156,10 @@ def upstream_app(calls):
     app = web.Application()
     app.router.add_get(relay.BALANCES_PATH, balances)
     app.router.add_get(relay.POSITIONS_PATH, handler)
+    async def activities(request):
+        return web.json_response({"activities": [{"type": "ACTIVITY_TYPE_TRADE", "trade": {"id": "s1", "marketSlug": "gone",
+            "updateTime": datetime.now(timezone.utc).isoformat(), "realizedPnl": {"value": "1.5"}, "costBasis": {"value": "10"}}}]})
+    app.router.add_get(relay.ACTIVITIES_PATH, activities)
     app.router.add_get("/gw/market/slug/{slug}", market)
     app.router.add_get("/gw/events", events)
     return app
@@ -221,6 +225,10 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["positions"]["one"]["end"], int(datetime(2026, 12, 20, 4, 59, tzinfo=timezone.utc).timestamp()))
         self.assertNotIn("end", body["positions"]["two"])           # no market record, no end time
 
+    async def test_closed_positions_served_with_positions(self):
+        body = await (await self.wait_fresh()).json()
+        self.assertEqual([(c["slug"], c["result"], c["cost"], c["pnl"]) for c in body["closed"]], [("gone", "sold", 10.0, 1.5)])
+
     async def test_balance_served_with_positions(self):
         body = await (await self.wait_fresh()).json()
         self.assertEqual(body["balance"], {"buyingPower": 123.45, "currentBalance": 150.0})
@@ -279,6 +287,43 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         r = await self.client.get("/positions", headers={"Authorization": f"Bearer {TOKEN}"})
         self.assertEqual(r.status, 503)
 
+
+
+class ClosedTests(unittest.TestCase):
+    NOW = datetime(2026, 12, 30, 18, 0, tzinfo=timezone.utc).timestamp()
+
+    def res(self, slug, q, cost, side, realized=("0", None), at="2026-12-30T17:00:00Z"):
+        pos = lambda r, n: dict({"netPositionDecimal": n, "cost": {"value": cost}}, **({} if r is None else {"realized": {"value": r}}))
+        return {"type": "ACTIVITY_TYPE_POSITION_RESOLUTION", "positionResolution": {
+            "marketSlug": slug, "side": side, "updateTime": at, "tradeId": "t-" + slug,
+            "beforePosition": pos(realized[0], q), "afterPosition": pos(realized[1], "0")}}
+
+    def trade(self, slug, pnl, cost, at="2026-12-30T16:00:00Z", **extra):
+        return {"type": "ACTIVITY_TYPE_TRADE", "trade": dict({"id": "x" + slug, "marketSlug": slug, "updateTime": at,
+                "realizedPnl": None if pnl is None else {"value": pnl}, "costBasis": None if cost is None else {"value": cost}}, **extra)}
+
+    def test_settled_sold_and_what_is_left_out(self):
+        got = relay.parse_closed([
+            self.res("won", "10", "8", "POSITION_RESOLUTION_SIDE_LONG", ("0", "2")),
+            self.res("lost-no-figure", "-10", "9", "POSITION_RESOLUTION_SIDE_LONG"),
+            self.res("won-no-side", "-10", "9", "SHORT"),
+            self.trade("sold", "0.5", "5"), self.trade("sold", "0.25", "2"),
+            self.trade("bought", None, "5"), self.trade("still-held", "1", "3"),
+            self.trade("busted", "1", "3", state="TRADE_STATE_BUSTED"),
+            self.trade("old", "1", "3", at="2026-12-30T09:59:00Z"),
+        ], {"still-held"}, self.NOW)
+        self.assertEqual({k: (v["result"], v["cost"], v["pnl"]) for k, v in got.items()},
+                         {"won": ("won", 8.0, 2.0), "lost-no-figure": ("lost", 9.0, -9.0),
+                          "won-no-side": ("won", 9.0, 1.0), "sold": ("sold", 7.0, 0.75)})
+
+
+class ClosedServedTests(unittest.TestCase):
+    def test_closed_rows_are_newest_first_and_expire(self):
+        state = relay.State()
+        state.closed = {s: {"result": "sold", "cost": None, "pnl": 1.0, "at": t, "side": None, "meta": None}
+                        for s, t in (("a", 1000), ("b", 2000), ("c", 1))}
+        rows = relay.closed_rows(state, state, now=1000 + relay.CLOSED_WINDOW)
+        self.assertEqual([r["slug"] for r in rows], ["b", "a"])
 
 
 class BooksTests(unittest.IsolatedAsyncioTestCase):

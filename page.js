@@ -292,18 +292,18 @@ function tidy(){
 }
 // ---- held positions (private): fetched from the token-protected relay with a bearer token kept only in this phone's localStorage ----
 const RELAY='__RELAY__',TK='pw_tok',HO='pw_held_open';
-let pos=null,bal=null,hstate='off',trade=null;  // trade: {max} when the relay will place real orders for this token (the owner's only)  // pos: slug -> {side, qty, cost, name}; null = hide every marker (no token, relay stale, or failing)
+let pos=null,bal=null,hstate='off',trade=null,shut=[],shutOpen=false;  // shut: positions closed in the last 8 hours; its section starts folded on every opening  // trade: {max} when the relay will place real orders for this token (the owner's only)  // pos: slug -> {side, qty, cost, name}; null = hide every marker (no token, relay stale, or failing)
 const tok=()=>{try{return localStorage.getItem(TK)||''}catch(e){return ''}};
 async function pull(){
-  const t=tok();if(!t||rrScope==='public'){pos=null;bal=null;trade=null;hstate='off';return}  // a public token (a view for someone else) has no positions to show
+  const t=tok();if(!t||rrScope==='public'){shut=[];pos=null;bal=null;trade=null;hstate='off';return}  // a public token (a view for someone else) has no positions to show
   const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),8000);
   try{
     const r=await fetch(RELAY+'/positions',{headers:{Authorization:'Bearer '+t},cache:'no-store',signal:ctl.signal});
     if(!r.ok)throw 0;
     const j=await r.json();
     if(!j||!j.positions||typeof j.positions!=='object'||Date.now()/1000-j.asOf>600)throw 0;
-    pos=j.positions;bal=j.balance&&typeof j.balance==='object'?j.balance:null;hstate='ok';trade=j.trade&&+j.trade.max>0?{max:+j.trade.max}:null;  // bal: cash fields from the account balance (dollars)
-  }catch(e){pos=null;bal=null;trade=null;hstate='bad'}finally{clearTimeout(to)}
+    shut=Array.isArray(j.closed)?j.closed:[];pos=j.positions;bal=j.balance&&typeof j.balance==='object'?j.balance:null;hstate='ok';trade=j.trade&&+j.trade.max>0?{max:+j.trade.max}:null;  // bal: cash fields from the account balance (dollars)
+  }catch(e){shut=[];pos=null;bal=null;trade=null;hstate='bad'}finally{clearTimeout(to)}
 }
 const el=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e};
 const money=n=>'$'+Math.round(n).toLocaleString('en-US'),kfmt=n=>n>=1000?'$'+(n/1000).toFixed(1)+'K':money(n);
@@ -363,15 +363,34 @@ const nameEl=p=>{
 };
 // the at-risk sign, drawn so it is a filled triangle on every device (the character \u26a0 is an outline in some fonts); takes the text's color
 const warnEl=label=>{const s=el('span','tri');s.innerHTML=`<svg viewBox='0 0 24 22' role='img' aria-label='${label}'><path fill='currentColor' fill-rule='evenodd' d='M10.3 1.2a2 2 0 0 1 3.4 0l9.9 17.4a2 2 0 0 1-1.7 3H2.1a2 2 0 0 1-1.7-3zM10.6 7.4l.5 6.9h1.8l.5-6.9zM12 16a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z'/></svg>`;return s};
+// positions closed in the last 8 hours (settled or sold): a foldable gray block above the open ones
+const signed=n=>(n<-0.5?'\u2212':'+')+money(Math.abs(n));
+const shutWhen=t=>{const d=new Date(t*1000);return (d.toDateString()===new Date().toDateString()?'today ':'yesterday ')+jclock(d)};
+function shutEl(){
+  const box=el('div','cl'),total=shut.reduce((a,c)=>a+(+c.pnl||0),0),tone=n=>n>0.5?' w':n<-0.5?' l':'';
+  const bar=el('button','cbar');bar.type='button';bar.setAttribute('aria-expanded',String(shutOpen));
+  bar.append(el('span','ar',shutOpen?'\u25be':'\u25b8'),el('b',null,shut.length+' closed'),el('span','sub','last 8 hours'),el('span','cpl'+tone(total),signed(total)));
+  bar.onclick=()=>{shutOpen=!shutOpen;heldRender()};box.append(bar);
+  if(!shutOpen)return box;
+  const h=el('div','g ch');h.append(el('span'),el('span'),el('span',null,'IN'),el('span',null,'P / L'));box.append(h);
+  for(const c of shut){
+    const r=el(c.event?'a':'div','g cr');if(c.event){r.href='https://polymarket.us/event/'+encodeURIComponent(c.event)+'?marketSlug='+encodeURIComponent(c.slug);r.target='_blank';r.rel='noopener noreferrer'}
+    const nm=el('span','nm',c.outcome?c.title+': '+c.outcome:c.title);nm.append(el('div','wh',shutWhen(c.at)));
+    const res=el('span','res'+tone(+c.pnl));res.append(el('b',null,String(c.result).toUpperCase()));
+    const iv=el('span','iv'),cost=c.cost===null?null:+c.cost;iv.append(el('span',null,cost===null?'\u2013':money(cost)));if(cost!==null)iv.append(el('small',null,money(Math.max(0,cost+(+c.pnl)))));
+    r.append(nm,res,iv,el('span','pl'+tone(+c.pnl),signed(+c.pnl)));box.append(r);
+  }
+  return box;
+}
 let heldSig='',shading=false;  // shading: the held panel is opening or closing
 // after a refresh: redraw the held list only when a number changed, or the time-left labels may have (every 15 s); a redraw of the rows calls heldRender itself
-function heldUpdate(){const s=JSON.stringify([hstate,bal,pos,odds,pos&&Object.keys(pos).map(heldM),Math.floor(Date.now()/15000)]);if(s!==heldSig){heldSig=s;heldRender()}}
+function heldUpdate(){const s=JSON.stringify([hstate,bal,pos,shut,odds,pos&&Object.keys(pos).map(heldM),Math.floor(Date.now()/15000)]);if(s!==heldSig){heldSig=s;heldRender()}}
 function heldRender(){
   if(shading)return;
   document.querySelectorAll('.mine').forEach(x=>x.remove());document.querySelectorAll('.rw.own').forEach(x=>x.classList.remove('own'));
   const box=$('held');if(!box)return;
   const L=pos?Object.entries(pos).map(([slug,p])=>({slug,side:p.side,title:p.title||slug,outcome:p.outcome||'',cost:+p.cost,win:(+p.qty)-(+p.cost),qty:+p.qty,event:typeof p.event==='string'?p.event:'',odds:odds[slug]==null?null:Math.round(odds[slug]*100),val:Number.isFinite(+p.value)&&p.value!==null?+p.value:(odds[slug]==null?null:(+p.qty)*odds[slug])})).filter(p=>(p.side==='YES'||p.side==='NO')&&p.win>0.005):[];  // win = profit if it settles our way: contracts x $1 minus what we paid
-  if(!L.length){box.replaceChildren();if(hstate==='bad')box.append(el('div','hoff','positions unavailable \u00b7 tap the title to relink'));return}
+  if(!L.length&&!shut.length){box.replaceChildren();if(hstate==='bad')box.append(el('div','hoff','positions unavailable \u00b7 tap the title to relink'));return}
   const wt=L.reduce((a,p)=>a+p.win,0),ct=L.reduce((a,p)=>a+p.cost,0);L.forEach(p=>p.pct=p.win/wt*100);
   const pc=p=>p.pct<1?'<1%':Math.round(p.pct)+'%',risk=p=>p.odds!==null&&p.odds<RISKPX*100;  // at risk: the side we hold has slipped below 70% (Rob's call; the scan's own window is still 75%)
   const rows={};document.querySelectorAll('.rw[data-s]').forEach(r=>rows[r.dataset.s]=r);
@@ -398,7 +417,8 @@ function heldRender(){
   const list=el('div','hv2'),g=(cls,...kids)=>{const d=el('div','g '+cls);d.append(...kids);return d};
   const ga=(cls,href,...kids)=>{if(!href)return g(cls,...kids);const d=el('a','g '+cls);d.href=href;d.target='_blank';d.rel='noopener noreferrer';d.append(...kids);return d};  // a whole row as a link (opens in a new tab, like the rows below)
   const mkt=p=>{if(p.event)return 'https://polymarket.us/event/'+encodeURIComponent(p.event)+'?marketSlug='+encodeURIComponent(p.slug);const a=document.querySelector(`.rw[data-s="${CSS.escape(p.slug)}"] a.pick`);return a?a.href:null};  // the market's page: from the event slug the relay sends, else the link of the same row below
-  list.append(g('hh2',el('span'),el('span',null,'ODDS'),el('span',null,'IN'),el('span',null,'WIN')));
+  if(shut.length)list.append(shutEl());
+  if(L.length)list.append(g('hh2',el('span'),el('span',null,'ODDS'),el('span',null,'IN'),el('span',null,'WIN')));
   const gk=p=>{if(!p.end)return Infinity;return Math.floor(p.end/60)+(new Date(p.end*1000).getMinutes()===59?1:0)};  // end time to the minute, :59 snapped forward a minute: the same "group time" the rows use
   L.sort((a,b)=>gk(a)-gk(b)||a.win-b.win||a.cost-b.cost);  // soonest end first; if the same time, the least money to win first; no end time last
   const DN=['SUN','MON','TUE','WED','THU','FRI','SAT'],MN=['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
@@ -411,7 +431,7 @@ function heldRender(){
     if(p.odds!==null){const d=p.odds-ent;od.append(el('em','dl'+(d<-1?' dn':d>1?' up':''),'('+(d>0?'+':d<0?'\u2212':'\u00b1')+Math.abs(d)+')'))}
     list.append(ga('hr'+(risk(p)?' risk':''),mkt(p),nameEl(p),od,iv(p.cost,p.val),wn(money(p.win),pc(p))));
   }
-  list.append(ga('ht','https://polymarket.us/portfolio',el('span','nm','Total \u00b7 '+L.length+' position'+(L.length===1?'':'s')),el('span','od',wodds===null?'\u2013':String(wodds)),iv(ct,L.every(p=>p.val!==null)?L.reduce((a,p)=>a+p.val,0):null),wn(money(wt),'100%')));
+  if(L.length)list.append(ga('ht','https://polymarket.us/portfolio',el('span','nm','Total \u00b7 '+L.length+' position'+(L.length===1?'':'s')),el('span','od',wodds===null?'\u2013':String(wodds)),iv(ct,L.every(p=>p.val!==null)?L.reduce((a,p)=>a+p.val,0):null),wn(money(wt),'100%')));
   det.replaceChildren(sum,list);
 }
 const refreshHeld=async()=>{await pull();heldUpdate();if(pos){await pullOdds();heldUpdate()}};
