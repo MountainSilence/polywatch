@@ -85,7 +85,7 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .mine .in{color:#e3efe7}.mine .w{color:#bef264}
 .mine.opp,.mine.opp span{color:#f59e0b}
 .mine b{font-size:10px}
-.mine{white-space:nowrap}.mine q{quotes:none;margin:0 5px;color:#8fb09c}.mine .was{color:#8fb09c}.mine em{font-style:normal;color:#8fb09c}.mine em.up{color:#4ade80}.mine em.dn{color:#f59e0b}
+.mine{white-space:nowrap}.mine q{quotes:none;margin:0 5px;color:#8fb09c}.mine em{font-style:normal;color:#8fb09c}.mine em.up{color:#4ade80}.mine em.dn{color:#f59e0b}
 .tri svg{height:.95em;width:auto;vertical-align:-.1em}
 .hd2{border-bottom:1px solid #24402e;background:#0f1a14}
 .hd2>summary{list-style:none;display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;font-size:11px;color:#8fb09c;cursor:pointer;-webkit-tap-highlight-color:transparent}

@@ -127,8 +127,8 @@ with sync_playwright() as p:
     P = payload()["positions"]; usd = lambda v: "$" + format(int(v + .5), ",")
     mine = [r for r in own if r["own"]]
     check("the 3 on-page rows we own are tinted, no others", sorted(r["s"] for r in mine) == ["m2", "m3", "m4"] and all(r["bg"] == "rgb(21, 35, 27)" for r in mine) and all(r["t"] is None for r in own if not r["own"]), own)
-    want = lambda r, p: re.fullmatch(("%s " % p["side"] if r["opp"] else "") + "%d(\\([+\u2212\u00b1]\\d+\\))?\\|" % int(p["cost"] / p["qty"] * 100 + 0.5) + re.escape(usd(p["cost"]) + "\u00b7" + usd(p["qty"] - p["cost"])), r["t"])
-    check("owned rows: odds paid (change), then dollars in \u00b7 dollars to win", all(want(r, P[r["s"]]) for r in mine), mine)
+    want = lambda r, p: re.fullmatch(("%s " % p["side"] if r["opp"] else "") + "(\\([+\u2212\u00b1]\\d+\\)\\|)?" + re.escape(usd(p["cost"]) + "|" + usd(p["qty"] - p["cost"])), r["t"])
+    check("owned rows: (change) | dollars in | dollars to win", all(want(r, P[r["s"]]) for r in mine), mine)
     check("owned rows: the amounts end at one right edge", len({r["gap"] for r in mine}) == 1, mine)
     check("the other side is orange with our side in front, our own side is not; no triangle", all(r["opp"] == (P[r["s"]]["side"] != r["side"]) and not r["tri"] for r in mine) and any(r["opp"] for r in mine), mine)
     check("no triangle on the positions themselves", pg.locator(".hv2 .tri").count() == 0)
