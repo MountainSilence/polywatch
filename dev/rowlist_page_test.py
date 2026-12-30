@@ -93,7 +93,7 @@ with sync_playwright() as p:
     text, head, seen, errs, ctx, pg = load(br, (200, relay_list(), 0), token=False)
     check("no token: the relay's /rowlist is never asked, the scan's list is drawn", seen["asked"] == 0 and MARK not in text and "scan list" in head, (seen["asked"], head)); close(ctx, pg)
 
-    # "starting": the page asks for one reload in 30 s, at most 3 times in a row; a ready relay clears the count
+    # "starting": the page looks again every 10 s, at most 8 times in a row; a ready relay clears the count
     ctx = br.new_context(viewport={"width": 430, "height": 900}); ctx.add_init_script("try{localStorage.setItem('pw_tok','%s')}catch(e){}" % TOKEN)
     pg = ctx.new_page(); pg.clock.install()
     state = {"mode": "starting", "asked": 0}
@@ -109,8 +109,8 @@ with sync_playwright() as p:
     pg.goto(SITE); pg.wait_for_function("document.documentElement.classList.contains('built')", timeout=20000)
     pg.evaluate("()=>{window.__same=1}")
     state["asked"] = 0; state["mode"] = "starting"
-    pg.clock.run_for(31000); pg.wait_for_timeout(500)
-    check("503 starting: one early second look in 30 s", state["asked"] == 1, state["asked"])
+    pg.clock.run_for(11000); pg.wait_for_timeout(500)
+    check("503 starting: one early second look in 10 s", state["asked"] == 1, state["asked"])
     state["mode"] = "ready"
     pg.clock.run_for(121000); pg.wait_for_timeout(800)
     head = pg.evaluate("()=>document.getElementById('live').textContent")

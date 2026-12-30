@@ -238,7 +238,6 @@ class State(Account):
         self.sport_names = {}        # slug -> {side: (title, outcome)} for a sports market, from its event record: named as the page's rows are
         self.name_miss = {}          # slug -> monotonic time of a failed lookup (retried after NAME_RETRY_SECONDS)
         self.cand = []               # candidate slugs from the scan's public candidates.json
-        self.cand_ends = {}          # slug -> epoch end time the scan published for each candidate (accurate; preferred over the market-record lookup)
         self.cand_ends = {}          # slug -> epoch end time the scan published for each candidate (accurate; beats a market-record lookup)
         self.cand_at = None          # monotonic time of the last successful candidate read
         self.cand_mkts = {}          # event slug -> (open interest, turnover) of the whole market, from the scan: the screening's fallback when a sibling's book is missing
@@ -272,6 +271,7 @@ class State(Account):
         self.shadow_books = {}       # slug -> marketData dict from the stream, for the shadow screening only (the served books above are untouched)
         self.shadow_wanted = set()   # shadow: slugs to subscribe
         self.shadow_keep = set()     # shadow: slugs whose stream books are kept (candidates + needed siblings)
+        self.shadow_over = set()     # shadow: siblings left unsubscribed because the connection is full: their books never come, so nothing waits for them
         self.shadow_dirty = False    # shadow: new slugs to subscribe soon
         self.shadow_doc = None       # the relay's own row list (rows.json format), latest pass
         self.rowlist_doc = None      # the last pass that was `ready` (every book in): what /rowlist serves
@@ -533,7 +533,8 @@ def closed_rows(state, acct, now=None):
 
 
 NAME_RETRY_SECONDS = 300
-NAME_LOOKUPS_PER_POLL = 10
+LOOKUPS_AT_ONCE = 4
+LOOKUP_RETRY_SECONDS = (0.5, 1.0)      # after a 429
 
 
 def pick_outcome(market, question):
@@ -601,15 +602,18 @@ async def lookup_name(cfg, session, slug):
     url = f"{cfg.gateway_base}/market/slug/{quote(slug, safe='')}"
     async with session.get(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"}) as r:
         if r.status != 200:
-            return None
+            raise UpstreamError(r.status)
         d = await r.json(content_type=None)
     m = d.get("market") if isinstance(d, dict) and isinstance(d.get("market"), dict) else d
     if not isinstance(m, dict):
         return None
+    return market_name(m)
+
+
+def market_name(m):
+    """(title, outcome, end epoch or None) of a market record, or None when it has no title."""
     title = str(m.get("question") or m.get("title") or "").strip()
-    if not title:
-        return None
-    return title, pick_outcome(m, title), market_end(m)
+    return (title, pick_outcome(m, title), market_end(m)) if title else None
 
 
 EVENT_TTL_SECONDS = 3600
@@ -643,13 +647,13 @@ def sports_names(event):
 
 
 async def lookup_event(cfg, session, event_slug):
-    """(end, siblings, sports names) from the event's public record (GET {gateway}/events?slug=...): epoch seconds of its own endDate, or None, and the
+    """(end, siblings, sports names, {slug: market_name}) from the event's public record (GET {gateway}/events?slug=...): epoch seconds of its own endDate, or None, and the
     slugs of its live outcomes (the scan's rule), or None when the record lists no markets. A market's own endDate is padded
     about two weeks past the real end (Oscars: ceremony Mar 14, market record Mar 28); the event's is the real one."""
     async with session.get(f"{cfg.gateway_base}/events", params={"slug": event_slug},
                            headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"}) as r:
         if r.status != 200:
-            return None, None, {}
+            raise UpstreamError(r.status)
         d = await r.json(content_type=None)
     events = d if isinstance(d, list) else d.get("events") if isinstance(d, dict) else None
     for e in events or []:
@@ -657,28 +661,48 @@ async def lookup_event(cfg, session, event_slug):
             dt = _parse_dt(e.get("endDate"))
             mk = [m for m in e.get("markets") or [] if isinstance(m, dict) and isinstance(m.get("slug"), str) and m["slug"]]
             sibs = [m["slug"] for m in mk if not (m.get("closed") or m.get("hidden") or m.get("active") is False)]
-            return (int(dt.timestamp()) if dt else None), (sibs or None), sports_names(e)
-    return None, None, {}
+            return (int(dt.timestamp()) if dt else None), (sibs or None), sports_names(e), {m["slug"]: n for m in mk for n in [market_name(m)] if n}
+    return None
+
+
+async def _look_up_all(keys, one):
+    """Run the lookups side by side, LOOKUPS_AT_ONCE at a time. {key: result}; None = failed (a miss). A key still throttled (429) after
+    the retries is left out: it is not a miss, so the next poll asks again."""
+    gate, out = asyncio.Semaphore(LOOKUPS_AT_ONCE), {}
+
+    async def run(key):
+        async with gate:
+            for wait in (*LOOKUP_RETRY_SECONDS, None):
+                try:
+                    out[key] = await one(key)
+                    return
+                except asyncio.CancelledError:
+                    raise
+                except UpstreamError as e:
+                    if e.status != 429:
+                        out[key] = None
+                        return
+                    if wait is not None:
+                        await asyncio.sleep(wait)
+                except Exception:
+                    out[key] = None
+                    return
+    await asyncio.gather(*(run(k) for k in keys))
+    return out
 
 
 async def resolve_event_ends(app, slugs, acct=None):
     cfg, state, session = app["cfg"], app["state"], app["session"]
     acct = acct or state
-    now, done = time.monotonic(), 0
-    for ev in dict.fromkeys(state.event_of[s] for s in slugs if s in state.event_of):
-        cached = state.event_end.get(ev)
-        if (cached and now - cached[1] < EVENT_TTL_SECONDS) or now - state.event_miss.get(ev, -1e9) < NAME_RETRY_SECONDS:
-            continue
-        if done >= NAME_LOOKUPS_PER_POLL:
-            break
-        done += 1
-        try:
-            end, sibs, sports = await lookup_event(cfg, session, ev)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            end, sibs, sports = None, None, {}
+    now = time.monotonic()
+    want = [ev for ev in dict.fromkeys(state.event_of[s] for s in slugs if s in state.event_of)
+            if not (ev in state.event_end and now - state.event_end[ev][1] < EVENT_TTL_SECONDS) and now - state.event_miss.get(ev, -1e9) >= NAME_RETRY_SECONDS]
+    for ev, got in (await _look_up_all(want, lambda ev: lookup_event(cfg, session, ev))).items():
+        end, sibs, sports, names = got or (None, None, {}, {})
         state.sport_names.update(sports)
+        for slug in slugs:
+            if slug in names:
+                state.names.setdefault(slug, names[slug])
         if sibs:
             state.event_sibs[ev] = sibs
         if end:
@@ -694,21 +718,12 @@ async def resolve_event_ends(app, slugs, acct=None):
 
 
 async def resolve_names(app, slugs, acct=None):
+    """Names the event records did not give: one market record each."""
     cfg, state, session = app["cfg"], app["state"], app["session"]
     acct = acct or state
-    now, done = time.monotonic(), 0
-    for slug in slugs:
-        if slug in state.names or now - state.name_miss.get(slug, -1e9) < NAME_RETRY_SECONDS:
-            continue
-        if done >= NAME_LOOKUPS_PER_POLL:
-            break
-        done += 1
-        try:
-            got = await lookup_name(cfg, session, slug)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            got = None
+    now = time.monotonic()
+    want = [s for s in slugs if s not in state.names and now - state.name_miss.get(s, -1e9) >= NAME_RETRY_SECONDS]
+    for slug, got in (await _look_up_all(want, lambda s: lookup_name(cfg, session, s))).items():
         if got:
             state.names[slug] = got
             state.name_miss.pop(slug, None)
@@ -718,6 +733,12 @@ async def resolve_names(app, slugs, acct=None):
     if counts != acct.names_log:
         acct.names_log = counts
         log.info("%sname lookup: resolved=%d unresolved=%d", acct.label, *counts)
+
+
+async def resolve(app, slugs, acct):
+    """Titles, outcomes and end times: the event records first (one can name several held markets), then a market record for each still unnamed."""
+    await resolve_event_ends(app, slugs, acct)
+    await resolve_names(app, slugs, acct)
 
 
 async def fetch_balances(cfg, key, session, key_id=None):
@@ -757,6 +778,16 @@ async def poll_loop(app, acct=None, key=None, key_id=None):
     key = key or app["key"]
     session = app["session"]
     failures = 0
+
+    async def cash():
+        """The balances, or the error: read alongside the positions, whose own failure is handled apart."""
+        try:
+            return await fetch_balances(cfg, key, session, key_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            return e
+
     while True:
         # on demand only: with no recent full-token request the account is not read at all
         if acct.pos_demand_at is None or time.monotonic() - acct.pos_demand_at > cfg.demand_seconds:
@@ -766,21 +797,20 @@ async def poll_loop(app, acct=None, key=None, key_id=None):
             continue
         delay = cfg.poll_seconds
         try:
-            positions, stats, top_keys, pos_keys = await fetch_positions(cfg, key, session, key_id)
+            (positions, stats, top_keys, pos_keys), bal = await asyncio.gather(fetch_positions(cfg, key, session, key_id), cash())
             for slug, p in positions.items():
                 ev = p.pop("eventSlug", None)
                 if ev:
                     state.event_of[slug] = ev
             for slug, p in positions.items():
                 state.seen_side[slug] = p["side"]
-            await refresh_closed(app, acct, key, key_id, frozenset(positions))
+            await asyncio.gather(refresh_closed(app, acct, key, key_id, frozenset(positions)), resolve(app, list(positions), acct))
             for slug, c in acct.closed.items():
                 ev = (c["meta"] or {}).get("eventSlug")
                 if isinstance(ev, str) and ev:
                     state.event_of[slug] = ev
-            named = list(positions) + [s for s in acct.closed if s not in positions]   # held first: lookups per poll are capped
-            await resolve_names(app, named, acct)
-            await resolve_event_ends(app, named, acct)
+            if any(s not in positions for s in acct.closed):
+                await resolve(app, list(positions) + [s for s in acct.closed if s not in positions], acct)   # what the held markets needed is cached by now
             for slug, p in positions.items():
                 market_end_at = None
                 if slug in state.names:
@@ -793,7 +823,8 @@ async def poll_loop(app, acct=None, key=None, key_id=None):
                     p["end"] = min(ends)          # the event's own end date beats a market's padded one
             acct.positions = positions
             try:  # cash is separate: a failure here must not take the positions down
-                bal = await fetch_balances(cfg, key, session, key_id)
+                if isinstance(bal, Exception):
+                    raise bal
                 acct.balance, acct.balance_at = parse_balances(bal), time.monotonic()
                 note = "balances types (no values): %s | numeric fields=%s" % (_describe(bal), sorted(acct.balance or {}))
             except asyncio.CancelledError:
@@ -1048,7 +1079,9 @@ def _on_stream_message(app, data):
     kind = "+".join(sorted(msg)) if isinstance(msg, dict) else type(msg).__name__
     if kind not in state.stream_kinds and "heartbeat" not in kind:
         state.stream_kinds.add(kind)
-        log.info("stream: message kind with fields %s", kind)
+        # an error's own words, without anything that could be a market's name
+        why = " text=%s" % re.sub(r"\S*[-_\d]\S*", "*", str(msg["error"]))[:160] if isinstance(msg, dict) and "error" in msg else ""
+        log.info("stream: message kind with fields %s%s subscribed=%d", kind, why, len(state.subscribed))
 
 
 def _stream_stats(app, force=False):
@@ -1335,10 +1368,20 @@ def _seed_shadow_from_served(state):
                 pass
 
 
+STREAM_MAX = 1000                # markets per connection. Seen 2026-12-30: three times out of three the stream answered with an error message as the total passed 1,000, never below it (the limit itself is not documented)
+WARM_SECONDS = 4.0               # between screening passes until the relay's list is ready
+
+
 def _shadow_sets(app):
     """After a screening pass: which markets to subscribe and which stream books to keep."""
     cfg, state, sc = app["cfg"], app["state"], app["state"].screener
-    state.shadow_wanted = set(sc.subscribe_set()[: cfg.screen_max])
+    want, cands = sc.subscribe_set(), {it["slug"] for it in sc.candidates}
+    have, take = len(state.subscribed), []
+    for k in want:      # nothing is ever unsubscribed, so what counts is the connection's running total; the last part of it is kept for candidates (they may become rows)
+        if k not in state.subscribed and have + len(take) < (max(STREAM_MAX, cfg.screen_max) if k in cands else cfg.screen_max):
+            take.append(k)
+    state.shadow_wanted = {k for k in want if k in state.subscribed}.union(take)
+    state.shadow_over = set(want) - state.shadow_wanted
     state.shadow_keep = {it["slug"] for it in sc.candidates} | sc.need
     for k in [k for k in state.shadow_books if k not in state.shadow_keep]:
         del state.shadow_books[k]
@@ -1351,11 +1394,14 @@ async def shadow_loop(app):
     cfg, state, session = app["cfg"], app["state"], app["session"]
     loop = asyncio.get_running_loop()
     sc = state.screener = rowlist.Screener(rowlist.screen.get_json, ttl=cfg.screen_ttl)
+    pause = 1.0
     while True:
-        await asyncio.sleep(cfg.screen_seconds)
+        await asyncio.sleep(min(pause, cfg.screen_seconds))
+        pause = 1.0      # idle or no stream yet: only look whether that changed
         active = state.demand_at is not None and time.monotonic() - state.demand_at <= cfg.demand_seconds
         if not active or state.stream_state != "ok":
             continue
+        pause = cfg.screen_seconds
         try:
             if sc.events_at is None or sc.clock() - sc.events_at >= cfg.events_seconds:
                 t0 = time.monotonic()
@@ -1371,12 +1417,14 @@ async def shadow_loop(app):
                 _shadow_sets(app)
             t0 = time.monotonic()
             sc.known = state.cand_mkts
-            out = await loop.run_in_executor(None, sc.screen, dict(state.shadow_books))
+            out = await loop.run_in_executor(None, sc.screen, dict(state.shadow_books), None, frozenset(state.shadow_over))
             _shadow_sets(app)
             state.shadow_doc = out["doc"]
             if out["ready"] and out["doc"] is not None:
                 state.rowlist_doc, state.rowlist_at = out["doc"], time.monotonic()
                 _adopt_screen_rows(app)
+            else:
+                pause = WARM_SECONDS      # books are still coming in: look again soon, somebody is waiting for the list
             c = out["counts"]
             line = ("shadow screen: candidates=%d subscribe=%d keep=%d books=%d checked=%d remembered=%d pending=%d nobook=%d expired=%d rows=%d watching=%d siblings_pending=%d sib_ok=%d sib_nobook=%d sib_nooi=%d m_unknown=%d m_scan=%d mem=%d retest_ttl=%d retest_quote=%d retest_row=%d retest_again=%d ready=%d"
                     % (len(sc.candidates), len(state.shadow_wanted), len(state.shadow_keep), len(state.shadow_books), c.get("checked", 0), c.get("remembered", 0),

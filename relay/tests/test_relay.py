@@ -852,6 +852,90 @@ class OrderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.sent), len(cases))   # one upstream call each: no retries
 
 
+class FirstAnswerTests(unittest.IsolatedAsyncioTestCase):
+    """The first /positions after a start already names every position: many held markets, slow lookups, a gateway that throttles."""
+    N = 24
+
+    async def asyncSetUp(self):
+        self.now = self.peak = self.throttled = 0
+        self.asked = []
+
+        async def slow(request, body):
+            self.now += 1
+            self.peak = max(self.peak, self.now)
+            await asyncio.sleep(0.03)
+            self.now -= 1
+            return web.json_response(body)
+
+        async def positions(request):
+            return web.json_response({"eof": True, "positions": {"m%d" % i: {"netPositionDecimal": "5", "cost": {"value": "4"},
+                "marketMetadata": {"title": "Question %d" % i, "outcome": "Yes", **({"eventSlug": "ev%d" % (i // 2)} if i < 20 else {})}} for i in range(self.N)}})
+
+        async def events(request):
+            slug = request.query["slug"]
+            self.asked.append(slug)
+            if slug == "ev3" and not self.throttled:
+                self.throttled = 1
+                return web.json_response({}, status=429)
+            n = int(slug[2:])
+            return await slow(request, [{"slug": slug, "endDate": "2027-01-20T04:59:00Z", "markets": [
+                {"slug": "m%d" % i, "question": "Question %d" % i, "title": "Outcome %d" % i, "endDate": "2027-02-20T00:00:00Z"} for i in (2 * n, 2 * n + 1)]}])
+
+        async def market(request):
+            slug = request.match_info["slug"]
+            self.asked.append(slug)
+            return await slow(request, {"market": {"question": "Question " + slug[1:], "title": "Outcome " + slug[1:]}})
+
+        async def balances(request):
+            return web.json_response({"balances": [{"currency": "USD", "buyingPower": "10"}]})
+
+        async def activities(request):
+            return web.json_response({"activities": []})
+        up = web.Application()
+        for path, h in ((relay.POSITIONS_PATH, positions), (relay.BALANCES_PATH, balances), (relay.ACTIVITIES_PATH, activities),
+                        ("/gw/events", events), ("/gw/market/slug/{slug}", market)):
+            up.router.add_get(path, h)
+        self.up = TestServer(up)
+        await self.up.start_server()
+        base = str(self.up.make_url("")).rstrip("/")
+        self.client = TestClient(TestServer(relay.make_app(relay.Config({"PM_KEY_ID": "kid", "PM_SECRET": SECRET_32, "RELAY_TOKEN": TOKEN,
+            "PM_API_BASE": base, "GATEWAY_BASE": base + "/gw", "CANDIDATES_URL": base + "/none", "WS_BOOKS": "0", "POLL_SECONDS": "1000"}))))
+        await self.client.start_server()
+
+    async def asyncTearDown(self):
+        await self.client.close()
+        await self.up.close()
+
+    async def test_every_outcome_is_there_the_first_time(self):
+        r = await (await self.client.get("/positions", headers={"Authorization": "Bearer " + TOKEN})).json()
+        self.assertEqual({k: p["outcome"] for k, p in r["positions"].items()}, {"m%d" % i: "Outcome %d" % i for i in range(self.N)})
+        self.assertEqual(r["balance"], {"buyingPower": 10.0})
+        self.assertTrue(all("end" in r["positions"]["m%d" % i] for i in range(20)))
+        self.assertEqual(sorted(x for x in self.asked if x[0] == "m"), ["m20", "m21", "m22", "m23"])   # the event record named the rest
+        self.assertEqual(self.asked.count("ev3"), 2)                                                   # throttled once, asked again
+        self.assertTrue(1 < self.peak <= relay.LOOKUPS_AT_ONCE)
+
+
+class StreamRoomTests(unittest.TestCase):
+    def test_siblings_stop_at_the_cap_and_candidates_at_the_connections_limit(self):
+        class Sc:
+            candidates = [{"slug": "c%d" % i} for i in range(5)]
+            need = {"s%d" % i for i in range(10)}
+            def subscribe_set(self): return [c["slug"] for c in self.candidates] + sorted(self.need)
+        state = relay.State()
+        state.screener = Sc()
+        app = {"cfg": relay.Config({"SCREEN_MAX": "8"}), "state": state}
+        relay._shadow_sets(app)
+        self.assertEqual(state.shadow_wanted, {"c0", "c1", "c2", "c3", "c4", "s0", "s1", "s2"})
+        self.assertEqual(state.shadow_over, {"s%d" % i for i in range(3, 10)})
+        state.subscribed = set(state.shadow_wanted) | {"old"}            # full, one of them no longer used
+        Sc.candidates = Sc.candidates + [{"slug": "new"}]
+        relay._shadow_sets(app)
+        self.assertIn("new", state.shadow_wanted)                        # a new candidate still gets in
+        self.assertNotIn("s3", state.shadow_wanted)
+        self.assertTrue(state.shadow_dirty)
+
+
 class RowMathFixtureTests(unittest.TestCase):
     """rowmath.summarize must reproduce dev/fixtures/rows.json (generated from the scan's own Python, screen.py)."""
 

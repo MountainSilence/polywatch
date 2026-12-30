@@ -94,9 +94,9 @@ class Screener:
         return dict(Counter(self.why.get(x, "expired" if x in cand else "not a candidate") for x in slugs))
 
     # ---- screening
-    def screen(self, books, now=None):
+    def screen(self, books, now=None, never=frozenset()):
         """`books`: slug -> the book's marketData dict, as the stream delivers it. Returns {"doc": the row list (rows.json format) or None, "ready": bool, "counts": {...}}.
-        `ready` is False while a candidate's book or a needed sibling's book has not arrived yet (and has not been given up on)."""
+        `ready` is False while a candidate's book or a needed sibling's book has not arrived yet (and has not been given up on). `never`: slugs that were not subscribed (no room), so their books will not come and nothing waits for them."""
         if self.cfg is None:
             return {"doc": None, "ready": False, "counts": {"events": 0}}
         now_dt = now or datetime.now(timezone.utc)
@@ -153,7 +153,7 @@ class Screener:
                 md = books.get(s)
                 need.add(s)
                 if md is None:
-                    if clock_now - self.since.setdefault(s, clock_now) < self.book_wait:
+                    if s not in never and clock_now - self.since.setdefault(s, clock_now) < self.book_wait:
                         waiting.add(s)
                     else:
                         c["sib_nobook"] += 1  # given up on: counts as a failed lookup

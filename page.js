@@ -188,8 +188,8 @@ const OK='pw_open',gk=d=>((d.closest('.vw')||{dataset:{}}).dataset.v||'')+'|'+d.
 function reopen(){try{const o=new Set(JSON.parse(localStorage.getItem(OK)||'[]'));document.querySelectorAll('.wd').forEach(d=>{if(o.has(gk(d)))d.open=true})}catch(e){}}
 document.addEventListener('toggle',()=>{try{localStorage.setItem(OK,JSON.stringify([...document.querySelectorAll('.wd[open]')].map(gk)))}catch(e){}},true);
 let warm=false,warms=0,drawn=false,drawnAt=0,drawing=false;
-// the relay said it is still starting: look again once in 30 s for its list (at most 3 times in a row)
-function rewarm(){if(warm&&warms<3){warms++;setTimeout(refresh,30000)}else if(!warm)warms=0}
+// the relay said it is still starting: look again in 10 s for its list (at most 8 times in a row)
+function rewarm(){if(warm&&warms<8){warms++;setTimeout(refresh,10000)}else if(!warm)warms=0}
 function show(L){
   try{render(L.j,L.src);drawn=true}
   catch(e){if(!drawn){srcNote='rows.json failed';document.querySelector('.vw[data-v=main]').innerHTML="<p>Couldn't load the rows (rows.json). The page tries again within 2 minutes.</p>"}}
@@ -309,6 +309,10 @@ const el=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=
 const money=n=>'$'+Math.round(n).toLocaleString('en-US'),kfmt=n=>n>=1000?'$'+(n/1000).toFixed(1)+'K':money(n);
 // rows: one call to the relay returns every candidate's and held market's row summary (computed there from the live books); a row that is missing, older than staleAfter, or was summarized for a different side or fee is fetched directly and summarized here, as before
 let rr=null,rrAsOf=0,rrStale=90,rrScope='';
+// what the saved token may read, remembered from the last /rows: with 'full' the positions are asked for at once instead of after /rows (a public token must never ask)
+const SK='pw_scope';
+const keepScope=s=>{try{if(s!==localStorage.getItem(SK))localStorage.setItem(SK,s)}catch(e){}};
+const mayPull=()=>{try{return !!tok()&&localStorage.getItem(SK)==='full'}catch(e){return false}};
 async function pullRows(){
   const t=tok();rr=null;rrScope='';if(!t)return;
   const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),10000);
@@ -316,7 +320,7 @@ async function pullRows(){
     const r=await fetch(RELAY+'/rows',{headers:{Authorization:'Bearer '+t},cache:'no-store',signal:ctl.signal});
     if(!r.ok)throw 0;
     const j=await r.json();
-    if(j&&j.rows&&typeof j.rows==='object'){rr=j.rows;rrAsOf=+j.asOf||0;rrStale=+j.staleAfter||90;rrScope=j.scope||''}
+    if(j&&j.rows&&typeof j.rows==='object'){rr=j.rows;rrAsOf=+j.asOf||0;rrStale=+j.staleAfter||90;rrScope=j.scope||'';keepScope(rrScope)}
   }catch(e){rr=null}finally{clearTimeout(to)}
 }
 const dlast={};  // when this page last fetched a book directly, per row (key: slug) and per held market (slug|h)
@@ -339,6 +343,12 @@ async function oddsOne(slug,side){
     if(!S)return;
     odds[slug]=S.p==null?null:(side==='YES'?S.p:1-S.p);
   }catch(e){}
+}
+// until a held market's own numbers arrive, its odds are those its row on the page shows
+function seedOdds(){
+  if(!pos||!lastJ)return;
+  for(const r of lastJ.rows){const h=pos[r.slug];if(!h||odds[r.slug]!=null)continue;
+    const l=liveS.get(lkey(r.slug,r.side,r.fee)),S=l?l.S:r.s;if(S&&S.p!=null)odds[r.slug]=h.side==='YES'?S.p:1-S.p}
 }
 async function pullOdds(){
   const L=pos?Object.entries(pos):[];let i=0;
@@ -384,9 +394,10 @@ function shutEl(){
 }
 let heldSig='',shading=false;  // shading: the held panel is opening or closing
 // after a refresh: redraw the held list only when a number changed, or the time-left labels may have (every 15 s); a redraw of the rows calls heldRender itself
-function heldUpdate(){const s=JSON.stringify([hstate,bal,pos,shut,odds,pos&&Object.keys(pos).map(heldM),Math.floor(Date.now()/15000)]);if(s!==heldSig){heldSig=s;heldRender()}}
+function heldUpdate(){seedOdds();const s=JSON.stringify([hstate,bal,pos,shut,odds,pos&&Object.keys(pos).map(heldM),Math.floor(Date.now()/15000)]);if(s!==heldSig){heldSig=s;heldRender()}}
 function heldRender(){
   if(shading)return;
+  seedOdds();
   document.querySelectorAll('.mine').forEach(x=>x.remove());document.querySelectorAll('.rw.own').forEach(x=>x.classList.remove('own'));
   const box=$('held');if(!box)return;
   const L=pos?Object.entries(pos).map(([slug,p])=>({slug,side:p.side,title:p.title||slug,outcome:p.outcome||'',cost:+p.cost,win:(+p.qty)-(+p.cost),qty:+p.qty,event:typeof p.event==='string'?p.event:'',odds:odds[slug]==null?null:Math.round(odds[slug]*100),val:Number.isFinite(+p.value)&&p.value!==null?+p.value:(odds[slug]==null?null:(+p.qty)*odds[slug])})).filter(p=>(p.side==='YES'||p.side==='NO')&&p.win>0.005):[];  // win = profit if it settles our way: contracts x $1 minus what we paid
@@ -434,11 +445,11 @@ function heldRender(){
   if(L.length)list.append(ga('ht','https://polymarket.us/portfolio',el('span','nm','Total \u00b7 '+L.length+' position'+(L.length===1?'':'s')),el('span','od',wodds===null?'\u2013':String(wodds)),iv(ct,L.every(p=>p.val!==null)?L.reduce((a,p)=>a+p.val,0):null),wn(money(wt),'100%')));
   det.replaceChildren(sum,list);
 }
-const refreshHeld=async()=>{await pull();heldUpdate();if(pos){await pullOdds();heldUpdate()}};
+const refreshHeld=async p=>{await (p||pull());if(p&&rrScope==='public')await pull();heldUpdate();if(pos){await pullOdds();heldUpdate()}};
 // tap the title to paste or clear the relay token (typed on the phone only; blank clears it)
 const h1=document.querySelector('h1');
 if(h1)h1.addEventListener('click',()=>{const v=prompt('Relay token (leave blank to unlink)','');if(v===null)return;
-  try{v.trim()?localStorage.setItem(TK,v.trim()):localStorage.removeItem(TK)}catch(e){}refreshHeld()});
+  try{v.trim()?localStorage.setItem(TK,v.trim()):localStorage.removeItem(TK);localStorage.removeItem(SK)}catch(e){}refreshHeld()});
 let last=0,busy=false,fails=0,total=0;
 let nrel=0,ndir=0;  // this cycle: rows served from the relay's books vs rows the relay did not serve (fetched directly, or kept as they were until their next direct fetch is due)
 async function one(row){
@@ -451,8 +462,9 @@ async function one(row){
     via==='r'?nrel++:ndir++;
   }catch(e){fails++}
 }
+let headStart=null;  // the positions asked for while the page was still drawing its first rows
 async function cycle(){
-  if(busy)return;busy=true;fails=0;nrel=0;ndir=0;await pullRows();refreshHeld();
+  if(busy)return;busy=true;fails=0;nrel=0;ndir=0;const p=headStart||(mayPull()?pull():null);headStart=null;await pullRows();refreshHeld(p);
   if(rr&&lastJ&&(filtering()||LG.size))for(const r of lastJ.rows){const c=rr[r.slug];if(c&&c.s&&rrAsOf-c.at<=rrStale&&c.m&&c.m[0]===r.side&&Math.abs(c.m[1]-r.fee)<1e-9)liveS.set(lkey(r.slug,r.side,r.fee),{S:c.s,at:Date.now()})}  // rows the filters hide are not on the page: keep their numbers live too, so a redraw judges them on current prices
   const rows=[...document.querySelectorAll('.rw[data-s]')];total=rows.length;let i=0;
   await Promise.all(Array.from({length:6},async()=>{while(i<rows.length)await one(rows[i++])}));
@@ -758,6 +770,7 @@ document.addEventListener('click',e=>{
   if(!a||e.defaultPrevented||!tok()||e.metaKey||e.ctrlKey||e.shiftKey)return;  // no token: the numbers stay a link
   e.preventDefault();buyOpen(a.closest('.rw'));
 });
+if(mayPull())(headStart=pull()).then(()=>{if(document.documentElement.classList.contains('built'))heldUpdate()});
 drawing=true;const {late}=await firstDraw();setView(VIEW);document.documentElement.classList.add('built');
 Promise.resolve(late).then(L=>{if(L)show(L)}).finally(()=>{drawing=false;rewarm()});
 setInterval(refresh,LIST);

@@ -97,6 +97,16 @@ class SameAsScan(unittest.TestCase):
 
 
 class Readiness(unittest.TestCase):
+    def test_a_sibling_that_is_not_subscribed_is_not_waited_for(self):
+        s = make(Clock(), book_wait=30.0)
+        books = stream_books()
+        s.screen(books, NOW)
+        sib = sorted(x for x in s.need if x in books)[0]
+        s.since.pop(sib, None)
+        del books[sib]
+        waits = s.screen(books, NOW)["counts"]["siblings_pending"]
+        self.assertEqual(s.screen(books, NOW, frozenset([sib]))["counts"]["siblings_pending"], waits - 1)
+
     def test_a_missing_book_is_pending_until_it_is_given_up_on(self):
         clock = Clock()
         s = make(clock, book_wait=30.0)
