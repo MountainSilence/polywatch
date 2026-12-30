@@ -6,7 +6,7 @@ from pwsite import route_site, SITE, OUT
 BOOKS = json.load(open(os.path.join(OUT, "books.json"))); ok = True
 def check(name, cond, extra=""):
     global ok; ok &= bool(cond); print(("PASS " if cond else "FAIL ") + name, extra if not cond else "")
-books = {"b": BOOKS}; sent = []; scope = {"s": "full"}; held = {"p": {}, "trade": None, "reply": {"result": "filled"}}; orders = []
+books = {"b": BOOKS}; sent = []; scope = {"s": "full"}; held = {"p": {}, "trade": None, "reply": {"result": "filled"}}; orders = []; sales = []
 with sync_playwright() as p:
     br = p.chromium.launch(); ctx = br.new_context(viewport={"width": 430, "height": 900}, device_scale_factor=2, has_touch=True); pg = ctx.new_page(); errs = []
     pg.on("pageerror", lambda e: errs.append(str(e)))
@@ -17,8 +17,8 @@ with sync_playwright() as p:
     def relay(r):
         u = r.request.url
         if r.request.method == "OPTIONS": return r.fulfill(status=204, headers=dict(H, **{"access-control-allow-headers": "authorization, content-type", "access-control-allow-methods": "GET, POST"}))
-        if u.endswith("/order"):
-            orders.append(r.request.post_data_json)
+        if u.endswith(("/order", "/sell")):
+            (orders if u.endswith("/order") else sales).append(r.request.post_data_json)
             return r.abort() if held["reply"] is None else r.fulfill(status=200, content_type="application/json", headers=H, body=json.dumps(held["reply"]))
         if u.endswith("/rows"): return r.fulfill(status=200, content_type="application/json", headers=H, body=json.dumps({"asOf": 0, "scope": scope["s"], "rows": {}}))
         if u.endswith("/positions"): return r.fulfill(status=200, content_type="application/json", headers=H, body=json.dumps({"asOf": 4e9, "balance": {"buyingPower": 3100}, "positions": held["p"], **({"trade": held["trade"]} if held["trade"] else {})}))
@@ -103,6 +103,39 @@ with sync_playwright() as p:
     held["p"] = {"m2": {"side": "YES", "qty": 330, "cost": 302, "title": "t"}}; ready(); pg.wait_for_selector(".rw[data-s=m2].own")
     openbox(); pg.click("#buy .opts .opt >> nth=0"); check("live, other side held: slider dead", "on" not in pg.get_attribute("#buy .sl", "class") and "off here" in T("#buy .det"), T("#buy .det"))
     pg.click("#buy .x"); held["p"] = {}
+    # selling: from a position row's numbers, then the Sell chip
+    held["reply"] = {"result": "filled"}; held["p"] = {"m2": {"side": "NO", "qty": 346, "cost": 297, "value": 308, "title": "t", "outcome": "o"}}
+    pg.evaluate("localStorage.setItem('pw_held_open','1')")
+    def tosell():
+        ready(); pg.wait_for_selector(".hv2 .hr"); pg.wait_for_timeout(500)
+        pg.click(".hv2 .hr .od"); pg.wait_for_selector("#buy .opts .opt"); pg.click("#buy .sx"); pg.wait_for_selector("#buy .sl")
+    for trade in ({"max": 100}, None):
+        held["trade"] = trade; ready(); pg.wait_for_selector(".hv2 .hr")
+        with ctx.expect_page() as np: pg.click(".hv2 .hr .nm", position={"x": 5, "y": 5})
+        np.value.close(); check("a position's name is still a link", pg.locator("#buy").count() == 0)
+        pg.click(".hv2 .hr .wn"); pg.wait_for_selector("#buy .opts .opt"); check("a position's numbers open the buy box", "Slide to buy" in T("#buy .sl span") and "Sell" in T("#buy .pos .now"), T("#buy .pos"))
+        pg.screenshot(path=os.path.join(OUT, "sell-chip.png")); pg.click("#buy .sx")
+        names = [x.split()[0] for x in pg.locator("#buy .opts .opt").all_inner_texts()]
+        opts = " | ".join(x.replace("\n", " ") for x in pg.locator("#buy .opts .opt").all_inner_texts())
+        check("sell presets: all, half, all but 1", len(names) == 3 and "346" in opts and "173" in opts and "345" in opts and "All but 1" in opts, opts)
+        check("sell slider dead until picked", "on" not in pg.get_attribute("#buy .sl", "class"))
+        pg.click("#buy .opts .opt >> nth=2")
+        check("armed with the count", "Slide to sell 345 NO · get $" in T("#buy .sl span") and "no less than" in T("#buy .det"), (T("#buy .sl span"), T("#buy .det")))
+        pg.screenshot(path=os.path.join(OUT, "sell-picked.png"))
+        pg.click("#buy .cust"); pg.keyboard.type("100"); check("custom is contracts", "Slide to sell 100 NO" in T("#buy .sl span"), T("#buy .sl span"))
+        pg.screenshot(path=os.path.join(OUT, "sell-custom.png"))
+        pg.keyboard.type("0"); check("more than held: dead, says so", "You hold 346" in T("#buy .det") and "on" not in pg.get_attribute("#buy .sl", "class"), T("#buy .det"))
+        pg.click("#buy .max"); check("'Use it' takes all that is held", "Slide to sell 346 NO" in T("#buy .sl span"), T("#buy .sl span"))
+        n = len(sales); no = len(orders); slide(1)
+        if trade:
+            pg.wait_for_selector("#buy .paper.ok"); o = sales[-1]
+            check("one sale, not capped by the buy limit, nothing bought", len(sales) == n + 1 and len(orders) == no and o["qty"] == 346 and o["side"] == "NO" and o["slug"] == "m2" and 0.01 <= o["limit"] <= 0.99 and "SOLD" in T("#buy .done"), sales)
+            pg.screenshot(path=os.path.join(OUT, "sell-filled.png"))
+        else:
+            check("trading off: a paper sale, nothing sent", "PAPER TRADE" in T("#buy .done") and "Would have sold" in T("#buy .done") and len(sales) == n and len(orders) == no, T("#buy .done"))
+        pg.click("#buy .btn")
+    tosell(); pg.click("#buy .back"); check("back to buy", "Slide to buy" in T("#buy .sl span")); pg.click("#buy .x")
+    held["p"] = {}; held["trade"] = {"max": 1000}
     scope["s"] = "public"; ready(); pg.wait_for_timeout(500); n = len(orders); openbox()
     check("a view-only token: paper box", T("#buy .mode") == "paper only")
     pg.click("#buy .opts .opt >> nth=0"); slide(1); check("and sliding sends nothing", "PAPER TRADE" in T("#buy .done") and len(orders) == n)

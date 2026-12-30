@@ -1913,6 +1913,9 @@ async def positions(request):
         ev = state.event_of.get(k)
         if isinstance(ev, str) and ev:
             q["event"] = ev   # the event's slug (public): the page links a position to its market page with it
+        meta = _meta(request.app, k)
+        if meta:
+            q["fee"] = meta[1]   # the market's fee coefficient, when it is on a list: the trade box prices with it
         q["m"] = held_market(state, k)   # the whole market's open interest and turnover; null = not known (yet)
         held[k] = q
     body = {"asOf": int(acct.ok_epoch), "positions": held, "balance": acct.balance if cash_fresh else None,
@@ -1922,7 +1925,8 @@ async def positions(request):
     return web.json_response(body, headers={"Cache-Control": "no-store"})
 
 
-# ---- orders: a fill-or-kill limit buy from the page's slider. RELAY_TOKEN only, only when MAX_TRADE is above 0, never retried ----
+# ---- orders: a fill-or-kill limit buy (/order) or sale of a held position (/sell) from the page's slider. RELAY_TOKEN only, only when MAX_TRADE is above 0, never retried.
+# MAX_TRADE caps what a buy may cost; it does not cap sales. Sales have their own path so that a relay that doesn't know them can't take one for a buy. ----
 
 ORDERS_PATH = "/v1/orders"
 ORDER_FEE_DEFAULT = 0.11            # fee coefficient assumed for the limit when the market's own is unknown (the highest seen)
@@ -1955,7 +1959,11 @@ def order_outcome(payload, qty):
     return "unknown", 0.0
 
 
-async def order(request):
+async def sell(request):
+    return await order(request, selling=True)
+
+
+async def order(request, selling=False):
     cfg, state = request.app["cfg"], request.app["state"]
     if not _bearer_ok(request, cfg.token):   # not the second account's token, not the public one
         return web.json_response({"error": "unauthorized"}, status=401, headers={"Cache-Control": "no-store"})
@@ -1965,19 +1973,22 @@ async def order(request):
         b = await request.json()
         oid, slug, side, qty, limit = b["id"], b["slug"], b["side"], b["qty"], b["limit"]
         ok = (isinstance(oid, str) and ORDER_ID.match(oid) and isinstance(slug, str) and ORDER_SLUG.match(slug) and side in ("YES", "NO")
-              and type(qty) is int and qty >= 1 and type(limit) in (int, float) and 0.01 <= limit <= 0.99)
+              and (type(qty) in (int, float) and 0 < qty < 1e9 if selling else type(qty) is int and qty >= 1) and type(limit) in (int, float) and 0.01 <= limit <= 0.99)
     except Exception:
         ok = False
     if not ok:
         return _order_reply("rejected", 400, why="bad request")
     limit = round(float(limit), 4)
-    meta = _meta(request.app, slug)
-    fee = float(meta[1]) if meta else ORDER_FEE_DEFAULT
-    if qty * (limit + fee * limit * (1 - limit)) > cfg.max_trade + 0.005:
-        return _order_reply("rejected", 400, why="over the $%s limit" % format(cfg.max_trade, ",.0f"))
-    held = state.positions.get(slug)
-    if held and held.get("side") != side:
-        return _order_reply("rejected", 409, why="you hold the other side")
+    if not selling:
+        meta = _meta(request.app, slug)
+        fee = float(meta[1]) if meta else ORDER_FEE_DEFAULT
+        if qty * (limit + fee * limit * (1 - limit)) > cfg.max_trade + 0.005:
+            return _order_reply("rejected", 400, why="over the $%s limit" % format(cfg.max_trade, ",.0f"))
+        held = state.positions.get(slug)
+        if held and held.get("side") != side:
+            return _order_reply("rejected", 409, why="you hold the other side")
+    elif float(qty) == int(qty):
+        qty = int(qty)
     if oid in state.order_ids:
         return _order_reply("rejected", 409, why="already sent")
     if state.ordering:
@@ -1985,9 +1996,19 @@ async def order(request):
     state.order_ids.add(oid)
     state.ordering = True
     try:
+        if selling:   # a sale never exceeds what is held right now: asked of the account for this order, not taken from the last poll
+            try:
+                now_held = (await fetch_positions(cfg, request.app["key"], request.app["session"]))[0]
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                return _order_reply("rejected", 503, why="couldn't confirm your position, nothing was sent")
+            held = now_held.get(slug)
+            if not held or held["side"] != side or qty > held["qty"] + 1e-9:
+                return _order_reply("rejected", 409, why="you don't hold that many")
         yes = limit if side == "YES" else round(1 - limit, 4)   # price.value is always the YES price
         body = {"marketSlug": slug, "type": "ORDER_TYPE_LIMIT", "price": {"value": "%.4f" % yes, "currency": "USD"}, "quantity": qty,
-                "tif": "TIME_IN_FORCE_FILL_OR_KILL", "intent": "ORDER_INTENT_BUY_LONG" if side == "YES" else "ORDER_INTENT_BUY_SHORT",
+                "tif": "TIME_IN_FORCE_FILL_OR_KILL", "intent": "ORDER_INTENT_%s_%s" % ("SELL" if selling else "BUY", "LONG" if side == "YES" else "SHORT"),
                 "manualOrderIndicator": "MANUAL_ORDER_INDICATOR_MANUAL", "synchronousExecution": True, "maxBlockTime": "10"}
         headers = sign_headers(cfg.key_id, request.app["key"], "POST", ORDERS_PATH)
         async with request.app["session"].post(cfg.api_base + ORDERS_PATH, headers=headers, json=body) as r:   # one attempt: there is no client order id, so a retry would be a second order
@@ -2093,6 +2114,7 @@ def make_app(cfg=None):
     app.router.add_get("/health", health)
     app.router.add_get("/positions", positions)
     app.router.add_post("/order", order)
+    app.router.add_post("/sell", sell)
     app.router.add_get("/books", books)
     app.router.add_get("/rows", rows)
     app.router.add_get("/rowlist", rowlist_endpoint)

@@ -442,7 +442,7 @@ function heldRender(){
     const od=el('span','od'+(risk(p)?' lo':'')),ent=Math.round(p.cost/p.qty*100);
     od.append(el('span',null,p.odds===null?'\u2013':String(p.odds)));
     if(p.odds!==null){const d=p.odds-ent;od.append(el('em','dl'+(d<-1?' dn':d>1?' up':''),'('+(d>0?'+':d<0?'\u2212':'\u00b1')+Math.abs(d)+')'))}
-    list.append(ga('hr'+(risk(p)?' risk':''),mkt(p),nameEl(p),od,iv(p.cost,p.val),wn(money(p.win),pc(p))));
+    const hr=ga('hr'+(risk(p)?' risk':''),mkt(p),nameEl(p),od,iv(p.cost,p.val),wn(money(p.win),pc(p)));hr.dataset.p=p.slug;list.append(hr);
   }
   if(L.length)list.append(ga('ht','https://polymarket.us/portfolio',el('span','nm','Total \u00b7 '+L.length+' position'+(L.length===1?'':'s')),el('span','od',wodds===null?'\u2013':String(wodds)),iv(ct,L.every(p=>p.val!==null)?L.reduce((a,p)=>a+p.val,0):null),wn(money(wt),'100%')));
   det.replaceChildren(sum,list);
@@ -649,12 +649,63 @@ function buyRet(cell,v){
 function buyPos(P){
   const box=bk.el.querySelector('.pos'),h=pos&&pos[bk.slug],qty=h?+h.qty:0,paid=h?+h.cost:0;
   if(!h||(h.side!=='YES'&&h.side!=='NO')||!(qty>0)||!(paid>0)){box.hidden=true;return}
-  const opp=h.side!==bk.side,line=(k,c,w,cls)=>`<div class='g3 ${cls}'><span><span class='k'>${k}</span>${c===null?'\u2013':whole(c)}</span><span class='w'>${c===null?'\u2013':'+'+whole(w)}</span><span class='r'>${c===null?'':pct(w,c)}</span></div>`;
+  const opp=h.side!==bk.side,line=(k,c,w,cls,x)=>`<div class='g3 ${cls}'><span><span class='k'>${k}</span>${c===null?'\u2013':whole(c)}</span><span class='w'>${c===null?'\u2013':'+'+whole(w)}</span><span class='r'>${c===null?'':pct(w,c)}</span><span>${x||''}</span></div>`;
   box.hidden=false;box.classList.toggle('opp',opp);
-  box.innerHTML=`<div class='ph'>Your position \u00b7 ${h.side}${opp?' (other side)':''}</div>`+line('Now',paid,qty-paid,'now')+(opp?`<div class='note'>You\u2019d be buying against what you hold.</div>`:line('After',P?paid+P.stake:null,P?qty-paid+P.win:null,'new'));
+  box.innerHTML=`<div class='ph'>Your position \u00b7 ${h.side}${opp?' (other side)':''}</div>`+line('Now',paid,qty-paid,'now',`<button type='button' class='sx'>Sell \u203a</button>`)+(opp?`<div class='note'>You\u2019d be buying against what you hold.</div>`:line('After',P?paid+P.stake:null,P?qty-paid+P.win:null,'new'));
+}
+// selling a held position: what the held side's bids pay for a number of contracts, after the fee; null when the book can't take them all
+function sellLadder(md,side,fee){
+  if(md.state&&md.state!=='MARKET_STATE_OPEN')return null;
+  const src=((side==='YES'?md.bids:md.offers)||[]).map(x=>[pxv(x&&x.px),num(x&&x.qty)]).filter(x=>x[0]&&x[1]>0);
+  return src.map(x=>[side==='YES'?x[0]:rd(1-x[0]),x[1],fee]).sort((a,b)=>b[0]-a[0]);
+}
+function sellWalk(L,q){
+  let left=q,get=0,lim=0;
+  for(const [p,n,f] of L){const t=Math.min(n,left);get+=t*(p-f*p*(1-p));left-=t;lim=p;if(left<=1e-9)break}
+  lim=Math.min(0.99,Math.floor(lim*1e4+1e-6)/1e4);
+  return q>0&&left<=1e-9&&lim>=0.01?{qty:q,get,lim}:null;
+}
+const held=()=>{const h=pos&&pos[bk.slug];return h&&h.side===bk.side&&+h.qty>0?{qty:+h.qty,paid:+h.cost||0}:null};
+const nq=q=>(Math.round(q*100)/100).toLocaleString('en-US');
+const pl=v=>(Math.round(v)<0?'\u2212':'+')+whole(Math.abs(v));
+function sellOptions(q){
+  const half=Math.floor(q/2),o=[{k:'all',n:'All',q}];
+  if(half>=1)o.push({k:'half',n:'Half',q:half});
+  if(q-1>=1&&Math.abs(q-1-half)>1e-9)o.push({k:'but1',n:'All but 1',q:rd(q-1)});
+  return o;
+}
+const sellQty=h=>{if(!h||!bk.sel)return 0;if(bk.sel==='c'){const q=parseFloat(bk.custom);return q>0?q:0}const x=sellOptions(h.qty).find(o=>o.k===bk.sel);return x?x.q:0};
+function sellPick(){const h=held(),q=sellQty(h),v=h&&bk.lad&&q&&q<=h.qty+1e-9?sellWalk(bk.lad,q):null;if(v)v.pl=v.get-h.paid*q/h.qty;return v}
+function sellPaint(){
+  const q=s=>bk.el.querySelector(s),lad=bk.lad,h=held(),P=sellPick(),typed=bk.sel==='c',want=sellQty(h);
+  q('.odds').textContent=bk.odds==null?'\u2013':bk.odds;
+  const O=h?sellOptions(h.qty):[],list=q('.opts'),sig=O.map(x=>x.k).join();
+  if(list.dataset.sig!==sig){list.dataset.sig=sig;list.innerHTML=O.map(x=>`<button type='button' class='opt' data-k='${x.k}'><span class='w'></span><span class='w g'></span><span class='r'></span></button>`).join('')}
+  const plCell=(c,v,cost)=>{c.textContent=v?pl(v.get-cost):'';c.classList.toggle('off',!!v&&Math.round(v.get-cost)<0)};
+  for(const b of list.children){const x=O.find(o=>o.k===b.dataset.k),v=lad&&sellWalk(lad,x.q);
+    b.disabled=!!lad&&!v;if(b.disabled&&bk.sel===x.k)bk.sel=null;
+    b.children[0].innerHTML=`${x.n}<small>${nq(x.q)}${x.k==='all'?' contracts':''}</small>`;b.children[1].textContent=v?usd(v.get):'\u2013';plCell(b.children[2],v,h.paid*x.q/h.qty);b.classList.toggle('on',bk.sel===x.k)}
+  const cu=q('.cust'),r=cu.querySelector('.r');cu.classList.toggle('on',typed);cu.classList.toggle('open',typed);
+  cu.querySelector('.g').textContent=typed&&P?whole(P.get):'';
+  if(typed)plCell(r,P,P?P.get-P.pl:0);else{r.classList.remove('off');r.textContent='enter contracts \u203a'}
+  const det=q('.det'),win=h?whole(h.qty-h.paid):'';
+  if(!pos)det.textContent='Positions unavailable.';
+  else if(!h)det.textContent='You no longer hold this.';
+  else if(!lad)det.textContent=bk.fail?'Couldn\u2019t read the order book. Trying again.':bk.closed?'This market is not open.':'Reading the order book\u2026';
+  else if(typed&&want>h.qty+1e-9)det.innerHTML=`<span class='warn'>You hold ${nq(h.qty)}.</span> <button type='button' class='max'>Use it</button>`;
+  else if(typed&&want&&!P)det.innerHTML="<span class='warn'>The book can\u2019t take that many now.</span>";
+  else if(P)det.innerHTML=`${bk.moved?"<span class='warn'>Price changed.</span> ":''}All or nothing at <b>no less than ${(P.lim*100).toFixed(1)}\u00a2</b> \u00b7 fee included \u00b7 holding would win <b>${win}</b>`;
+  else det.innerHTML=bk.moved?"<span class='warn'>Price changed. Pick again.</span>":`Pick how many to arm the slider \u00b7 holding would win <b>${win}</b>`;
+  const box=q('.pos');box.hidden=!h;
+  if(h){const line=(k,c,w,cls)=>`<div class='g3 ${cls}'><span><span class='k'>${k}</span>${c===null?'\u2013':whole(c)}</span><span class='w'>${c===null?'\u2013':'+'+whole(w)}</span><span class='r'>${c===null||c<0.005?'':pct(w,c)}</span></div>`;
+    const left=P?h.qty-P.qty:0,cost=P?h.paid*left/h.qty:null;
+    box.innerHTML=`<div class='ph'>Your position \u00b7 ${bk.side}</div>`+line('Now',h.paid,h.qty-h.paid,'now')+line('After',cost,P?left-cost:null,'new')}
+  const sl=q('.sl');sl.classList.toggle('on',!!P);
+  sl.querySelector('span').textContent=P?`Slide to sell ${nq(P.qty)} ${bk.side} \u00b7 get ${whole(P.get)}`:'Slide to sell';
 }
 function buyPaint(){
   if(!bk||bk.done)return;
+  if(bk.selling)return sellPaint();
   const q=s=>bk.el.querySelector(s),lad=bk.lad,B=buyOptions(lad||[]),P=buyPick(),amt=buyAmt();
   q('.odds').textContent=bk.odds==null?'\u2013':bk.odds;
   const list=q('.opts'),sig=B.o.map(x=>x.k).join();
@@ -683,11 +734,11 @@ async function buyBook(){  // the row's public book, on opening and every 5 s wh
   try{
     const r=await fetch(BASE+'/markets/'+encodeURIComponent(b.slug)+'/book',{cache:'no-store',signal:ctl.signal});if(!r.ok)throw 0;
     const j=await r.json(),md=j.marketData||j;if(bk!==b||b.done)return;
-    const was=buyPick(),p=probOf(md);
-    b.lad=ladderFor(md,b.side,b.fee);b.closed=!b.lad&&!!md.state&&md.state!=='MARKET_STATE_OPEN';b.fail=false;if(!b.lad&&!b.closed)b.lad=[];
+    const pick=b.selling?sellPick:buyPick,rate=b.selling?v=>v.get/v.qty:buyRate,was=pick(),p=probOf(md);
+    b.lad=(b.selling?sellLadder:ladderFor)(md,b.side,b.fee);b.closed=!b.lad&&!!md.state&&md.state!=='MARKET_STATE_OPEN';b.fail=false;if(!b.lad&&!b.closed)b.lad=[];
     b.odds=p==null?null:Math.round((b.side==='YES'?p:1-p)*100);
-    const now=buyPick();
-    if(was&&(!now||buyRate(now)<buyRate(was)*0.995)){b.sel=null;b.moved=true;b.input.blur();b.reset()}  // the chosen amount got worse: disarm, and say so
+    const now=pick();
+    if(was&&(!now||rate(now)<rate(was)*0.995)){b.sel=null;b.moved=true;b.input.blur();b.reset()}  // the chosen amount got worse: disarm, and say so
     buyPaint();
   }catch(e){if(bk===b&&!b.lad){b.fail=true;buyPaint()}}finally{clearTimeout(to);b.reading=false}
 }
@@ -702,9 +753,13 @@ function buyLift(){  // keep the box above the on-screen keyboard
   if(up){const b=bk.el.querySelector('.bx');b.scrollTop=b.scrollHeight}  // too tall for what is left: show the end (custom, position, slider)
 }
 function buyDone(){
-  const P=buyPick();if(!P){bk.reset();return}
+  const P=bk.selling?sellPick():buyPick();if(!P){bk.reset();return}
   bk.done=true;clearInterval(bk.timer);bk.input.blur();
-  if(bk.live)return buySend(P);
+  if(bk.live)return bk.selling?sellSend(P):buySend(P);
+  if(bk.selling){
+    bk.el.querySelector('.body').innerHTML=`<div class='done'><div class='paper'>PAPER TRADE</div><h4>No trade was made</h4><p>Nothing was sent to Polymarket and no money moved.</p><div class='would'><span>Would have sold</span><b class='wa'></b><span>For</span><b class='wf'></b><span>P / L</span><b class='ww'></b><span>No less than</span><b class='wl'></b></div><button type='button' class='btn'>Done</button></div>`;
+    const q=s=>bk.el.querySelector(s);q('.wa').textContent=nq(P.qty)+' '+bk.side;q('.wf').textContent=whole(P.get);q('.ww').textContent=pl(P.pl);q('.wl').textContent=(P.lim*100).toFixed(1)+'\u00a2';return;
+  }
   bk.el.querySelector('.body').innerHTML=`<div class='done'><div class='paper'>PAPER TRADE</div><h4>No trade was made</h4><p>Nothing was sent to Polymarket and no money moved.</p><div class='would'><span>Would have bought</span><b class='wa'></b><span>For</span><b class='wf'></b><span>To win</span><b class='ww'></b><span>No worse than</span><b class='wl'></b></div><button type='button' class='btn'>Done</button></div>`;
   const q=s=>bk.el.querySelector(s);q('.wa').textContent=bk.side;q('.wf').textContent=whole(P.stake);q('.ww').textContent='+'+whole(P.win);q('.wl').textContent=(P.lim*100).toFixed(1)+'\u00a2';
 }
@@ -714,39 +769,63 @@ function buyShow(tag,cls,head,text,rows){
   const q=s=>bk.el.querySelector(s);q('.paper').textContent=tag;q('.done h4').textContent=head;q('.done p').textContent=text;
   if(!rows)q('.would').remove();else for(const [k,v] of rows)q('.would').append(el('span',null,k),el('b',null,v));
 }
-async function buySend(P){  // one POST, never repeated: with no answer we don't know whether it went through, and say that
+async function orderSend(path,P,head){  // one POST, never repeated: with no answer we don't know whether it went through, and say that
   const b=bk;b.sending=true;
-  buyShow('SENDING','wait','Placing the order\u2026',`Buy ${P.qty} ${b.side} at no worse than ${(P.lim*100).toFixed(1)}\u00a2.`);
+  buyShow('SENDING','wait','Placing the order\u2026',head);
   b.el.querySelector('.btn').hidden=true;
   const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),25000);let j=null;
   try{
-    const r=await fetch(RELAY+'/order',{method:'POST',headers:{Authorization:'Bearer '+tok(),'Content-Type':'application/json'},signal:ctl.signal,
+    const r=await fetch(RELAY+path,{method:'POST',headers:{Authorization:'Bearer '+tok(),'Content-Type':'application/json'},signal:ctl.signal,
       body:JSON.stringify({id:crypto.randomUUID(),slug:b.slug,side:b.side,qty:P.qty,limit:+P.lim.toFixed(4)})});
     j=await r.json();
     if(!j.result)j=r.status>=400&&r.status<500?{result:'rejected',why:'The relay refused it ('+r.status+').'}:null;
   }catch(e){j=null}finally{clearTimeout(to);b.sending=false}
-  if(bk!==b)return;
-  const res=j&&j.result,all=[['Bought',`${P.qty} ${b.side}`],['No worse than',(P.lim*100).toFixed(1)+'\u00a2'],['Paid at most',whole(P.stake)],['To win at least','+'+whole(P.win)]];
+  if(j&&(j.result==='filled'||j.result==='partial'))for(const ms of [3000,12000])setTimeout(()=>refreshHeld(),ms);
+  return bk===b?{j}:null;
+}
+async function buySend(P){
+  const out=await orderSend('/order',P,`Buy ${P.qty} ${bk.side} at no worse than ${(P.lim*100).toFixed(1)}\u00a2.`);if(!out)return;
+  const j=out.j,res=j&&j.result,all=[['Bought',`${P.qty} ${bk.side}`],['No worse than',(P.lim*100).toFixed(1)+'\u00a2'],['Paid at most',whole(P.stake)],['To win at least','+'+whole(P.win)]];
   if(res==='filled')buyShow('BOUGHT','ok','Order filled','Real money. Your position updates shortly.',all);
   else if(res==='none')buyShow('NOT FILLED','',"Nothing was bought",'The price or size was gone, so the whole order was canceled.');
   else if(res==='rejected')buyShow('NOT PLACED','','Nothing was bought',String(j.why||'The order was refused.'));
   else if(res==='partial')buyShow('PARTLY FILLED','wait','Only part was bought',`${j.filled} of ${P.qty} contracts. Check Polymarket.`);
   else buyShow('UNKNOWN','wait','It may or may not have gone through','Check Polymarket before trying again.');
 }
-function buyOpen(row){
-  buyClose();
-  const a=row.querySelector('a.pick'),t=row.querySelector('.title>div>div'),name=el('span');
+async function sellSend(P){
+  const out=await orderSend('/sell',P,`Sell ${nq(P.qty)} ${bk.side} at no less than ${(P.lim*100).toFixed(1)}\u00a2.`);if(!out)return;
+  const j=out.j,res=j&&j.result,all=[['Sold',`${nq(P.qty)} ${bk.side}`],['No less than',(P.lim*100).toFixed(1)+'\u00a2'],['For about',whole(P.get)],['P / L about',pl(P.pl)]];
+  if(res==='filled')buyShow('SOLD','ok','Order filled','Real money. Your position updates shortly.',all);
+  else if(res==='none')buyShow('NOT FILLED','',"Nothing was sold",'The price or size was gone, so the whole order was canceled.');
+  else if(res==='rejected')buyShow('NOT PLACED','','Nothing was sold',String(j.why||'The order was refused.'));
+  else if(res==='partial')buyShow('PARTLY FILLED','wait','Only part was sold',`${j.filled} of ${nq(P.qty)} contracts. Check Polymarket.`);
+  else buyShow('UNKNOWN','wait','It may or may not have gone through','Check Polymarket before trying again.');
+}
+// what the box needs to know about a market: from a row of the list, or from a held position
+function rowSpec(row){
+  const a=row.querySelector('a.pick'),t=row.querySelector('.title>div>div'),name=el('span'),pod=row.querySelector('.pod');
   for(const n of t.childNodes){if(n.classList&&n.classList.contains('tg'))break;name.append(n.cloneNode(true))}
+  return {slug:row.dataset.s,side:row.dataset.side,fee:parseFloat(row.dataset.f),odds:pod&&/^\d+$/.test(pod.textContent)?+pod.textContent:null,name,href:a.href};
+}
+function heldSpec(slug,href){
+  const h=pos[slug],name=el('span'),row=document.querySelector(`.rw[data-s="${CSS.escape(slug)}"]`);
+  name.append(h.title||slug);if(h.outcome)name.append(': ',el('span','out',h.outcome));
+  const fee=Number.isFinite(+h.fee)&&h.fee!==null?+h.fee:row?parseFloat(row.dataset.f):0.11;  // 0.11: the highest fee seen, the relay's own assumption
+  return {slug,side:h.side,fee,odds:odds[slug]==null?null:Math.round(odds[slug]*100),name,href:href||'https://polymarket.us/portfolio'};
+}
+function buyOpen(m,selling){
+  buyClose();
   const w=el('div');w.id='buy';
-  w.innerHTML=`<div class='bx-bg'></div><div class='bx' role='dialog' aria-label='Buy (paper only)'><div class='hdr'><div class='t'></div><button type='button' class='x' aria-label='Close'>\u2715</button></div><div class='sub'><span>Odds <b class='odds'></b> \u00b7 live \u00b7 <em class='mode'></em></span><a class='lk' target='_blank' rel='noopener noreferrer'>Open in Polymarket \u2197</a></div><div class='body'><div class='colh'><span>You pay</span><span>To win</span><span>Return</span></div><div class='opts'></div><div class='opt cust'><span class='w'><span class='lb'>Custom</span><span class='in'>$<input type='text' inputmode='decimal' enterkeyhint='done' autocomplete='off' aria-label='Amount to pay'><small>custom</small></span></span><span class='w g'></span><span class='r'></span></div><div class='det'></div><div class='pos' hidden></div><div class='sl'><i>\u00bb</i><span></span></div></div></div>`;
+  w.innerHTML=`<div class='bx-bg'></div><div class='bx' role='dialog' aria-label='${selling?'Sell':'Buy'}'><div class='hdr'><div class='t'></div><button type='button' class='x' aria-label='Close'>\u2715</button></div><div class='sub'><span>Odds <b class='odds'></b> \u00b7 live \u00b7 <em class='mode'></em></span><a class='lk' target='_blank' rel='noopener noreferrer'>Open in Polymarket \u2197</a></div><div class='body'><div class='colh'><span>${selling?'Sell':'You pay'}</span><span>${selling?'You get':'To win'}</span><span>${selling?'P / L':'Return'}</span></div><div class='opts'></div><div class='opt cust'><span class='w'><span class='lb'>Custom</span><span class='in'>${selling?'':'$'}<input type='text' inputmode='decimal' enterkeyhint='done' autocomplete='off' aria-label='${selling?'Contracts to sell':'Amount to pay'}'>${selling?'':'<small>custom</small>'}</span></span><span class='w g'></span><span class='r'></span></div><div class='det'></div><div class='pos' hidden></div><div class='sl'><i>\u00bb</i><span></span></div>${selling?`<button type='button' class='back'>\u2039 Back to buy</button>`:''}</div></div>`;
   const q=s=>w.querySelector(s),live=trade;
   q('.mode').textContent=live?'real money':'paper only';q('.mode').classList.toggle('real',!!live);
-  q('.t').append(name,' ',el('span','tg '+row.dataset.side.toLowerCase(),row.dataset.side));q('.lk').href=a.href;
-  const pod=row.querySelector('.pod'),input=q('input'),sl=q('.sl'),knob=sl.querySelector('i');
+  if(selling){q('.bx').classList.add('sell');q('.t').append(el('span','sv','Sell \u00b7 '))}
+  q('.t').append(m.name.cloneNode(true),' ',el('span','tg '+m.side.toLowerCase(),m.side));q('.lk').href=m.href;
+  const input=q('input'),sl=q('.sl'),knob=sl.querySelector('i');
   let from=null,dx=0;
   const move=(x,ease)=>{knob.style.transition=ease?'transform .2s ease-out':'';knob.style.transform=x?`translateX(${x}px)`:''};
   const reset=()=>{from=null;dx=0;move(0,true)};
-  bk={el:w,slug:row.dataset.s,side:row.dataset.side,fee:parseFloat(row.dataset.f),odds:pod&&/^\d+$/.test(pod.textContent)?+pod.textContent:null,lad:null,sel:null,custom:'',moved:false,done:false,sending:false,live,input,reset};
+  bk={el:w,selling:!!selling,spec:m,slug:m.slug,side:m.side,fee:m.fee,odds:m.odds,lad:null,sel:null,custom:'',moved:false,done:false,sending:false,live,input,reset};
   const travel=()=>sl.clientWidth-knob.offsetWidth-8;
   knob.addEventListener('pointerdown',e=>{if(!sl.classList.contains('on'))return;e.preventDefault();from=e.clientX;dx=0;try{knob.setPointerCapture(e.pointerId)}catch(x){}});
   knob.addEventListener('pointermove',e=>{if(from===null)return;dx=Math.max(0,Math.min(travel(),e.clientX-from));move(dx)});
@@ -757,13 +836,16 @@ function buyOpen(row){
     const hit=s=>e.target.closest(s);
     if(hit('.x')||hit('.btn')||hit('.bx-bg'))return bk.sending?undefined:buyClose();  // not while an order is on its way: its answer has to be seen
     if(bk.done)return;
+    if(hit('.sx')){const h=pos&&pos[bk.slug];if(h)buyOpen({...bk.spec,side:h.side},true);return}
+    if(hit('.back'))return buyOpen(bk.spec);
     const b=hit('.opts .opt');
     if(b){bk.sel=b.dataset.k;bk.moved=false;input.blur();reset();buyPaint()}
     else if(hit('.cust')){bk.sel='c';bk.moved=false;reset();buyPaint();input.focus()}  // focus inside the tap, or iOS won't show the keyboard
+    else if(hit('.max')&&bk.selling){const h=held();if(h){input.value=bk.custom=String(h.qty);input.blur();buyPaint()}}
     else if(hit('.max')){input.value=bk.custom=String(Math.floor(Math.min(walk(bk.lad,Infinity)[0],bk.live?bk.live.max:Infinity)));input.blur();buyPaint()}
     else if(!hit('a')&&!hit('.sl'))input.blur();
   });
-  input.addEventListener('input',()=>{input.value=input.value.replace(/[^\d.]/g,'').slice(0,7);bk.custom=input.value;bk.moved=false;buyPaint()});
+  input.addEventListener('input',()=>{input.value=input.value.replace(/[^\d.]/g,'').slice(0,selling?9:7);bk.custom=input.value;bk.moved=false;buyPaint()});
   input.addEventListener('keydown',e=>{if(e.key==='Enter')input.blur()});
   w.addEventListener('touchmove',e=>{const s=q('.bx');if(e.cancelable&&!(s.contains(e.target)&&!sl.contains(e.target)&&s.scrollHeight>s.clientHeight))e.preventDefault()},{passive:false});  // the page behind stays put; a box too tall for the screen can still scroll
   document.body.append(w);
@@ -774,7 +856,14 @@ function buyOpen(row){
 document.addEventListener('click',e=>{
   const a=e.target.closest&&e.target.closest('.rw[data-s] a.pick');
   if(!a||e.defaultPrevented||!tok()||e.metaKey||e.ctrlKey||e.shiftKey)return;  // no token: the numbers stay a link
-  e.preventDefault();buyOpen(a.closest('.rw'));
+  e.preventDefault();buyOpen(rowSpec(a.closest('.rw')));
+});
+// a position row: the name keeps its link, the numbers (from the odds column rightward) open the trade box
+document.addEventListener('click',e=>{
+  const r=e.target.closest&&e.target.closest('.hv2 .hr[data-p]');
+  if(!r||e.defaultPrevented||!tok()||!pos||!pos[r.dataset.p]||e.metaKey||e.ctrlKey||e.shiftKey)return;
+  const od=r.querySelector('.od');if(!od||e.clientX<od.getBoundingClientRect().left-4)return;
+  e.preventDefault();buyOpen(heldSpec(r.dataset.p,r.href));
 });
 if(mayPull())(headStart=pull()).then(()=>{if(document.documentElement.classList.contains('built'))heldUpdate()});
 drawing=true;const {late}=await firstDraw();setView(VIEW);document.documentElement.classList.add('built');

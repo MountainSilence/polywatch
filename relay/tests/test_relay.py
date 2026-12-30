@@ -761,8 +761,9 @@ class OrderTests(unittest.IsolatedAsyncioTestCase):
             PUB.verify(base64.b64decode(request.headers["X-PM-Signature"]), (request.headers["X-PM-Timestamp"] + "POST/v1/orders").encode())
             self.sent.append(await request.json())
             return web.json_response(self.reply[1], status=self.reply[0])
+        self.held = {}
         async def nothing(request):
-            return web.json_response({"positions": {}, "balances": []})
+            return web.json_response({"positions": self.held, "balances": []})
         up = web.Application(); up.router.add_post("/v1/orders", orders); up.router.add_route("GET", "/{t:.*}", nothing)
         self.up = TestServer(up); await self.up.start_server(); self.clients = []
 
@@ -839,6 +840,28 @@ class OrderTests(unittest.IsolatedAsyncioTestCase):
         c.app["state"].positions = {"m1": {"side": "NO", "qty": 5}}
         self.assertEqual((await (await self.order(c)).json())["why"], "you hold the other side")
         self.assertEqual(self.sent, [])
+
+    def sell(self, c, token=TOKEN, **kw):
+        body = dict({"id": "s" * 36, "slug": "m1", "side": "NO", "qty": 5000, "limit": 0.88}, **kw)
+        return c.post("/sell", json=body, headers={"Authorization": "Bearer " + token, "Origin": ORIGIN})
+
+    async def test_selling_what_is_held(self):
+        c = await self.make()
+        self.held = {"m1": {"netPositionDecimal": "-5000"}, "m2": {"netPositionDecimal": "7.5"}}
+        for t in ("p" * 32, "r" * 32, ""):
+            self.assertEqual((await self.sell(c, t)).status, 401)
+        for kw in (dict(qty=5001), dict(side="YES"), dict(slug="m3")):
+            self.assertEqual((await (await self.sell(c, id="t" * 36 + str(len(kw)) + list(kw)[0], **kw)).json())["why"], "you don't hold that many", kw)
+        self.assertEqual(self.sent, [])
+        self.assertEqual((await self.sell(c)).status, 200)   # over MAX_TRADE: sales are not capped
+        await self.sell(c, id="u" * 36, slug="m2", side="YES", qty=7.5, limit=0.6)
+        self.assertEqual([(s["intent"], s["quantity"], s["price"]["value"], s["tif"]) for s in self.sent],
+                         [("ORDER_INTENT_SELL_SHORT", 5000, "0.1200", "TIME_IN_FORCE_FILL_OR_KILL"), ("ORDER_INTENT_SELL_LONG", 7.5, "0.6000", "TIME_IN_FORCE_FILL_OR_KILL")])
+        self.assertEqual((await (await self.sell(c)).json())["why"], "already sent")
+        self.assertEqual((await self.sell(c, id="v" * 36, qty=0)).status, 400)
+        off = await self.make(MAX_TRADE="0")
+        self.assertEqual((await self.sell(off)).status, 403)
+        self.assertEqual(len(self.sent), 2)
 
     async def test_outcomes(self):
         c = await self.make()
