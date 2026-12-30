@@ -136,6 +136,15 @@ def _parse_tiers(text):
     return sorted(out) or [5, 10, 20, 50, 100, 200, 500, 1000]
 
 
+def dollars(text):
+    """A dollar amount from a variable ('3000', '$3,000'); anything unreadable, negative or infinite is 0."""
+    try:
+        v = float(str(text or "").strip().replace("$", "").replace(",", ""))
+    except ValueError:
+        return 0.0
+    return v if 0 < v < float("inf") else 0.0
+
+
 class Config:
     def __init__(self, env=None):
         env = os.environ if env is None else env
@@ -148,7 +157,7 @@ class Config:
         self.ryan_secret = env.get("PM_SECRET_RYAN", "").strip()
         self.ryan_token = env.get("RYAN_TOKEN", "").strip()
         self.tiers = _parse_tiers(env.get("TIERS", "5,10,20,50,100,200,500,1000"))      # win sizes every row summary carries ($)
-        self.trading = env.get("TRADING", "0").strip() == "1"               # real orders from the page: off unless set; RELAY_TOKEN only
+        self.max_trade = dollars(env.get("MAX_TRADE"))   # most one real order from the page may cost; 0 or unset = no real orders (paper). RELAY_TOKEN only
         self.api_base = env.get("PM_API_BASE", "https://api.polymarket.us").rstrip("/")
         self.allowed_origin = env.get("ALLOWED_ORIGIN", "https://mountainsilence.github.io").strip()
         self.poll_seconds = float(env.get("POLL_SECONDS", "20"))
@@ -1860,15 +1869,14 @@ async def positions(request):
         held[k] = q
     body = {"asOf": int(acct.ok_epoch), "positions": held, "balance": acct.balance if cash_fresh else None,
             "closed": closed_rows(state, acct)}
-    if acct is state and cfg.trading and request.app.get("key") is not None:
-        body["trade"] = {"max": MAX_ORDER_DOLLARS}   # only the first account's full token may place orders; the page shows paper for everyone else
+    if acct is state and cfg.max_trade and request.app.get("key") is not None:
+        body["trade"] = {"max": cfg.max_trade}   # only the first account's full token may place orders; the page shows paper for everyone else
     return web.json_response(body, headers={"Cache-Control": "no-store"})
 
 
-# ---- orders: a fill-or-kill limit buy from the page's slider. RELAY_TOKEN only, TRADING=1 only, never retried ----
+# ---- orders: a fill-or-kill limit buy from the page's slider. RELAY_TOKEN only, only when MAX_TRADE is above 0, never retried ----
 
 ORDERS_PATH = "/v1/orders"
-MAX_ORDER_DOLLARS = 3000.0          # the most one order can cost, fee included (Rob, 2026-12-30). Deliberately not a variable
 ORDER_FEE_DEFAULT = 0.11            # fee coefficient assumed for the limit when the market's own is unknown (the highest seen)
 ORDER_SLUG = re.compile(r"^[a-z0-9][a-z0-9._-]{0,199}$", re.I)
 ORDER_ID = re.compile(r"^[A-Za-z0-9-]{16,64}$")
@@ -1903,7 +1911,7 @@ async def order(request):
     cfg, state = request.app["cfg"], request.app["state"]
     if not _bearer_ok(request, cfg.token):   # not the second account's token, not the public one
         return web.json_response({"error": "unauthorized"}, status=401, headers={"Cache-Control": "no-store"})
-    if not cfg.trading or request.app.get("key") is None:
+    if not cfg.max_trade or request.app.get("key") is None:
         return _order_reply("rejected", 403, why="trading is off")
     try:
         b = await request.json()
@@ -1917,8 +1925,8 @@ async def order(request):
     limit = round(float(limit), 4)
     meta = _meta(request.app, slug)
     fee = float(meta[1]) if meta else ORDER_FEE_DEFAULT
-    if qty * (limit + fee * limit * (1 - limit)) > MAX_ORDER_DOLLARS + 0.005:
-        return _order_reply("rejected", 400, why="over the $3,000 limit")
+    if qty * (limit + fee * limit * (1 - limit)) > cfg.max_trade + 0.005:
+        return _order_reply("rejected", 400, why="over the $%s limit" % format(cfg.max_trade, ",.0f"))
     held = state.positions.get(slug)
     if held and held.get("side") != side:
         return _order_reply("rejected", 409, why="you hold the other side")

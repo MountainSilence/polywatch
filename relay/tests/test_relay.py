@@ -754,7 +754,7 @@ class SecondAccountTests(unittest.IsolatedAsyncioTestCase):
 
 
 class OrderTests(unittest.IsolatedAsyncioTestCase):
-    """POST /order: who may, the $3,000 cap, what is sent upstream, and that nothing is ever sent twice."""
+    """POST /order: who may, the MAX_TRADE cap, what is sent upstream, and that nothing is ever sent twice."""
     async def asyncSetUp(self):
         self.sent = []; self.reply = (200, {"id": "x", "executions": [{"type": "EXECUTION_TYPE_FILL", "lastShares": "100"}]})
         async def orders(request):
@@ -774,7 +774,7 @@ class OrderTests(unittest.IsolatedAsyncioTestCase):
     async def make(self, **extra):
         base = str(self.up.make_url("")).rstrip("/")
         env = {"PM_KEY_ID": "kid", "PM_SECRET": SECRET_32, "RELAY_TOKEN": TOKEN, "PUBLIC_TOKEN": "p" * 32, "RYAN_TOKEN": "r" * 32,
-               "PM_KEY_ID_RYAN": "kid2", "PM_SECRET_RYAN": SECRET_32, "PM_API_BASE": base, "GATEWAY_BASE": base + "/gw", "CANDIDATES_URL": base + "/none", "TRADING": "1"}
+               "PM_KEY_ID_RYAN": "kid2", "PM_SECRET_RYAN": SECRET_32, "PM_API_BASE": base, "GATEWAY_BASE": base + "/gw", "CANDIDATES_URL": base + "/none", "MAX_TRADE": "3000"}
         env.update(extra)
         c = TestClient(TestServer(relay.make_app(relay.Config(env)))); await c.start_server(); self.clients.append(c); return c
 
@@ -799,9 +799,11 @@ class OrderTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("POST", r.headers["Access-Control-Allow-Methods"]); self.assertIn("Content-Type", r.headers["Access-Control-Allow-Headers"])
 
     async def test_off_unless_switched_on(self):
-        c = await self.make(TRADING="0")
-        r = await self.order(c)
-        self.assertEqual((r.status, (await r.json())["why"]), (403, "trading is off"))
+        for value in ("0", "", "-5", "inf", "nan", "yes"):
+            c = await self.make(MAX_TRADE=value)
+            r = await self.order(c)
+            self.assertEqual((r.status, (await r.json())["why"]), (403, "trading is off"), value)
+        self.assertEqual([relay.dollars(v) for v in ("3000", "$3,000", None)], [3000.0, 3000.0, 0.0])
         self.assertEqual(self.sent, [])
 
     async def test_fill_or_kill_body_and_the_no_price(self):
