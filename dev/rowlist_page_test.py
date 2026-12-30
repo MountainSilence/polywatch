@@ -112,8 +112,10 @@ with sync_playwright() as p:
     pg.clock.run_for(11000); pg.wait_for_timeout(500)
     check("503 starting: one early second look in 10 s", state["asked"] == 1, state["asked"])
     state["mode"] = "ready"
-    pg.clock.run_for(121000); pg.wait_for_timeout(800)
-    head = pg.evaluate("()=>document.getElementById('live').textContent")
+    for _ in range(30):  # in steps, so the page's requests are answered between them on a busy machine
+        pg.clock.run_for(5000); pg.wait_for_timeout(100)
+        if MARK in pg.evaluate("()=>document.body.textContent"): break
+    pg.wait_for_timeout(300); head = pg.evaluate("()=>document.getElementById('live').textContent")
     check("the list is redrawn in place: the relay's rows appear and the page did not reload", MARK in pg.evaluate("()=>document.body.textContent") and pg.evaluate("()=>window.__same") == 1 and "relay list" in head, head)
     close(ctx, pg)
 

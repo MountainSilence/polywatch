@@ -36,5 +36,5 @@ with cf.ThreadPoolExecutor(max_workers=10) as pool:
 real = []
 for n, out in bad:
     if go(n)[1]: real.append(n); print(f"\n==== {n}\n" + "\n".join(x for x in out.split("\n") if not x.startswith("PASS "))[-3500:])
-    else: print(f"passed alone, failed under load: {n}")
+    else: print(f"passed alone, failed under load: {n}\n" + "\n".join([x for x in out.split("\n") if x.startswith("FAIL")] or out.split("\n")[-6:])[:1500])
 print(f"\n{'FAILED: ' + ', '.join(real) if real else 'ALL PASS'} ({len(jobs)} jobs, {time.time() - t0:.0f}s)"); sys.exit(1 if real else 0)

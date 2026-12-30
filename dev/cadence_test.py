@@ -58,8 +58,9 @@ def run(br, serve, seconds=60):
 
 with sync_playwright() as p:
     br = p.chromium.launch()
+    showing = {r["slug"] for r in json.load(open(os.path.join(OUT, "rows.json")))["rows"] if not r["cls"]}  # the main list: only the list that is showing is fetched directly
     slugs = sorted(ROWMETA)
-    served = slugs[:2]; direct = [s for s in slugs if s not in served]
+    served = slugs[:2]; direct = [s for s in slugs if s not in served and s in showing]
     check("setup: more than 5 rows are left for direct fetching (the old rule would have dropped everything to 30 s)", len(direct) > 5, len(direct))
 
     s = run(br, served)
@@ -67,12 +68,13 @@ with sync_playwright() as p:
     check("relay serves 2 rows, the rest are direct: the relay is still asked about every 5 s (about 12 times a minute)", 10 <= s["rows"] <= 13, s["rows"])
     check("each direct row is fetched about every 25-30 s (2 or 3 times a minute), not every cycle", all(2 <= cnt[k] <= 3 for k in direct), cnt)
     check("rows the relay serves are never fetched directly", all(cnt[k] == 0 for k in served), cnt)
+    check("rows of a list that is not showing are not fetched directly", all(cnt[k] == 0 for k in slugs if k not in showing), cnt)
     check("the header says relay+direct", "relay+direct" in s["label"], s["label"])
 
     s = run(br, None)
     cnt = {k: s["gw"].count(k) for k in slugs}
     check("no relay at all: the slow rate, /rows asked about every 30 s", 1 <= s["rows"] <= 3, s["rows"])
-    check("no relay at all: every row is direct, about every 30 s", all(1 <= cnt[k] <= 3 for k in slugs), cnt)
+    check("no relay at all: every row showing is direct, about every 30 s", all(1 <= cnt[k] <= 3 for k in showing), cnt)
     br.close()
 
 print("ALL PASS" if not fails else "FAILED: " + "; ".join(fails)); sys.exit(1 if fails else 0)

@@ -52,7 +52,7 @@ with sync_playwright() as p:
     # a thin book makes the short-cycle row dim, and the Short-cycle count drops while Main is unchanged (m11 buys the offers: YES at 81%)
     import copy
     st = copy.deepcopy(BOOKS); st["m11"]["marketData"]["offers"] = [{"px": {"value": "0.82", "currency": "USD"}, "qty": "20"}]
-    ctx, pg, errs = load(br, st); s = state(pg); check("a thinned short-cycle row leaves the Short-cycle count (0) and not Main (5)", s["counts"] == {"main": 5, "sports": 2, "short": 0}, s["counts"]); ctx.close()
+    ctx, pg, errs = load(br, st); pick(pg, "short"); pg.wait_for_timeout(500); s = state(pg); check("a thinned short-cycle row leaves the Short-cycle count (0) and not Main (5)", s["counts"] == {"main": 5, "sports": 2, "short": 0}, s["counts"]); ctx.close()
     # persistence on the real origin
     ctx, pg, errs = load(br, https=True); pick(pg, "short"); pg.goto(SITE); pg.wait_for_function("document.getElementById('live').textContent.includes('ago')", timeout=15000); pg.wait_for_timeout(400)
     s = state(pg); check("the view survives a reload in the same session", s["vis"] == ["short"] and s["on"] and s["label"] == "Short-cycle ▾", s)

@@ -36,7 +36,7 @@ def payload(age=0, extra=False):
     P = {"m4": ("YES", 20, 4.3, "Top Netflix Movie This Week", "Movie A"), "m3": ("NO", 30, 10.0, "Oracle Q2 FY2027 Remaining Performance Obligations (RPO)?", "Above $717.5 Billion"),
          "m2": ("YES", 10, 2.0, "The Voice S30 Winner", "Connor Closs"), "off-page": ("YES", 500, 90.0, "Fed holds rates in January", "")}
     EV = {"off-page": "fed-event", "m4": "ev m4"}  # the event slug the relay sends: m4 and off-page have one; m3 and m2 don't (m3/m2 are on the page, so their row's own link is used)
-    now = int(time.time()); END = {"off-page": now + 5400}  # the relay's end time (epoch s); on-page rows use the scan's own, so the relay's is ignored there
+    now = int(time.time()); END = {"off-page": OFF_END["off-page"]}  # the relay's end time (epoch s); on-page rows use the scan's own, so the relay's is ignored there
     if extra:  # two off-page positions that end on the same (local) day, far after everything on the page: the less money in goes first
         base = int(time.mktime(time.localtime(now + 60 * 86400)[:3] + (12, 0, 0, 0, 0, -1)))
         P.update({"off-a": ("YES", 60, 50.0, "Alpha market", ""), "off-b": ("YES", 20, 8.0, "Beta market", ""), "off-c": ("YES", 400, 10.0, "Gamma market", "")})

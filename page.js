@@ -324,9 +324,11 @@ async function pullRows(){
   }catch(e){rr=null}finally{clearTimeout(to)}
 }
 const dlast={};  // when this page last fetched a book directly, per row (key: slug) and per held market (slug|h)
+// what the relay's last answer has for a row, or null when it has nothing usable
+const served=(slug,side,fee)=>{const c=rr&&rr[slug];return c&&c.s&&rrAsOf-c.at<=rrStale&&(!side||(c.m&&c.m[0]===side&&Math.abs(c.m[1]-fee)<1e-9))?c.s:null};
 async function getSum(slug,side,fee,throttle){
-  const c=rr&&rr[slug];
-  if(c&&c.s&&rrAsOf-c.at<=rrStale&&(!side||(c.m&&c.m[0]===side&&Math.abs(c.m[1]-fee)<1e-9)))return {S:c.s,via:'r'};
+  const c=served(slug,side,fee);
+  if(c)return {S:c,via:'r'};
   if(throttle){const k=side?slug:slug+'|h';if(Date.now()-(dlast[k]||0)<DIRECT)return {S:null,via:'s'};dlast[k]=Date.now()}  // not served by the relay: fetch it directly at most about every 25 s (the gateway caches a book for 30 s), whatever the cycle rate; until then the row keeps what it shows
   const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),8000);
   try{
@@ -454,6 +456,8 @@ let last=0,busy=false,fails=0,total=0;
 let nrel=0,ndir=0;  // this cycle: rows served from the relay's books vs rows the relay did not serve (fetched directly, or kept as they were until their next direct fetch is due)
 async function one(row){
   try{
+    if(row.closest('.vw').hidden&&!served(row.dataset.s,row.dataset.side,parseFloat(row.dataset.f)))return;  // a list that is not showing: its books are not fetched directly until it is (what the relay serves stays live in every list)
+    total++;
     const {S,via}=await getSum(row.dataset.s,row.dataset.side,parseFloat(row.dataset.f),true);
     if(!S){ndir++;return}
     if(!row.isConnected)return;  // the list was redrawn while this book was on its way
@@ -463,12 +467,14 @@ async function one(row){
   }catch(e){fails++}
 }
 let headStart=null;  // the positions asked for while the page was still drawing its first rows
+let again=false;  // the list was switched while a refresh was running: do one more for the rows now showing
 async function cycle(){
   if(busy)return;busy=true;fails=0;nrel=0;ndir=0;const p=headStart||(mayPull()?pull():null);headStart=null;await pullRows();refreshHeld(p);
   if(rr&&lastJ&&(filtering()||LG.size))for(const r of lastJ.rows){const c=rr[r.slug];if(c&&c.s&&rrAsOf-c.at<=rrStale&&c.m&&c.m[0]===r.side&&Math.abs(c.m[1]-r.fee)<1e-9)liveS.set(lkey(r.slug,r.side,r.fee),{S:c.s,at:Date.now()})}  // rows the filters hide are not on the page: keep their numbers live too, so a redraw judges them on current prices
-  const rows=[...document.querySelectorAll('.rw[data-s]')];total=rows.length;let i=0;
+  const rows=[...document.querySelectorAll('.rw[data-s]')];total=0;let i=0;
   await Promise.all(Array.from({length:6},async()=>{while(i<rows.length)await one(rows[i++])}));
   last=Date.now();busy=false;resort();tidy();stamp();
+  if(again){again=false;setTimeout(cycle,0)}
   every=rr?FAST:SLOW;  // while the relay answers, ask it every 5 s (cheap); rows it does not serve are fetched directly on their own slower schedule (DIRECT), so a few of them no longer slow every row down; with no relay at all everything is direct, every 30 s
 }
 function stamp(){
@@ -504,7 +510,7 @@ function stamp(){
  const set=o=>{Object.assign(FT,o);try{localStorage.setItem(TK2,JSON.stringify(FT))}catch(e){}open='';show();if(lastJ)render(lastJ,srcNote);else tidy()};
  pb.onclick=e=>{const b=e.target.closest('button');if(b&&b.dataset.k){open=open===b.dataset.k?'':b.dataset.k;show()}};
  bar.addEventListener('click',e=>{const c=e.target.closest('.c');if(!c)return;
-  if(open==='v'){open='';setView(c.dataset.f,true);show();return}
+  if(open==='v'){open='';setView(c.dataset.f,true);show();if(busy)again=true;else cycle();return}  // the rows now showing get their numbers at once
   const v=+c.dataset.f;
   if(open!=='f'){set({[open]:v});return}
   try{localStorage.setItem(FK,String(v))}catch(x){}
