@@ -1868,7 +1868,7 @@ async def positions(request):
 # ---- orders: a fill-or-kill limit buy from the page's slider. RELAY_TOKEN only, TRADING=1 only, never retried ----
 
 ORDERS_PATH = "/v1/orders"
-MAX_ORDER_DOLLARS = 1000.0          # the most one order can cost, fee included (Rob, 2026-12-28). Deliberately not a variable
+MAX_ORDER_DOLLARS = 3000.0          # the most one order can cost, fee included (Rob, 2026-12-30). Deliberately not a variable
 ORDER_FEE_DEFAULT = 0.11            # fee coefficient assumed for the limit when the market's own is unknown (the highest seen)
 ORDER_SLUG = re.compile(r"^[a-z0-9][a-z0-9._-]{0,199}$", re.I)
 ORDER_ID = re.compile(r"^[A-Za-z0-9-]{16,64}$")
@@ -1918,7 +1918,7 @@ async def order(request):
     meta = _meta(request.app, slug)
     fee = float(meta[1]) if meta else ORDER_FEE_DEFAULT
     if qty * (limit + fee * limit * (1 - limit)) > MAX_ORDER_DOLLARS + 0.005:
-        return _order_reply("rejected", 400, why="over the $1,000 limit")
+        return _order_reply("rejected", 400, why="over the $3,000 limit")
     held = state.positions.get(slug)
     if held and held.get("side") != side:
         return _order_reply("rejected", 409, why="you hold the other side")

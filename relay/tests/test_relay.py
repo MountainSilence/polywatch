@@ -754,7 +754,7 @@ class SecondAccountTests(unittest.IsolatedAsyncioTestCase):
 
 
 class OrderTests(unittest.IsolatedAsyncioTestCase):
-    """POST /order: who may, the $1,000 cap, what is sent upstream, and that nothing is ever sent twice."""
+    """POST /order: who may, the $3,000 cap, what is sent upstream, and that nothing is ever sent twice."""
     async def asyncSetUp(self):
         self.sent = []; self.reply = (200, {"id": "x", "executions": [{"type": "EXECUTION_TYPE_FILL", "lastShares": "100"}]})
         async def orders(request):
@@ -815,13 +815,13 @@ class OrderTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_the_cap_counts_the_fee_and_bad_requests_are_refused(self):
         c = await self.make()
-        for kw in ({"qty": 1200}, {"qty": 1115}, {"qty": 10 ** 9, "limit": 0.01}):
+        for kw in ({"qty": 3400}, {"qty": 3331}, {"qty": 10 ** 9, "limit": 0.01}):
             r = await self.order(c, **kw)
-            self.assertEqual((r.status, (await r.json())["why"]), (400, "over the $1,000 limit"), kw)
+            self.assertEqual((r.status, (await r.json())["why"]), (400, "over the $3,000 limit"), kw)
         for kw in ({"qty": 1.5}, {"qty": 0}, {"qty": True}, {"qty": -5}, {"limit": 0}, {"limit": 1}, {"limit": "0.5"}, {"side": "yes"}, {"slug": "../x"}, {"id": "short"}):
             self.assertEqual((await self.order(c, **kw)).status, 400, kw)
         self.assertEqual(self.sent, [])
-        self.assertEqual((await self.order(c, qty=1000)).status, 200)   # $900 with its fee: allowed
+        self.assertEqual((await self.order(c, qty=3330)).status, 200)   # just under $3,000 with its fee: allowed
 
     async def test_never_twice_and_one_at_a_time(self):
         c = await self.make()
