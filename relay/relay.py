@@ -1107,6 +1107,8 @@ async def stream_run(app):
         async with ClientSession(timeout=ClientTimeout(total=None, sock_connect=15)) as ws_session, \
                 ws_session.ws_connect(url, headers=sign_headers(cfg.key_id, key, "GET", "/v1/ws/markets"), heartbeat=20) as ws:
             await _subscribe_new(app, ws)
+            if state.screener is not None:
+                state.screener.restart_waits()     # before "ok", which lets the screening run again
             state.stream_state, state.stream_failures, state.reconcile_at = "ok", 0, time.monotonic()
             state.stream_msgs = state.stream_msgs_prev = 0
             state.stream_seen = set()

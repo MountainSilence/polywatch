@@ -1369,6 +1369,18 @@ class ShadowStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("s1", body["books"])
         self.assertFalse(self.state.shadow_dirty)
 
+    async def test_every_new_connection_starts_the_screening_waits_over(self):
+        await self.start()
+        calls = []
+
+        class Sc:
+            def restart_waits(self):
+                calls.append(1)
+        self.state.screener = Sc()
+        await relay.stop_stream(self.client.app)
+        await self.books(["c1"])                                   # demand: a new connection
+        self.assertEqual(calls, [1])
+
     async def test_a_market_already_streamed_for_the_served_books_is_copied_to_the_shadow(self):
         # live 2026-12-20: such a market is not subscribed again and a quiet one never sends another book, so the shadow never had it
         await self.start()

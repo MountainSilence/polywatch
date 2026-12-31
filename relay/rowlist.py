@@ -66,9 +66,13 @@ class Screener:
         live = {it["slug"] for it in candidates}
         for slug in [s for s in self.memory if s not in live]:
             del self.memory[slug]
-        for slug in [s for s in self.since if s not in live and s not in self.need]:
+        for slug in [s for s in list(self.since) if s not in live and s not in self.need]:
             del self.since[slug]
         return {"events": len(events), "candidates": len(candidates), "remembered": len(self.memory)}
+
+    def restart_waits(self):
+        """A new stream connection has no books yet, so every wait for one starts over. Without this, a market first wanted before a reconnect counts as given up on at once, and a list built from a handful of books passes as ready."""
+        self.since.clear()
 
     def _remembered(self, it):
         rec = self.memory.get(it["slug"])

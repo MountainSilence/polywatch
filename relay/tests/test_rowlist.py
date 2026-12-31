@@ -124,6 +124,23 @@ class Readiness(unittest.TestCase):
         self.assertEqual(out["counts"]["nobook"], base.get("pending", 0) + base.get("nobook", 0) + 1)
         self.assertNotIn(slug, [r["slug"] for r in out["doc"]["rows"]])
 
+    def test_a_reconnect_starts_the_waits_over(self):
+        """Seen live 2026-12-31: right after a reconnect the books were all gone and every wait was long over, so a list from a handful of books was served as ready."""
+        clock = Clock()
+        s = make(clock, book_wait=30.0)
+        s.subscribe_set()
+        s.screen(stream_books(), NOW)
+        clock.t += 31                   # the mock has a candidate whose book never comes: given up on
+        self.assertTrue(s.screen(stream_books(), NOW)["ready"])
+        clock.t += 300                  # idle: the stream closed and its books were dropped
+        s.restart_waits()
+        out = s.screen({}, NOW)         # just connected, nothing in yet
+        self.assertFalse(out["ready"])
+        self.assertEqual(out["counts"].get("nobook", 0), 0)
+        s.subscribe_set()               # the relay calls this after every pass: the new waits start here
+        clock.t += 31
+        self.assertTrue(s.screen({}, NOW)["ready"])   # a book that never comes is still given up on
+
     def test_siblings_without_books_are_asked_for_then_given_up_on(self):
         clock = Clock()
         s = make(clock, book_wait=30.0)
