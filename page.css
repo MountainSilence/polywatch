@@ -171,25 +171,25 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .bx .pos.opp .ph,.bx .pos.opp .g3,.bx .pos.opp .k,.bx .pos.opp .w{color:#fb923c}.bx .pos .note{font-size:11.5px;color:#8fb09c;margin-top:3px}
 .bx .pos .g3{grid-template-columns:1fr 64px 40px 60px}
 .bx.sell .pos .g3{grid-template-columns:1fr 72px 76px}
-.bx .sx{height:24px;padding:0 9px;border:1px solid #c084fc;border-radius:12px;background:#6b21a8;color:#fff;font-size:12px;font-weight:600;line-height:1;position:relative}
+.bx .sx{height:24px;padding:0 9px;border:1px solid #fb923c;border-radius:12px;background:#9a3412;color:#fff;font-size:12px;font-weight:600;line-height:1;position:relative}
 .bx .sx::after{content:'';position:absolute;inset:-9px -6px}
-/* the sell dialog is purple all over, so it can't be taken for the buy box */
-.bx.sell{background:#2a1748;border:2px solid #c084fc}
-.bx.sell .hdr{margin:-14px -16px 0;padding:13px 16px 11px;background:#6b21a8;border-radius:16px 16px 0 0;align-items:center}
-.bx.sell .sv{display:block;width:max-content;margin-bottom:6px;background:#fff;color:#6b21a8;font-size:11px;font-weight:800;letter-spacing:.08em;border-radius:5px;padding:0 7px;text-transform:uppercase}
+/* the sell dialog is burnt orange all over, so it can't be taken for the buy box */
+.bx.sell{background:#3b1d08;border:2px solid #fb923c}
+.bx.sell .hdr{margin:-14px -16px 0;padding:13px 16px 11px;background:#9a3412;border-radius:16px 16px 0 0;align-items:center}
+.bx.sell .sv{display:block;width:max-content;margin-bottom:6px;background:#fff;color:#9a3412;font-size:11px;font-weight:800;letter-spacing:.08em;border-radius:5px;padding:0 7px;text-transform:uppercase}
 .bx.sell .x{color:#fff}
 .bx.sell .sub{margin-top:10px}
-.bx.sell .colh,.bx.sell .det,.bx.sell .opt small,.bx.sell .sub,.bx.sell .lk,.bx.sell .back,.bx.sell .cust:not(.open) .r{color:#cdbbe8}
-.bx.sell .opt,.bx.sell .pos,.bx.sell .sl{background:#1b0e31;border-color:#c084fc66}
-.bx.sell .opt.on{border-color:#c084fc;background:#4c2680;box-shadow:0 0 0 1px #c084fc inset}
+.bx.sell .colh,.bx.sell .det,.bx.sell .opt small,.bx.sell .sub,.bx.sell .lk,.bx.sell .back,.bx.sell .cust:not(.open) .r{color:#ecc4a3}
+.bx.sell .opt,.bx.sell .pos,.bx.sell .sl{background:#271203;border-color:#fb923c66}
+.bx.sell .opt.on{border-color:#fb923c;background:#6e340c;box-shadow:0 0 0 1px #fb923c inset}
 .bx.sell .opt .r{color:#fff}.bx.sell .opt .r.off{color:#facc15}
 .bx.sell .cust.open .lb{display:inline;margin-right:8px}
-.bx.sell .cust input{width:6ch;text-align:right;border:1px solid #c084fc;border-radius:6px;background:#1b0e31;padding:1px 8px;box-sizing:content-box}
-.bx.sell .pos .g3,.bx.sell .pos .k,.bx.sell .pos .ph,.bx.sell .pos .r{color:#cdbbe8}
-.bx.sell .pos .new,.bx.sell .pos .new span,.bx.sell .pos .new .k{color:#fff;border-top-color:#c084fc55}
-.bx.sell .sl i{background:#4c2680;color:#cdbbe8}
-.bx.sell .sl.on{color:#fff;border-color:#c084fc}.bx.sell .sl.on i{background:#c084fc;color:#0f1626}
-.bx.sell .btn{background:#4c2680}
+.bx.sell .cust input{width:6ch;text-align:right;border:1px solid #fb923c;border-radius:6px;background:#271203;padding:1px 8px;box-sizing:content-box}
+.bx.sell .pos .g3,.bx.sell .pos .k,.bx.sell .pos .ph,.bx.sell .pos .r{color:#ecc4a3}
+.bx.sell .pos .new,.bx.sell .pos .new span,.bx.sell .pos .new .k{color:#fff;border-top-color:#fb923c55}
+.bx.sell .sl i{background:#6e340c;color:#ecc4a3}
+.bx.sell .sl.on{color:#fff;border-color:#fb923c}.bx.sell .sl.on i{background:#fb923c;color:#0f1626}
+.bx.sell .btn{background:#6e340c}
 .bx .back{display:block;width:100%;margin-top:10px;height:40px;border:0;background:none;color:#8493ab;font-size:13px}
 .bx .sub em.real{color:#bef264;font-weight:700}
 .bx .opt:disabled{opacity:.4;cursor:default}
