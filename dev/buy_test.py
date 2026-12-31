@@ -21,7 +21,7 @@ with sync_playwright() as p:
             (orders if u.endswith("/order") else sales).append(r.request.post_data_json)
             return r.abort() if held["reply"] is None else r.fulfill(status=200, content_type="application/json", headers=H, body=json.dumps(held["reply"]))
         if u.endswith("/rows"): return r.fulfill(status=200, content_type="application/json", headers=H, body=json.dumps({"asOf": 0, "scope": scope["s"], "rows": {}}))
-        if u.endswith("/positions"): return r.fulfill(status=200, content_type="application/json", headers=H, body=json.dumps({"asOf": 4e9, "balance": {"buyingPower": 3100}, "positions": held["p"], **({"trade": held["trade"]} if held["trade"] else {})}))
+        if u.endswith("/positions"): return r.fulfill(status=200, content_type="application/json", headers=H, body=json.dumps({"asOf": 4e9, "balance": held.get("bal", {"buyingPower": 30000}), "positions": held["p"], **({"trade": held["trade"]} if held["trade"] else {})}))
         r.fulfill(status=404, headers=H, body="")
     pg.route("https://polywatch-relay-production.up.railway.app/**", relay)
     route_site(pg)
@@ -44,7 +44,7 @@ with sync_playwright() as p:
     slide(1); check("sliding a dead slider does nothing", pg.locator("#buy .done").count() == 0)
     pg.click("#buy .opts .opt >> nth=1")
     check("picking arms it", "on" in pg.get_attribute("#buy .sl", "class") and T("#buy .sl span") == f"Slide to buy NO · {row[1]}", T("#buy .sl span"))
-    check("shows the limit price and cash", "no worse than" in T("#buy .det") and "cash $3,100" in T("#buy .det"), T("#buy .det"))
+    check("shows the limit price and cash", "no worse than" in T("#buy .det") and T("#buy .cash b") == "$30,000", (T("#buy .det"), T("#buy .cash")))
     pg.screenshot(path=os.path.join(OUT, "buy-picked.png"))
     pg.click("#buy .sl"); slide(0.5); check("a tap or half a slide does not execute", pg.locator("#buy .done").count() == 0)
     def drag(frac):
@@ -147,5 +147,26 @@ with sync_playwright() as p:
     scope["s"] = "public"; ready(); pg.wait_for_timeout(500); n = len(orders); openbox()
     check("a view-only token: paper box", T("#buy .mode") == "paper only")
     pg.click("#buy .opts .opt >> nth=0"); slide(1); check("and sliding sends nothing", "PAPER TRADE" in T("#buy .done") and len(orders) == n)
+    # cash available: an amount over it is greyed with the shortfall, the slider stops there, paper or live
+    import re
+    def money(t):
+        m = re.match(r"\$([\d.,]+)(K?)", t); return float(m[1].replace(",", "")) * (1000 if m[2] else 1)
+    held["p"] = {}; scope["s"] = "full"
+    for trade in ({"max": 100000}, None):
+        held["trade"] = trade; held["bal"] = {"buyingPower": 3100}; ready(); pg.wait_for_timeout(500); openbox()
+        stakes = [money(x) for x in pg.locator("#buy .opts .opt .w:first-child").all_inner_texts()]; cash = int((stakes[1] + stakes[2]) / 2); pg.click("#buy .x")
+        held["bal"] = {"buyingPower": cash}; ready(); pg.wait_for_timeout(500); openbox(); third = pg.locator("#buy .opts .opt").nth(2)
+        check("cash is shown at the top", T("#buy .cash b") == f"${cash:,}" and "cash" not in T("#buy .det").lower(), (T("#buy .cash"), T("#buy .det")))
+        check("an amount over the cash is off, with the shortfall", third.is_disabled() and " short" in third.inner_text() and pg.locator("#buy .opts .opt").nth(1).is_enabled(), third.inner_text())
+        drag(1.1); got = money(T("#buy .cur .w >> nth=0")); check("the slider stops at the cash, the rest striped", got <= cash and got > cash * (0.95 if trade else 0.98) and pg.locator("#buy .trk .cap").count() == 1 and "on" in pg.get_attribute("#buy .sl", "class"), (got, cash))
+        pg.screenshot(path=os.path.join(OUT, "buy-cash.png"))
+        if not trade:
+            pg.evaluate("localStorage.setItem('pw_theme','light')"); ready(); openbox(); pg.screenshot(path=os.path.join(OUT, "buy-cash-light.png")); pg.evaluate("localStorage.removeItem('pw_theme')")
+        pg.click("#buy .x")
+    held["bal"] = {"buyingPower": 0}; ready(); pg.wait_for_timeout(500); openbox(); drag(0.5)
+    check("no cash: every amount and the slider are off", all(pg.locator("#buy .opts .opt").nth(i).is_disabled() for i in range(3)) and "dead" in pg.get_attribute("#buy .rng", "class") and "on" not in pg.get_attribute("#buy .sl", "class"))
+    pg.click("#buy .x"); held["bal"] = None; ready(); pg.wait_for_timeout(500); openbox()
+    check("no cash figure: nothing shown, nothing greyed", not pg.locator("#buy .cash").is_visible() and pg.locator("#buy .opts .opt:disabled").count() == 0)
+    pg.click("#buy .x"); del held["bal"]
     check("no page errors", not errs, errs); br.close()
 print("ALL PASS" if ok else "SOME FAILED"); sys.exit(0 if ok else 1)

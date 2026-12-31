@@ -665,9 +665,12 @@ function buyOptions(lad){  // the row's lines: the floor's three win sizes as fa
   if(o.length<WINS.length&&sT>0&&!(o.length&&pT-WINS[o.length-1]<1))o.push({k:'all',stake:sT});
   return {o,max:sT};
 }
+// cash available (Rob, 2026-12-31): an amount over it is greyed and the slider stops at it, like the trade limit; with no cash figure nothing is held back
+const cashNow=()=>bal&&Number.isFinite(+bal.buyingPower)?Math.max(0,+bal.buyingPower):null;
+const buyCap=()=>Math.min(bk.live?bk.live.max:Infinity,cashNow()??Infinity);  // the most that can be spent
 // the amount slider (Rob, 2026-12-31): it picks what to WIN, from $5 to all the book offers, on a log scale so small amounts get room; the live limit stops the thumb short (striped)
 const SMIN=5;
-function buyRange(){const [sT,pT]=walk(bk.lad,Infinity),top=bk.live&&bk.live.max<sT?buyWalk(bk.lad,bk.live.max).win:pT,lo=Math.min(SMIN,top);return {lo,top,hi:pT}}
+function buyRange(){const [sT,pT]=walk(bk.lad,Infinity),cap=buyCap(),top=cap<sT?buyWalk(bk.lad,cap).win:pT,lo=Math.min(SMIN,top);return top>0?{lo,top,hi:pT}:null}  // null: not even a cent to spend
 function sellRange(h){  // selling: from 1 contract to all that is held (or all the book takes, the rest striped)
   const T=bk.lad.reduce((a,x)=>a+x[1],0),top=T<h.qty?Math.floor(T):h.qty,lo=Math.min(1,top);return {lo,top,hi:h.qty,lin:true};
 }
@@ -681,7 +684,7 @@ function buyPick(){  // the chosen amount with what it wins on the current book;
   if(!bk||!bk.lad||!bk.sel)return null;
   const stake=bk.sel==='c'?buyWant():(buyOptions(bk.lad).o.find(x=>x.k===bk.sel)||{}).stake;
   if(!stake||stake>walk(bk.lad,Infinity)[0]+0.005)return null;
-  if(bk.live&&(stake>bk.live.max+0.005||buyOpposite()))return null;
+  if(stake>buyCap()+0.005||bk.live&&buyOpposite())return null;
   return buyOrder(stake);
 }
 const buyOpposite=()=>{const h=pos&&pos[bk.slug];return !!h&&+h.qty>0&&h.side!==bk.side};
@@ -690,7 +693,7 @@ function buyOrder(stake){  // live orders are in whole contracts, so what is pai
   let qty=Math.floor(v.stake+v.win+1e-6);
   while(qty>=1){
     let left=qty,s=0,lim=null,top=0;for(const [p,q,f] of bk.lad){if(left<=1e-9)break;const c=cost(p,f);if(c>=1)break;const t=Math.min(q,left);s+=c*t;left-=t;lim=p;top=c}
-    const most=Math.floor(bk.live.max/top+1e-9);   // the relay caps every contract priced at the limit, so size to that
+    const most=Math.floor(buyCap()/top+1e-9);   // the relay caps every contract priced at the limit (and cash must cover them), so size to that
     if(qty<=most||left>1e-9)return {stake:s,win:qty-left-s,lim,qty};
     qty=most;
   }
@@ -773,14 +776,15 @@ function buyPaint(){
   const list=q('.opts'),sig=B.o.map(x=>x.k).join();
   if(list.dataset.sig!==sig){list.dataset.sig=sig;list.innerHTML=B.o.map(x=>`<button type='button' class='opt' data-k='${x.k}'><span class='w'></span><span class='w g'></span><span class='r'></span></button>`).join('')}
   for(const b of list.children){const x=B.o.find(o=>o.k===b.dataset.k),v=buyWalk(lad,x.stake),tag=x.k==='w'+MIN?'your floor':x.k==='all'?'whole book':'';
-    const big=!!bk.live&&x.stake>bk.live.max+0.005;b.disabled=big;if(big&&bk.sel===x.k)bk.sel=null;
-    b.children[0].innerHTML=usd(v.stake)+(big?`<small>over ${whole(bk.live.max)} limit</small>`:tag?`<small>${tag}</small>`:'');b.children[1].textContent='+'+usd(v.win);buyRet(b.children[2],v);b.classList.toggle('on',bk.sel===x.k)}
+    const big=x.stake>buyCap()+0.005,cash=cashNow(),why=!big?'':cash!==null&&cash<=(bk.live?bk.live.max:Infinity)?`${whole(Math.ceil(x.stake-cash))} short`:`over ${whole(bk.live.max)} limit`;b.disabled=big;if(big&&bk.sel===x.k)bk.sel=null;
+    b.children[0].innerHTML=usd(v.stake)+(big?`<small>${why}</small>`:tag?`<small>${tag}</small>`:'');b.children[1].textContent='+'+usd(v.win);buyRet(b.children[2],v);b.classList.toggle('on',bk.sel===x.k)}
   slidePaint(B,P);
-  const det=q('.det'),cash=bal&&Number.isFinite(+bal.buyingPower)?+bal.buyingPower:null;
+  const det=q('.det'),cash=cashNow();q('.cash').hidden=cash===null;if(cash!==null)q('.cash b').textContent=whole(Math.floor(cash));
   if(!lad)det.textContent=bk.fail?'Couldn\u2019t read the order book. Trying again.':bk.closed?'This market is not open.':'Reading the order book\u2026';
   else if(!B.max)det.textContent='Nothing to buy up to '+Math.round(CAP*100)+'\u00a2 right now.';
   else if(bk.live&&buyOpposite())det.innerHTML="<span class='warn'>Buying against a side you hold is off here.</span> Use Polymarket.";
-  else if(P)det.innerHTML=`${bk.moved?"<span class='warn'>Price changed.</span> ":''}All or nothing at <b>no worse than ${(P.lim*100).toFixed(1)}\u00a2</b> \u00b7 fee included${cash===null?'':` \u00b7 <span class='${P.stake>cash?'warn':''}'>cash ${whole(cash)}</span>`}`;
+  else if(P)det.innerHTML=`${bk.moved?"<span class='warn'>Price changed.</span> ":''}All or nothing at <b>no worse than ${(P.lim*100).toFixed(1)}\u00a2</b> \u00b7 fee included`;
+  else if(bk.sel==='c'&&cash!==null&&buyWant()>cash+0.005)det.innerHTML="<span class='warn'>More than your cash.</span> Pick a smaller amount.";
   else det.innerHTML=bk.moved?"<span class='warn'>Price changed. Pick an amount again.</span>":'Pick an amount to arm the slider.';
   buyPos(P);
   const sl=q('.sl');sl.classList.toggle('on',!!P);
@@ -887,9 +891,10 @@ function heldSpec(slug,href){
 function buyOpen(m,selling){
   buyClose();
   const w=el('div');w.id='buy';
-  w.innerHTML=`<div class='bx-bg'></div><div class='bx' role='dialog' aria-label='${selling?'Sell':'Buy'}'><div class='hdr'><div class='t'></div><button type='button' class='x' aria-label='Close'>\u2715</button></div><div class='sub'><span>Odds <b class='odds'></b> \u00b7 live \u00b7 <em class='mode'></em></span><a class='lk' target='_blank' rel='noopener noreferrer'>Open in Polymarket \u2197</a></div><div class='body'><div class='colh'><span>${selling?'Sell':'You pay'}</span><span>${selling?'You get':'To win'}</span><span>${selling?'P / L':'Return'}</span></div><div class='opts'></div><div class='opt cur'><span class='w'></span><span class='w g'></span><span class='r'></span></div><div class='rng'><div class='trk'></div><div class='thumb'></div></div><div class='det'></div><div class='pos' hidden></div><div class='sl'><i>\u00bb</i><span></span></div>${selling?`<button type='button' class='back'>\u2039 Back to buy</button>`:''}</div></div>`;
+  w.innerHTML=`<div class='bx-bg'></div><div class='bx' role='dialog' aria-label='${selling?'Sell':'Buy'}'><div class='hdr'><div class='t'></div><button type='button' class='x' aria-label='Close'>\u2715</button></div><div class='sub'><span>Odds <b class='odds'></b> \u00b7 live \u00b7 <em class='mode'></em></span><a class='lk' target='_blank' rel='noopener noreferrer'>Open in Polymarket \u2197</a>${selling?'':"<div class='cash' hidden><span>Cash</span><b></b></div>"}</div><div class='body'><div class='colh'><span>${selling?'Sell':'You pay'}</span><span>${selling?'You get':'To win'}</span><span>${selling?'P / L':'Return'}</span></div><div class='opts'></div><div class='opt cur'><span class='w'></span><span class='w g'></span><span class='r'></span></div><div class='rng'><div class='trk'></div><div class='thumb'></div></div><div class='det'></div><div class='pos' hidden></div><div class='sl'><i>\u00bb</i><span></span></div>${selling?`<button type='button' class='back'>\u2039 Back to buy</button>`:''}</div></div>`;
   const q=s=>w.querySelector(s),live=trade;
   q('.mode').textContent=live?'real money':'paper only';q('.mode').classList.toggle('real',!!live);
+  if(!selling)q('.sub').classList.add('buying');
   if(selling){q('.bx').classList.add('sell');q('.t').append(el('span','sv','Selling'))}
   q('.t').append(m.name.cloneNode(true),' ',el('span','tg '+m.side.toLowerCase(),m.side));q('.lk').href=m.href;
   const sl=q('.sl'),knob=sl.querySelector('i');
@@ -905,7 +910,7 @@ function buyOpen(m,selling){
   const rng=q('.rng');
   {  // the amount slider: drag or tap anywhere on the track
     let on=false;
-    const slide=e=>{if(bk.done||!bk.lad||rng.classList.contains('dead'))return;const h=bk.selling?held():null;if(bk.selling&&!h)return;const r=q('.trk').getBoundingClientRect(),R=bk.selling?sellRange(h):buyRange(),v=slideSnap(R,Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)));
+    const slide=e=>{if(bk.done||!bk.lad||rng.classList.contains('dead'))return;const h=bk.selling?held():null;if(bk.selling&&!h)return;const r=q('.trk').getBoundingClientRect(),R=bk.selling?sellRange(h):buyRange();if(!R)return;const v=slideSnap(R,Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)));
       if(bk.sel==='c'&&bk.custom===v)return;bk.sel='c';bk.custom=v;bk.moved=false;reset();buyPaint()};
     rng.addEventListener('pointerdown',e=>{e.preventDefault();on=true;rng.classList.add('drag');try{rng.setPointerCapture(e.pointerId)}catch(x){}slide(e)});
     rng.addEventListener('pointermove',e=>{if(on)slide(e)});
