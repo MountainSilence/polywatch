@@ -129,10 +129,11 @@ with sync_playwright() as p:
         pg.click("#buy .opts .opt >> nth=2")
         check("armed with the count", "Slide to sell 345 NO · get $" in T("#buy .sl span") and "no less than" in T("#buy .det"), (T("#buy .sl span"), T("#buy .det")))
         pg.screenshot(path=os.path.join(OUT, "sell-picked.png"))
-        pg.click("#buy .cust"); pg.keyboard.type("100"); check("custom is contracts", "Slide to sell 100 NO" in T("#buy .sl span"), T("#buy .sl span"))
-        pg.screenshot(path=os.path.join(OUT, "sell-custom.png"))
-        pg.keyboard.type("0"); check("more than held: dead, says so", "You hold 346" in T("#buy .det") and "on" not in pg.get_attribute("#buy .sl", "class"), T("#buy .det"))
-        pg.click("#buy .max"); check("'Use it' takes all that is held", "Slide to sell 346 NO" in T("#buy .sl span"), T("#buy .sl span"))
+        check("no typed amount on the sell dialog either", pg.locator("#buy input").count() == 0)
+        drag(-0.1); check("far left sells 1", "Slide to sell 1 NO" in T("#buy .sl span") and "1" in T("#buy .cur .w >> nth=0"), T("#buy .sl span"))
+        drag(0.35); n1 = int(T("#buy .sl span").split()[3]); check("the slider sells by count, with get and P / L", 90 < n1 < 160 and "$" in T("#buy .cur .g") and "$" in T("#buy .cur .r") and pg.locator("#buy .opts .opt.on").count() == 0, T("#buy .cur"))
+        pg.screenshot(path=os.path.join(OUT, "sell-slider.png"))
+        drag(1.1); check("far right takes all that is held", "Slide to sell 346 NO" in T("#buy .sl span"), T("#buy .sl span"))
         n = len(sales); no = len(orders); slide(1)
         if trade:
             pg.wait_for_selector("#buy .paper.ok"); o = sales[-1]

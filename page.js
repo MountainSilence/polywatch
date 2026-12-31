@@ -664,9 +664,12 @@ function buyOptions(lad){  // the row's lines: the floor's three win sizes as fa
 // the amount slider (Rob, 2026-12-31): it picks what to WIN, from $5 to all the book offers, on a log scale so small amounts get room; the live limit stops the thumb short (striped)
 const SMIN=5;
 function buyRange(){const [sT,pT]=walk(bk.lad,Infinity),top=bk.live&&bk.live.max<sT?buyWalk(bk.lad,bk.live.max).win:pT,lo=Math.min(SMIN,top);return {lo,top,hi:pT}}
-const slidePos=(R,w)=>R.hi>R.lo&&w>R.lo?Math.min(1,Math.log(w/R.lo)/Math.log(R.hi/R.lo)):0;
-function slideSnap(R,f){  // a track position to a round win amount; the far end is exactly the most there is
-  const w=R.lo*Math.pow(R.hi/R.lo,f),s=w<20?1:w<100?5:w<200?10:w<1000?25:w<5000?100:500;
+function sellRange(h){  // selling: from 1 contract to all that is held (or all the book takes, the rest striped)
+  const T=bk.lad.reduce((a,x)=>a+x[1],0),top=T<h.qty?Math.floor(T):h.qty,lo=Math.min(1,top);return {lo,top,hi:h.qty,lin:true};
+}
+const slidePos=(R,w)=>R.hi>R.lo&&w>R.lo?Math.min(1,R.lin?(w-R.lo)/(R.hi-R.lo):Math.log(w/R.lo)/Math.log(R.hi/R.lo)):0;
+function slideSnap(R,f){  // a track position to a round amount; the far end is exactly the most there is
+  const w=R.lin?R.lo+f*(R.hi-R.lo):R.lo*Math.pow(R.hi/R.lo,f),n=R.lin?R.hi:w,s=n<(R.lin?201:20)?1:n<(R.lin?1001:100)?5:n<(R.lin?5001:200)?(R.lin?25:10):R.lin?(n<20001?100:500):n<1000?25:n<5000?100:500;
   return w>=R.top-s/2?R.top:Math.max(R.lo,Math.round(w/s)*s);
 }
 const buyWant=()=>{if(bk.sel!=='c'||!(bk.custom>0))return 0;const [s,p]=walk(bk.lad,bk.custom);return bk.custom>p+1e-6?0:s};  // what the slider's win costs now; 0 once the book can't pay it
@@ -726,10 +729,10 @@ function sellOptions(q){
   if(q-1>=1&&Math.abs(q-1-half)>1e-9)o.push({k:'but1',n:'All but 1',q:rd(q-1)});
   return o;
 }
-const sellQty=h=>{if(!h||!bk.sel)return 0;if(bk.sel==='c'){const q=parseFloat(bk.custom);return q>0?q:0}const x=sellOptions(h.qty).find(o=>o.k===bk.sel);return x?x.q:0};
+const sellQty=h=>{if(!h||!bk.sel)return 0;if(bk.sel==='c')return bk.custom>0?bk.custom:0;const x=sellOptions(h.qty).find(o=>o.k===bk.sel);return x?x.q:0};
 function sellPick(){const h=held(),q=sellQty(h),v=h&&bk.lad&&q&&q<=h.qty+1e-9?sellWalk(bk.lad,q):null;if(v)v.pl=v.get-h.paid*q/h.qty;return v}
 function sellPaint(){
-  const q=s=>bk.el.querySelector(s),lad=bk.lad,h=held(),P=sellPick(),typed=bk.sel==='c',want=sellQty(h);
+  const q=s=>bk.el.querySelector(s),lad=bk.lad,h=held(),P=sellPick(),typed=bk.sel==='c';
   q('.odds').textContent=bk.odds==null?'\u2013':bk.odds;
   const O=h?sellOptions(h.qty):[],list=q('.opts'),sig=O.map(x=>x.k).join();
   if(list.dataset.sig!==sig){list.dataset.sig=sig;list.innerHTML=O.map(x=>`<button type='button' class='opt' data-k='${x.k}'><span class='w'></span><span class='w g'></span><span class='r'></span></button>`).join('')}
@@ -737,15 +740,17 @@ function sellPaint(){
   for(const b of list.children){const x=O.find(o=>o.k===b.dataset.k),v=lad&&sellWalk(lad,x.q);
     b.disabled=!!lad&&!v;if(b.disabled&&bk.sel===x.k)bk.sel=null;
     b.children[0].innerHTML=`${x.n}<small>${nq(x.q)}${x.k==='all'?' contracts':''}</small>`;b.children[1].textContent=v?usd(v.get):'\u2013';plCell(b.children[2],v,h.paid*x.q/h.qty);b.classList.toggle('on',bk.sel===x.k)}
-  const cu=q('.cust'),r=cu.querySelector('.r');cu.classList.toggle('on',typed);cu.classList.toggle('open',typed);
-  cu.querySelector('.g').textContent=typed&&P?whole(P.get):'';
-  if(typed)plCell(r,P,P?P.get-P.pl:0);else{r.classList.remove('off');r.textContent='enter contracts \u203a'}
+  const cur=q('.cur'),v=typed&&lad&&P?P:null;
+  cur.classList.toggle('on',typed);cur.classList.toggle('empty',!v);
+  cur.children[0].innerHTML=v?`${nq(v.qty)}<small>contracts</small>`:'Slide for any number';cur.children[1].textContent=v?whole(v.get):'';plCell(cur.children[2],v,v?v.get-v.pl:0);
+  const R=h&&lad&&lad.length?sellRange(h):null,pick=O.find(x=>x.k===bk.sel);
+  let sum=0,level=null;const ends=[];
+  if(R)for(const [p,n] of lad){sum+=n;if(p===level)ends[ends.length-1]=sum;else{ends.push(sum);level=p}}
+  trackPaint(R,ends,!R?0:typed?bk.custom:pick?pick.q:R.lo);
   const det=q('.det'),win=h?whole(h.qty-h.paid):'';
   if(!pos)det.textContent='Positions unavailable.';
   else if(!h)det.textContent='You no longer hold this.';
   else if(!lad)det.textContent=bk.fail?'Couldn\u2019t read the order book. Trying again.':bk.closed?'This market is not open.':'Reading the order book\u2026';
-  else if(typed&&want>h.qty+1e-9)det.innerHTML=`<span class='warn'>You hold ${nq(h.qty)}.</span> <button type='button' class='max'>Use it</button>`;
-  else if(typed&&want&&!P)det.innerHTML="<span class='warn'>The book can\u2019t take that many now.</span>";
   else if(P)det.innerHTML=`${bk.moved?"<span class='warn'>Price changed.</span> ":''}All or nothing at <b>no less than ${(P.lim*100).toFixed(1)}\u00a2</b> \u00b7 fee included \u00b7 holding would win <b>${win}</b>`;
   else det.innerHTML=bk.moved?"<span class='warn'>Price changed. Pick again.</span>":`Pick how many to arm the slider \u00b7 holding would win <b>${win}</b>`;
   const box=q('.pos');box.hidden=!h;
@@ -780,16 +785,19 @@ function slidePaint(B,P){  // the slider's own row (same columns as the amounts 
   const q=s=>bk.el.querySelector(s),cur=q('.cur'),own=bk.sel==='c',want=own&&bk.lad?buyWant():0,v=own?P||(want?buyWalk(bk.lad,want):null):null;
   cur.classList.toggle('on',own);cur.classList.toggle('empty',!v);
   cur.children[0].textContent=v?whole(v.stake):'Slide for any amount';cur.children[1].textContent=v?'+'+whole(v.win):'';buyRet(cur.children[2],v);
-  const R=bk.lad&&B.max?buyRange():null,trk=q('.trk'),pick=B.o.find(x=>x.k===bk.sel);
+  const R=bk.lad&&B.max?buyRange():null,pick=B.o.find(x=>x.k===bk.sel);
+  let sum=0,level=null;const ends=[];
+  if(R)for(const [p,n,f] of bk.lad){const c=cost(p,f);if(c>=1)break;sum+=(1-c)*n;if(p===level)ends[ends.length-1]=sum;else{ends.push(sum);level=p}}
+  trackPaint(R,ends,!R?0:own?bk.custom:pick?buyWalk(bk.lad,pick.stake).win:R.lo);
+}
+function trackPaint(R,ends,at){  // the track split where the price level changes (`ends`, running totals in the slider's unit), and the thumb
+  const q=s=>bk.el.querySelector(s),trk=q('.trk');let h='',prev=R?R.lo:0;
   q('.rng').classList.toggle('dead',!R);
-  let h='';
-  if(R){let prev=R.lo,cum=0,level=null;const ends=[];
-    for(const [p,n,f] of bk.lad){const c=cost(p,f);if(c>=1)break;cum+=(1-c)*n;if(p===level)ends[ends.length-1]=cum;else{ends.push(cum);level=p}}
+  if(R){
     for(const e of ends){const a=slidePos(R,prev),b=slidePos(R,e);if(b>a){h+=`<i style='left:${(a*100).toFixed(2)}%;width:calc(${((b-a)*100).toFixed(2)}% - 2px)'></i>`;prev=e}}
     if(R.top<R.hi-0.5)h+=`<i class='cap' style='left:${(slidePos(R,R.top)*100).toFixed(2)}%;right:0'></i>`;
   }
   if(trk.innerHTML!==h)trk.innerHTML=h;
-  const at=!R?0:own?bk.custom:pick?buyWalk(bk.lad,pick.stake).win:R.lo;
   q('.thumb').style.left=(R?slidePos(R,Math.min(at,R.top))*100:0)+'%';
 }
 async function buyBook(){  // the row's public book, on opening and every 5 s while the box is open
@@ -802,23 +810,17 @@ async function buyBook(){  // the row's public book, on opening and every 5 s wh
     b.lad=(b.selling?sellLadder:ladderFor)(md,b.side,b.fee);b.closed=!b.lad&&!!md.state&&md.state!=='MARKET_STATE_OPEN';b.fail=false;if(!b.lad&&!b.closed)b.lad=[];
     b.odds=p==null?null:Math.round((b.side==='YES'?p:1-p)*100);
     const now=pick();
-    if(was&&(!now||rate(now)<rate(was)*0.995)){b.sel=null;b.moved=true;b.input?.blur();b.reset()}  // the chosen amount got worse: disarm, and say so
+    if(was&&(!now||rate(now)<rate(was)*0.995)){b.sel=null;b.moved=true;b.reset()}  // the chosen amount got worse: disarm, and say so
     buyPaint();
   }catch(e){if(bk===b&&!b.lad){b.fail=true;buyPaint()}}finally{clearTimeout(to);b.reading=false}
 }
 function buyClose(){
   if(!bk)return;clearInterval(bk.timer);bk.el.remove();
-  if(window.visualViewport){visualViewport.removeEventListener('resize',buyLift);visualViewport.removeEventListener('scroll',buyLift)}
   bk=null;
-}
-function buyLift(){  // keep the box above the on-screen keyboard
-  if(!bk||!window.visualViewport)return;const k=innerHeight-visualViewport.height-visualViewport.offsetTop;
-  const s=bk.el.querySelector('.bx').style,up=k>80;s.bottom=up?(k+10)+'px':'';s.maxHeight=up?(visualViewport.height-20)+'px':'';  // and no taller than what is left to see
-  if(up){const b=bk.el.querySelector('.bx');b.scrollTop=b.scrollHeight}  // too tall for what is left: show the end (custom, position, slider)
 }
 function buyDone(){
   const P=bk.selling?sellPick():buyPick();if(!P){bk.reset();return}
-  bk.done=true;clearInterval(bk.timer);bk.input?.blur();
+  bk.done=true;clearInterval(bk.timer);
   if(bk.live)return bk.selling?sellSend(P):buySend(P);
   if(bk.selling){
     bk.el.querySelector('.body').innerHTML=`<div class='done'><div class='paper'>PAPER TRADE</div><h4>No trade was made</h4><p>Nothing was sent to Polymarket and no money moved.</p><div class='would'><span>Would have sold</span><b class='wa'></b><span>For</span><b class='wf'></b><span>P / L</span><b class='ww'></b><span>No less than</span><b class='wl'></b></div><button type='button' class='btn'>Done</button></div>`;
@@ -880,26 +882,25 @@ function heldSpec(slug,href){
 function buyOpen(m,selling){
   buyClose();
   const w=el('div');w.id='buy';
-  w.innerHTML=`<div class='bx-bg'></div><div class='bx' role='dialog' aria-label='${selling?'Sell':'Buy'}'><div class='hdr'><div class='t'></div><button type='button' class='x' aria-label='Close'>\u2715</button></div><div class='sub'><span>Odds <b class='odds'></b> \u00b7 live \u00b7 <em class='mode'></em></span><a class='lk' target='_blank' rel='noopener noreferrer'>Open in Polymarket \u2197</a></div><div class='body'><div class='colh'><span>${selling?'Sell':'You pay'}</span><span>${selling?'You get':'To win'}</span><span>${selling?'P / L':'Return'}</span></div><div class='opts'></div>${selling?`<div class='opt cust'><span class='w'><span class='lb'>Custom</span><span class='in'><input type='text' inputmode='decimal' enterkeyhint='done' autocomplete='off' aria-label='Contracts to sell'></span></span><span class='w g'></span><span class='r'></span></div>`:`<div class='opt cur'><span class='w'></span><span class='w g'></span><span class='r'></span></div><div class='rng'><div class='trk'></div><div class='thumb'></div></div>`}<div class='det'></div><div class='pos' hidden></div><div class='sl'><i>\u00bb</i><span></span></div>${selling?`<button type='button' class='back'>\u2039 Back to buy</button>`:''}</div></div>`;
+  w.innerHTML=`<div class='bx-bg'></div><div class='bx' role='dialog' aria-label='${selling?'Sell':'Buy'}'><div class='hdr'><div class='t'></div><button type='button' class='x' aria-label='Close'>\u2715</button></div><div class='sub'><span>Odds <b class='odds'></b> \u00b7 live \u00b7 <em class='mode'></em></span><a class='lk' target='_blank' rel='noopener noreferrer'>Open in Polymarket \u2197</a></div><div class='body'><div class='colh'><span>${selling?'Sell':'You pay'}</span><span>${selling?'You get':'To win'}</span><span>${selling?'P / L':'Return'}</span></div><div class='opts'></div><div class='opt cur'><span class='w'></span><span class='w g'></span><span class='r'></span></div><div class='rng'><div class='trk'></div><div class='thumb'></div></div><div class='det'></div><div class='pos' hidden></div><div class='sl'><i>\u00bb</i><span></span></div>${selling?`<button type='button' class='back'>\u2039 Back to buy</button>`:''}</div></div>`;
   const q=s=>w.querySelector(s),live=trade;
   q('.mode').textContent=live?'real money':'paper only';q('.mode').classList.toggle('real',!!live);
   if(selling){q('.bx').classList.add('sell');q('.t').append(el('span','sv','Selling'))}
   q('.t').append(m.name.cloneNode(true),' ',el('span','tg '+m.side.toLowerCase(),m.side));q('.lk').href=m.href;
-  const input=q('input'),sl=q('.sl'),knob=sl.querySelector('i');
+  const sl=q('.sl'),knob=sl.querySelector('i');
   let from=null,dx=0;
   const move=(x,ease)=>{knob.style.transition=ease?'transform .2s ease-out':'';knob.style.transform=x?`translateX(${x}px)`:''};
   const reset=()=>{from=null;dx=0;move(0,true)};
-  bk={el:w,selling:!!selling,spec:m,slug:m.slug,side:m.side,fee:m.fee,odds:m.odds,lad:null,sel:null,custom:'',moved:false,done:false,sending:false,live,input,reset};
+  bk={el:w,selling:!!selling,spec:m,slug:m.slug,side:m.side,fee:m.fee,odds:m.odds,lad:null,sel:null,custom:0,moved:false,done:false,sending:false,live,reset};
   const travel=()=>sl.clientWidth-knob.offsetWidth-8;
   knob.addEventListener('pointerdown',e=>{if(!sl.classList.contains('on'))return;e.preventDefault();from=e.clientX;dx=0;try{knob.setPointerCapture(e.pointerId)}catch(x){}});
   knob.addEventListener('pointermove',e=>{if(from===null)return;dx=Math.max(0,Math.min(travel(),e.clientX-from));move(dx)});
   knob.addEventListener('pointerup',()=>{if(from===null)return;from=null;if(dx>=travel()*0.92){move(travel());buyDone()}else reset()});
   knob.addEventListener('pointercancel',reset);
-  for(const t of ['touchstart','mousedown'])sl.addEventListener(t,e=>{if(e.cancelable)e.preventDefault()},{passive:false});  // touching the slider must not take focus from the custom field: the keyboard would close and the box would move under the finger
   const rng=q('.rng');
-  if(rng){  // drag or tap anywhere on the track
+  {  // the amount slider: drag or tap anywhere on the track
     let on=false;
-    const slide=e=>{if(bk.done||!bk.lad||rng.classList.contains('dead'))return;const r=q('.trk').getBoundingClientRect(),R=buyRange(),v=slideSnap(R,Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)));
+    const slide=e=>{if(bk.done||!bk.lad||rng.classList.contains('dead'))return;const h=bk.selling?held():null;if(bk.selling&&!h)return;const r=q('.trk').getBoundingClientRect(),R=bk.selling?sellRange(h):buyRange(),v=slideSnap(R,Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)));
       if(bk.sel==='c'&&bk.custom===v)return;bk.sel='c';bk.custom=v;bk.moved=false;reset();buyPaint()};
     rng.addEventListener('pointerdown',e=>{e.preventDefault();on=true;rng.classList.add('drag');try{rng.setPointerCapture(e.pointerId)}catch(x){}slide(e)});
     rng.addEventListener('pointermove',e=>{if(on)slide(e)});
@@ -912,16 +913,10 @@ function buyOpen(m,selling){
     if(hit('.sx')){const h=pos&&pos[bk.slug];if(h)buyOpen({...bk.spec,side:h.side},true);return}
     if(hit('.back'))return buyOpen(bk.spec);
     const b=hit('.opts .opt');
-    if(b){bk.sel=b.dataset.k;bk.moved=false;input?.blur();reset();buyPaint()}
-    else if(hit('.cust')){bk.sel='c';bk.moved=false;reset();buyPaint();input.focus()}  // focus inside the tap, or iOS won't show the keyboard
-    else if(hit('.max')){const h=held();if(h){input.value=bk.custom=String(h.qty);input.blur();buyPaint()}}
-    else if(!hit('a')&&!hit('.sl'))input?.blur();
+    if(b){bk.sel=b.dataset.k;bk.moved=false;reset();buyPaint()}
   });
-  input?.addEventListener('input',()=>{input.value=input.value.replace(/[^\d.]/g,'').slice(0,9);bk.custom=input.value;bk.moved=false;buyPaint()});
-  input?.addEventListener('keydown',e=>{if(e.key==='Enter')input.blur()});
-  w.addEventListener('touchmove',e=>{const s=q('.bx');if(e.cancelable&&!(s.contains(e.target)&&!sl.contains(e.target)&&!rng?.contains(e.target)&&s.scrollHeight>s.clientHeight))e.preventDefault()},{passive:false});  // the page behind stays put; a box too tall for the screen can still scroll
+  w.addEventListener('touchmove',e=>{const s=q('.bx');if(e.cancelable&&!(s.contains(e.target)&&!sl.contains(e.target)&&!rng.contains(e.target)&&s.scrollHeight>s.clientHeight))e.preventDefault()},{passive:false});  // the page behind stays put; a box too tall for the screen can still scroll
   document.body.append(w);
-  if(window.visualViewport){visualViewport.addEventListener('resize',buyLift);visualViewport.addEventListener('scroll',buyLift)}
   bk.timer=setInterval(()=>{if(!document.hidden)buyBook()},5000);
   buyPaint();buyBook();
 }

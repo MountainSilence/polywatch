@@ -149,12 +149,8 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .bx .opt .w{font-weight:700}.bx .opt small{font-weight:400;color:#8493ab;font-size:11px;margin-left:6px}
 .bx .opt .r{color:#a9b6ca;font-size:13px}
 .bx .opt.on{border-color:#bef264;background:#1f2d1a;box-shadow:0 0 0 1px #bef264 inset}
-.bx .cust .in{display:inline-block;width:0;opacity:0;overflow:hidden;white-space:nowrap;vertical-align:bottom}
-.bx .cust.open .in{width:auto;opacity:1}.bx .cust.open .lb{display:none}
-.bx .cust input{width:7ch;font:inherit;font-weight:700;font-size:16px;color:#fff;background:none;border:0;border-bottom:1px solid #4a5974;border-radius:0;padding:0;margin-left:1px;outline:0;-webkit-user-select:text;user-select:text}
 .bx .det{font-size:11.5px;color:#8493ab;line-height:17px;margin:4px 2px 12px;min-height:34px}.bx .det b{color:#cbd5e1;font-weight:600}
 .bx .warn{color:#facc15}
-.bx .max{border:1px solid #4a5974;border-radius:6px;background:#111a2d;font-size:11.5px;padding:2px 8px;margin-left:4px}
 .bx .sl{position:relative;height:56px;border-radius:28px;background:#0b1222;border:1px solid #2f3a4d;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:600;color:#64748b;touch-action:none}
 .bx .sl i{position:absolute;left:4px;top:4px;width:46px;height:46px;border-radius:23px;background:#2f3a4d;color:#64748b;display:flex;align-items:center;justify-content:center;font-style:normal;font-size:20px;touch-action:none}
 .bx .sl.on{color:#d9f99d;border-color:#4d6b23}.bx .sl.on i{background:#bef264;color:#0f1626;cursor:grab}
@@ -164,7 +160,6 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .bx .would{display:grid;grid-template-columns:1fr auto;gap:6px 12px;text-align:left;font-size:13px;color:#8493ab;border-top:1px solid #2f3a4d;border-bottom:1px solid #2f3a4d;padding:10px 4px;margin-bottom:14px}
 .bx .would b{color:#f1f5f9;text-align:right}
 .bx .btn{display:block;width:100%;border:0;border-radius:12px;background:#2f3a4d;padding:13px;font-size:14px;font-weight:600}
-.bx .cust:not(.open) .g{display:none}.bx .cust:not(.open) .r{grid-column:2/4}
 .bx .opt .r.off{color:#facc15}.bx .opt .r small{font-size:13px;color:inherit}
 .bx .pos{background:#15231b;border:1px solid #24402e;border-radius:11px;padding:7px 13px 8px;margin:0 0 10px}
 .bx .pos[hidden]{display:none}
@@ -184,12 +179,10 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .bx.sell .sv{display:block;width:max-content;margin-bottom:6px;background:#fff;color:#9a3412;font-size:11px;font-weight:800;letter-spacing:.08em;border-radius:5px;padding:0 7px;text-transform:uppercase}
 .bx.sell .x{color:#fff}
 .bx.sell .sub{margin-top:10px}
-.bx.sell .colh,.bx.sell .det,.bx.sell .opt small,.bx.sell .sub,.bx.sell .lk,.bx.sell .back,.bx.sell .cust:not(.open) .r{color:#ecc4a3}
+.bx.sell .colh,.bx.sell .det,.bx.sell .opt small,.bx.sell .sub,.bx.sell .lk,.bx.sell .back{color:#ecc4a3}
 .bx.sell .opt,.bx.sell .pos,.bx.sell .sl{background:#271203;border-color:#fb923c66}
 .bx.sell .opt.on{border-color:#fb923c;background:#6e340c;box-shadow:0 0 0 1px #fb923c inset}
 .bx.sell .opt .r{color:#fff}.bx.sell .opt .r.off{color:#facc15}
-.bx.sell .cust.open .lb{display:inline;margin-right:8px}
-.bx.sell .cust input{width:6ch;text-align:right;border:1px solid #fb923c;border-radius:6px;background:#271203;padding:1px 8px;box-sizing:content-box}
 .bx.sell .pos .g3,.bx.sell .pos .k,.bx.sell .pos .ph,.bx.sell .pos .r{color:#ecc4a3}
 .bx.sell .pos .new,.bx.sell .pos .new span,.bx.sell .pos .new .k{color:#fff;border-top-color:#fb923c55}
 .bx.sell .sl i{background:#6e340c;color:#ecc4a3}
@@ -206,6 +199,9 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .bx .thumb{position:absolute;top:6px;width:22px;height:22px;margin-left:-11px;border-radius:11px;background:#bef264;box-shadow:0 1px 6px #000a;transition:transform .1s}
 .bx .rng.drag .thumb{transform:scale(1.25)}
 .bx .rng+.det{margin-top:2px}
+.bx.sell .cur.empty .w:first-child{color:#ecc4a3}
+.bx.sell .trk{background:#271203}.bx.sell .trk i{background:#c2621c}.bx.sell .thumb{background:#fb923c}
+.bx.sell .trk i.cap{background:repeating-linear-gradient(45deg,#271203 0 3px,#7c4a26 3px 6px)}
 .bx .paper.ok{border-color:#bef264;color:#bef264;border-style:solid}.bx .paper.wait{border-style:solid}
 .bx .done .lk{display:block;font-size:12.5px;margin:0 0 12px}
 /* closed positions (last 8 hours): neutral gray so they read apart from the open ones */
@@ -321,7 +317,6 @@ html.lt .bx:not(.sell) .opt .r{color:#475569}
 html.lt .bx:not(.sell) .opt .r.off{color:#a16207}
 html.lt .bx:not(.sell) .opt .r small{color:inherit}
 html.lt .bx:not(.sell) .opt.on{border-color:#4d7c0f;background:#eef8df;box-shadow:0 0 0 1px #4d7c0f inset}
-html.lt .bx:not(.sell) .cust input{color:#0f172a}
 html.lt .bx:not(.sell) .det b{color:#1e293b}
 html.lt .bx:not(.sell) .cur.empty .w:first-child{color:#64748b}
 html.lt .bx:not(.sell) .trk{background:#dbe3ee}
@@ -365,7 +360,7 @@ html.lt .bx:not(.sell) .pos .w{color:#3f6212}html.lt .bx:not(.sell) .pos .r{colo
 html.lt .bx:not(.sell) .pos .new{color:#14240f;border-top-color:#cfe3bb}
 html.lt .bx:not(.sell) .pos .new .k,html.lt .bx:not(.sell) .pos .new .w{color:#3f6212}
 html.lt .bx:not(.sell) .pos.opp .ph,html.lt .bx:not(.sell) .pos.opp .g3,html.lt .bx:not(.sell) .pos.opp .k,html.lt .bx:not(.sell) .pos.opp .w{color:#c2410c}
-html.lt .bx:not(.sell) .max,html.lt .bx:not(.sell) .btn{background:#e2e8f1;border-color:#cbd5e1;color:#0f172a}
+html.lt .bx:not(.sell) .btn{background:#e2e8f1;border-color:#cbd5e1;color:#0f172a}
 html.lt .bx:not(.sell) .would{color:#64748b;border-color:#d5dde9}
 html.lt .bx:not(.sell) .would b{color:#0f172a}
 html.lt .bx:not(.sell) .done p{color:#475569}
@@ -376,14 +371,16 @@ html.lt .bx.sell .hdr{background:#c2410c;color:#fff}
 html.lt .bx.sell .hdr .tg.no{background:#fee2e2}
 html.lt .bx.sell .out{color:#ffe4d1}
 html.lt .bx.sell .sv{color:#c2410c}
-html.lt .bx.sell .colh,html.lt .bx.sell .det,html.lt .bx.sell .opt small,html.lt .bx.sell .sub,html.lt .bx.sell .lk,html.lt .bx.sell .back,html.lt .bx.sell .cust:not(.open) .r{color:#9a5b36}
+html.lt .bx.sell .colh,html.lt .bx.sell .det,html.lt .bx.sell .opt small,html.lt .bx.sell .sub,html.lt .bx.sell .lk,html.lt .bx.sell .back{color:#9a5b36}
 html.lt .bx.sell .sub b,html.lt .bx.sell .det b{color:#431407}
 html.lt .bx.sell .sub em{color:#a16207}html.lt .bx.sell .sub em.real{color:#3f6212}
 html.lt .bx.sell .warn{color:#713f12;background:#fde68a;border-radius:3px;padding:0 3px}
 html.lt .bx.sell .opt,html.lt .bx.sell .pos,html.lt .bx.sell .sl{background:#fff;border-color:#fdba74;color:#431407}
+html.lt .bx.sell .cur.empty .w:first-child{color:#9a5b36}
+html.lt .bx.sell .trk{background:#ffedd5}html.lt .bx.sell .trk i{background:#fb923c}html.lt .bx.sell .thumb{background:#ea580c;box-shadow:0 1px 5px #43140755}
+html.lt .bx.sell .trk i.cap{background:repeating-linear-gradient(45deg,#ffedd5 0 3px,#d6a57c 3px 6px)}
 html.lt .bx.sell .opt.on{border-color:#ea580c;background:#ffedd5;box-shadow:0 0 0 1px #ea580c inset}
 html.lt .bx.sell .opt .r{color:#431407}html.lt .bx.sell .opt .r.off{color:#b91c1c}
-html.lt .bx.sell .cust input{background:#fff;border-color:#ea580c;color:#431407}
 html.lt .bx.sell .pos .g3,html.lt .bx.sell .pos .k,html.lt .bx.sell .pos .ph,html.lt .bx.sell .pos .r{color:#9a5b36}
 html.lt .bx.sell .pos .new,html.lt .bx.sell .pos .new span,html.lt .bx.sell .pos .new .k{color:#431407;border-top-color:#fdba74}
 html.lt .bx.sell .sl{background:#ffedd5;color:#9a5b36}
@@ -391,7 +388,6 @@ html.lt .bx.sell .sl i{background:#fed7aa;color:#9a3412}
 html.lt .bx.sell .sl.on{color:#9a3412;border-color:#ea580c}html.lt .bx.sell .sl.on i{background:#ea580c;color:#fff}
 html.lt .bx.sell .btn{background:#ffedd5}
 html.lt .bx.sell .pos .g3 .w{color:#9a3412}
-html.lt .bx.sell .max{background:#fff;border-color:#ea580c;color:#431407}
 html.lt .bx.sell .would{color:#9a5b36;border-color:#fdba74}
 html.lt .bx.sell .would b{color:#431407}
 html.lt .bx.sell .done p{color:#9a5b36}
