@@ -292,11 +292,12 @@ function tidy(){
 }
 // ---- held positions (private): fetched from the token-protected relay with a bearer token kept only in this phone's localStorage ----
 const RELAY='__RELAY__',TK='pw_tok',HO='pw_held_open';
+let stops=null,stopInfo=null;  // stops: slug -> the relay's record (owner's token only); null = the relay offers none
 let pos=null,bal=null,hstate='off',trade=null,shut=[],shutOpen=false;  // shut: positions closed in the last 8 hours; its section starts folded on every opening  // trade: {max} when the relay will place real orders for this token (the owner's only)  // pos: slug -> {side, qty, cost, name}; null = none to show (no token, token refused, or no answer yet); a failed request keeps the last ones
 // a failed request keeps the last positions (and cash, closed, trade): okAt = when the last good answer arrived, posAsOf = the time its figures are from, posFail = the latest request failed
 let okAt=0,posAsOf=0,posFail=false;
 const STALE_NOTE=30000;  // how long without a good answer before the bar says so
-const forget=()=>{shut=[];pos=null;bal=null;trade=null;posFail=false;okAt=0};
+const forget=()=>{stops=null;stopInfo=null;shut=[];pos=null;bal=null;trade=null;posFail=false;okAt=0};
 const tok=()=>{try{return localStorage.getItem(TK)||''}catch(e){return ''}};
 async function pull(){
   const t=tok();if(!t||rrScope==='public'){forget();hstate='off';return}  // a public token (a view for someone else) has no positions to show
@@ -308,7 +309,7 @@ async function pull(){
     if(!r.ok)throw 0;
     const j=await r.json();
     if(!j||!j.positions||typeof j.positions!=='object'||Date.now()/1000-j.asOf>600)throw 0;
-    shut=Array.isArray(j.closed)?j.closed:[];pos=j.positions;bal=j.balance&&typeof j.balance==='object'?j.balance:null;hstate='ok';trade=j.trade&&+j.trade.max>0?{max:+j.trade.max}:null;okAt=Date.now();posAsOf=+j.asOf;posFail=false;  // bal: cash fields from the account balance (dollars)
+    shut=Array.isArray(j.closed)?j.closed:[];pos=j.positions;bal=j.balance&&typeof j.balance==='object'?j.balance:null;hstate='ok';trade=j.trade&&+j.trade.max>0?{max:+j.trade.max}:null;stops=j.stops&&typeof j.stops==='object'?j.stops:null;stopInfo=j.stopInfo||null;okAt=Date.now();posAsOf=+j.asOf;posFail=false;  // bal: cash fields from the account balance (dollars)
   }catch(e){if(t!==tok())return;posFail=true;if(!pos)hstate='bad'}finally{clearTimeout(to)}
 }
 const el=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e};
@@ -376,7 +377,9 @@ const nameEl=p=>{
   const tail=t=>{const i=t.lastIndexOf(' '),w=el('span','nw');w.append(t.slice(i+1),chip);return [t.slice(0,i+1),w]};  // the chip stays glued to the last word
   if(p.outcome){d.append(p.title+': ');const o=el('span','out'),[a,w]=tail(p.outcome);o.append(a,w);d.append(o)}
   else{const [a,w]=tail(p.title);d.append(a,w)}
-  d.append(heldMEl(heldM(p.slug)));
+  let m=heldMEl(heldM(p.slug));const st=stopTag(p.slug);
+  if(st){if(!m)m=el('div','hm');m.append(' ',st)}
+  d.append(m);
   return d;
 };
 // the at-risk sign, drawn so it is a filled triangle on every device (the character \u26a0 is an outline in some fonts); takes the text's color
@@ -394,7 +397,7 @@ function shutEl(){
   for(const c of shut){
     const r=el(c.event?'a':'div','g cr');if(c.event){r.href='https://polymarket.us/event/'+encodeURIComponent(c.event)+'?marketSlug='+encodeURIComponent(c.slug);r.target='_blank';r.rel='noopener noreferrer'}
     const nm=el('span','nm',c.outcome?c.title+': '+c.outcome:c.title);nm.append(el('div','wh',shutWhen(c.at)));
-    const res=el('span','res'+tone(+c.pnl));res.append(el('b',null,String(c.result).toUpperCase()));
+    const res=el('span','res'+tone(+c.pnl));res.append(el('b',null,String(c.result).toUpperCase()));if(stops&&stops[c.slug]&&stops[c.slug].state==='sold'&&String(c.result).toLowerCase()==='sold')res.append(el('small','stm','STOP'));
     const iv=el('span','iv'),cost=c.cost===null?null:+c.cost;iv.append(el('span',null,cost===null?'\u2013':money(cost)));if(cost!==null)iv.append(el('small',null,money(Math.max(0,cost+(+c.pnl)))));
     r.append(nm,res,iv,el('span','pl'+tone(+c.pnl),signed(+c.pnl)));box.append(r);
   }
@@ -404,7 +407,7 @@ const oldNote=()=>posFail&&!!pos&&Date.now()-okAt>STALE_NOTE;
 const asOfText=()=>{const d=new Date(posAsOf*1000);return (d.toDateString()===new Date().toDateString()?'':d.toLocaleDateString('en-US',{month:'short',day:'numeric'})+', ')+d.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})};
 let heldSig='',shading=false;  // shading: the held panel is opening or closing
 // after a refresh: redraw the held list only when a number changed, or the time-left labels may have (every 15 s); a redraw of the rows calls heldRender itself
-function heldUpdate(){seedOdds();const s=JSON.stringify([hstate,oldNote(),bal,pos,shut,odds,pos&&Object.keys(pos).map(heldM),Math.floor(Date.now()/15000)]);if(s!==heldSig){heldSig=s;heldRender()}}
+function heldUpdate(){seedOdds();const s=JSON.stringify([hstate,oldNote(),bal,pos,shut,stops,odds,pos&&Object.keys(pos).map(heldM),Math.floor(Date.now()/15000)]);if(s!==heldSig){heldSig=s;heldRender()}}
 function heldRender(){
   if(shading)return;
   seedOdds();
@@ -454,6 +457,7 @@ function heldRender(){
   }
   if(L.length)list.append(ga('ht','https://polymarket.us/portfolio',el('span','nm','Total \u00b7 '+L.length+' position'+(L.length===1?'':'s')),el('span','od',wodds===null?'\u2013':String(wodds)),iv(ct,L.every(p=>p.val!==null)?L.reduce((a,p)=>a+p.val,0):null),wn(money(wt),'100%')));
   if(oldNote())sum.append(el('span','old','Reconnecting \u00b7 positions as of '+asOfText()));  // inside the bar, so it shows with the list closed too
+  stopBanners(sum);
   det.replaceChildren(sum);  // the list follows the bar instead of sitting inside it: the bar stays pinned, the list scrolls
   const old=det.nextElementSibling;old?old.replaceWith(list):det.after(list);
 }
@@ -706,7 +710,8 @@ function buyPos(P){
   if(!h||(h.side!=='YES'&&h.side!=='NO')||!(qty>0)||!(paid>0)){box.hidden=true;return}
   const opp=h.side!==bk.side,line=(k,c,w,cls,x)=>`<div class='g3 ${cls}'><span><span class='k'>${k}</span>${c===null?'\u2013':whole(c)}</span><span class='w'>${c===null?'\u2013':'+'+whole(w)}</span><span class='r'>${c===null?'':pct(w,c)}</span><span>${x||''}</span></div>`;
   box.hidden=false;box.classList.toggle('opp',opp);
-  box.innerHTML=`<div class='ph'>Your position \u00b7 ${h.side}${opp?' (other side)':''}</div>`+line('Now',paid,qty-paid,'now',`<button type='button' class='sx'>Sell \u203a</button>`)+(opp?`<div class='note'>You\u2019d be buying against what you hold.</div>`:line('After',P?paid+P.stake:null,P?qty-paid+P.win:null,'new'));
+  const st=stopOf(bk.slug),sell=`<button type='button' class='sx'>Sell \u203a</button>`,stopChip=st||(stops&&!opp&&qty>1)?`<button type='button' class='sx stp'>${st?'Stop '+cents(st.price):'Stop'} \u203a</button>`:'';
+  box.innerHTML=`<div class='ph'>Your position \u00b7 ${h.side}${opp?' (other side)':''}</div>`+line('Now',paid,qty-paid,'now',stopChip?'':sell)+(stopChip?`<div class='acts'>${stopChip}${sell}</div>`:'')+(opp?`<div class='note'>You\u2019d be buying against what you hold.</div>`:line('After',P?paid+P.stake:null,P?qty-paid+P.win:null,'new'));
 }
 // selling a held position: what the held side's bids pay for a number of contracts, after the fee; null when the book can't take them all
 function sellLadder(md,side,fee){
@@ -910,6 +915,7 @@ function buyOpen(m,selling){
     const hit=s=>e.target.closest(s);
     if(hit('.x')||hit('.btn')||hit('.bx-bg'))return bk.sending?undefined:buyClose();  // not while an order is on its way: its answer has to be seen
     if(bk.done)return;
+    if(hit('.stp')){const h=pos&&pos[bk.slug];if(h)stopOpen({...bk.spec,side:h.side});return}
     if(hit('.sx')){const h=pos&&pos[bk.slug];if(h)buyOpen({...bk.spec,side:h.side},true);return}
     if(hit('.back'))return buyOpen(bk.spec);
     const b=hit('.opts .opt');
@@ -920,6 +926,170 @@ function buyOpen(m,selling){
   bk.timer=setInterval(()=>{if(!document.hidden)buyBook()},5000);
   buyPaint();buyBook();
 }
+// ---- stops (Rob, 2026-12-31): a stop on a held position, watched by the relay. TEST MODE: the relay sells nothing, it records what it would have sold. ----
+const SS='pw_stop_seen';
+const stopKey=(slug,r)=>slug+'@'+(r.fired?r.fired.at:r.set);
+const stopSeen=()=>{try{return JSON.parse(localStorage.getItem(SS)||'[]')}catch(e){return []}};
+const markSeen=(slug,r)=>{try{localStorage.setItem(SS,JSON.stringify([...stopSeen().filter(k=>k!==stopKey(slug,r)),stopKey(slug,r)].slice(-30)))}catch(e){}};
+const stopOf=slug=>{const r=stops&&stops[slug],h=pos&&pos[slug];return r&&h&&r.side===h.side?r:null};
+const cents=v=>Math.round(v*100);
+const hms=t=>new Date(t*1000).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',second:'2-digit'});
+const posName=slug=>{const h=pos[slug];return h.outcome||h.title||slug};
+function stopTag(slug){
+  const r=stopOf(slug);if(!r)return null;
+  const at=cents(r.price),blind=r.state==='armed'&&(!r.watching||oldNote());
+  const [cls,txt]=r.state==='armed'?(blind?['blind',`STOP ${at} \u00b7 NOT WATCHING`]:['',`STOP ${at}`]):r.state==='sold'?['done','STOP DONE']:r.state==='failed'?['','STOP \u00b7 NOT SOLD']:['done',`STOP ${at} \u00b7 FIRED (TEST)`];
+  const t=el('span','stg'+(cls?' '+cls:''),txt);t.dataset.stop=slug;return t;
+}
+// under the held bar: a stop that has fired and has not been looked at yet
+function stopBanners(sum){
+  if(!stops||!pos)return;
+  const seen=stopSeen();
+  for(const slug in stops){
+    const r=stopOf(slug);if(!r||r.state==='armed'||seen.includes(stopKey(slug,r)))continue;
+    const f=r.fired||{},line=r.state==='failed'?`Stop could not sell ${posName(slug)}`:`Stop ${r.state==='sold'?'sold':'would have sold'} ${nq(f.qty||0)} ${posName(slug)} at ${cents(f.avg||0)}`;
+    const b=el('span','stpb');b.append(line+' \u00b7 ',el('u',null,'View \u203a'));
+    b.onclick=e=>{e.preventDefault();e.stopPropagation();stopOpen(heldSpec(slug))};sum.append(b);
+  }
+}
+// a slide that runs one way: left to right to set, right to left to take away, so neither can be pressed by accident
+function armSlide(sl,back,done){
+  const knob=sl.querySelector('i');let from=null,dx=0;
+  const travel=()=>sl.clientWidth-knob.offsetWidth-8,move=(x,ease)=>{knob.style.transition=ease?'transform .2s ease-out':'';knob.style.transform=x?`translateX(${back?-x:x}px)`:''};
+  const reset=()=>{from=null;dx=0;move(0,true)};
+  knob.addEventListener('pointerdown',e=>{if(!sl.classList.contains('on')||(bk&&bk.sending))return;e.preventDefault();from=e.clientX;dx=0;try{knob.setPointerCapture(e.pointerId)}catch(x){}});
+  knob.addEventListener('pointermove',e=>{if(from===null)return;dx=Math.max(0,Math.min(travel(),(e.clientX-from)*(back?-1:1)));move(dx)});
+  knob.addEventListener('pointerup',()=>{if(from===null)return;from=null;if(dx>=travel()*0.92){move(travel());done()}else reset()});
+  knob.addEventListener('pointercancel',reset);
+  return reset;
+}
+function stopBox(spec,tag){  // the red card's frame
+  buyClose();
+  const w=el('div');w.id='buy';
+  w.innerHTML=`<div class='bx-bg'></div><div class='bx stop' role='dialog' aria-label='Stop'><div class='hdr'><div class='t'><span class='sv'></span></div><button type='button' class='x' aria-label='Close'>\u2715</button></div><div class='sub'><span class='lead'></span><a class='lk' target='_blank' rel='noopener noreferrer'>Open in Polymarket \u2197</a></div><div class='body'></div></div>`;
+  const q=s=>w.querySelector(s);q('.sv').textContent=tag;q('.t').append(spec.name.cloneNode(true),' ',el('span','tg '+spec.side.toLowerCase(),spec.side));q('.lk').href=spec.href;
+  bk={el:w,kind:'stop',selling:true,spec,slug:spec.slug,side:spec.side,fee:spec.fee,lad:null,px:null,done:false,sending:false,live:trade,reset:()=>{}};
+  w.addEventListener('click',e=>{if(e.target.closest('.x')||e.target.closest('.btn')||e.target.closest('.bx-bg'))return bk.sending?undefined:buyClose()});
+  w.addEventListener('touchmove',e=>{const s=q('.bx');if(e.cancelable&&!(s.contains(e.target)&&!e.target.closest('.sl,.rng')&&s.scrollHeight>s.clientHeight))e.preventDefault()},{passive:false});
+  document.body.append(w);
+  return bk;
+}
+async function stopBook(){  // the market's public book, on opening and every 5 s
+  const b=bk;if(!b||b.kind!=='stop'||b.done||b.reading)return;b.reading=true;
+  const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),8000);
+  try{
+    const r=await fetch(BASE+'/markets/'+encodeURIComponent(b.slug)+'/book',{cache:'no-store',signal:ctl.signal});if(!r.ok)throw 0;
+    const j=await r.json();if(bk!==b||b.done)return;
+    b.lad=sellLadder(j.marketData||j,b.side,b.fee)||[];b.paint();
+  }catch(e){}finally{clearTimeout(to);b.reading=false}
+}
+function stopNotice(head,text){
+  if(!bk)return;
+  const body=bk.el.querySelector('.body');body.innerHTML=`<div class='done'><h4></h4><p></p><button type='button' class='btn'>Done</button></div>`;
+  body.querySelector('h4').textContent=head;body.querySelector('p').textContent=text;bk.done=true;
+}
+// one POST to the relay; {result:'set'|'removed'|'rejected', why} or null when there was no answer
+async function stopPost(path,body){
+  const b=bk;b.sending=true;
+  const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),20000);let j=null;
+  try{
+    const r=await fetch(RELAY+path,{method:'POST',headers:{Authorization:'Bearer '+tok(),'Content-Type':'application/json'},signal:ctl.signal,body:JSON.stringify(body)});
+    j=await r.json();if(!j.result)j=r.status<500?{result:'rejected',why:'The relay refused it ('+r.status+').'}:null;
+  }catch(e){j=null}finally{clearTimeout(to);b.sending=false}
+  return j;
+}
+async function stopRemove(head){
+  const b=bk,slug=b.slug,j=await stopPost('/stop/remove',{slug});
+  if(j&&j.result==='removed'){if(stops)delete stops[slug];heldSig='';heldRender()}
+  refreshHeld();
+  if(bk!==b)return;
+  if(j&&j.result==='removed')stopNotice(head||'Stop removed','The relay is no longer watching this position.');
+  else stopNotice('Not confirmed',(j&&j.why)||'No answer from the relay. Check the tag on the position.');
+}
+function stopOpen(spec){
+  const rec=stopOf(spec.slug);
+  if(rec&&rec.state==='failed')return stopFailed(spec,rec);
+  if(rec&&rec.state!=='armed')return stopCard(spec,rec);
+  stopSheet(spec,rec);
+}
+function stopSheet(spec,rec){
+  const b=stopBox(spec,rec?`Stop \u00b7 armed at ${cents(rec.price)}`:'Stop'),q=s=>b.el.querySelector(s),was=rec?cents(rec.price):null;
+  q('.lead').textContent=stopInfo&&stopInfo.test?'TEST MODE \u00b7 nothing will be sold':'';
+  q('.body').innerHTML=`<div class='set'></div><div class='say'></div><div class='big'></div><div class='now'></div><div class='rng dead'><div class='trk'><i style='left:0;width:100%'></i></div><div class='thumb'></div></div><div class='colh'><span></span><span>You get</span><span>P / L</span></div><div class='tbl'></div><div class='det'></div><div class='sl go'><i>\u00bb</i><span></span></div>${rec?`<div class='sl undo on'><i>\u00ab</i><span>Slide to remove stop</span></div>`:''}`;
+  if(rec)q('.set').textContent=`Set ${shutWhen(rec.set)} \u00b7 ${rec.watching&&!oldNote()?'relay is watching':'relay is NOT watching'}`;
+  let lo=1,hi=0;
+  const go=q('.sl.go');
+  b.paint=()=>{
+    const h=pos&&pos[b.slug],held=h&&h.side===b.side?+h.qty:0,qty=rd(held-1),paid=held?(+h.cost||0)*qty/held:0;
+    const bid=b.lad&&b.lad.length?b.lad[0][0]:null;
+    hi=bid===null?0:Math.ceil(bid*100-1e-6)-1;lo=Math.max(1,Math.min(5,hi));
+    if(b.px===null)b.px=was!==null?was:hi>0?Math.max(lo,Math.min(hi,Math.round(bid*80))):null;
+    const ok=qty>0&&hi>=1&&b.px!==null&&b.px<=hi&&b.px!==was;
+    q('.say').textContent=`Sell ${nq(Math.max(0,qty))} of ${nq(held)} ${b.side} at market if the bid falls to`;
+    q('.big').textContent=b.px===null?'\u2013':String(b.px);
+    q('.now').textContent=(bid===null?(b.lad?'nobody is bidding':'reading the book\u2026'):`bid now ${cents(bid)}`)+(held?` \u00b7 you paid ${cents((+h.cost||0)/held)} \u00b7 keeps 1`:'');
+    q('.rng').classList.toggle('dead',!(hi>=1));
+    q('.thumb').style.left=(hi>lo&&b.px!==null?Math.max(0,Math.min(1,(b.px-lo)/(hi-lo))):0)*100+'%';
+    const row=(k,get,cls)=>{const d=el('div','tr'+(cls?' '+cls:''));d.append(el('span',null,k),el('span',null,get===null?'\u2013':(cls==='at'?'~':'')+whole(get)),el('span',get===null?'':get-paid<-0.5?'l':'w',get===null?'':pl(get-paid)));return d};
+    const now=bid===null||!(qty>0)?null:sellWalk(b.lad,qty),x=b.px===null?null:b.px/100;
+    q('.tbl').replaceChildren(row(`Sell now${bid===null?'':` (${cents(bid)})`}`,now?now.get:null),row(`Stop fires at ${b.px===null?'\u2013':b.px}`,x===null||!(qty>0)?null:qty*(x-b.fee*x*(1-x)),'at'),row('Hold and win',qty>0?qty:null));
+    q('.det').textContent=!(qty>0)?'A stop keeps 1 contract, so it needs more than 1.':b.px!==null&&hi>0&&b.px>hi?'The bid is already at or under this.':`Fires after the bid stays at ${b.px===null?'it':b.px} or lower for ${stopInfo?stopInfo.hold:20} seconds. Then it takes whatever the book pays, which can be far below ${b.px===null?'it':b.px}.${stopInfo&&!stopInfo.durable?' Not yet saved across a relay restart.':''}`;
+    go.classList.toggle('on',!!ok);
+    go.querySelector('span').textContent=b.px===null?'Slide to set stop':was===null?`Slide to set stop at ${b.px}`:b.px===was?'Drag above to move the stop':`Slide to move stop to ${b.px}`;
+  };
+  const reset=armSlide(go,false,async()=>{
+    const slug=b.slug,j=await stopPost('/stop',{slug,side:b.side,price:b.px/100});
+    if(j&&j.result==='set'){if(!stops)stops={};stops[slug]=j.stop;heldSig='';heldRender()}
+    refreshHeld();
+    if(bk!==b)return;
+    if(j&&j.result==='set')return stopSheet(spec,j.stop);
+    reset();
+    if(j)q('.det').textContent='Not set: '+(j.why||'refused')+'.';else stopNotice('Not confirmed','No answer from the relay. Check the tag on the position.');
+  });
+  if(rec)armSlide(q('.sl.undo'),true,()=>stopRemove());
+  const rng=q('.rng');let on=false;
+  const slide=e=>{if(b.done||b.sending||!(hi>=1))return;const r=q('.trk').getBoundingClientRect();b.px=Math.round(lo+Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*(hi-lo));reset();b.paint()};
+  rng.addEventListener('pointerdown',e=>{e.preventDefault();on=true;rng.classList.add('drag');try{rng.setPointerCapture(e.pointerId)}catch(x){}slide(e)});
+  rng.addEventListener('pointermove',e=>{if(on)slide(e)});
+  for(const t of ['pointerup','pointercancel'])rng.addEventListener(t,()=>{on=false;rng.classList.remove('drag')});
+  b.timer=setInterval(()=>{if(document.hidden||b.sending)return;const r=stopOf(b.slug);if(rec&&r&&r.state!=='armed'&&!b.done)return stopOpen(spec);stopBook()},5000);
+  b.paint();stopBook();
+}
+// after it fired: what was sold, or in test mode what would have been
+function stopCard(spec,rec){
+  const sold=rec.state==='sold',f=rec.fired||{},b=stopBox(spec,sold?'Stop fired':'Stop fired \u00b7 test'),q=s=>b.el.querySelector(s);
+  q('.body').innerHTML=`<div class='done'><h4></h4><div class='would'></div><p></p><button type='button' class='btn again'>Done</button>${sold?'':`<button type='button' class='new'>Set a new stop \u203a</button><div class='sl undo on'><i>\u00ab</i><span>Slide to clear this stop</span></div>`}</div>`;
+  q('h4').textContent=sold?`Sold ${nq(f.qty)} at ${cents(f.avg)}`:'Nothing was sold';
+  const gain=f.paid===null||f.paid===undefined?null:f.get-f.paid;
+  for(const [k,v] of [[sold?'Sold':'Would have sold',`${nq(f.qty)} ${rec.side}`],['Average price',f.sold?cents(f.avg)+'\u00a2':'\u2013'],['Stop was',cents(rec.price)],['Fired',hms(f.at)],[sold?'You got':'You\u2019d get',whole(f.get)],['You paid',gain===null?'\u2013':whole(f.paid)],['P / L',gain===null?'\u2013':pl(gain)],[sold?'Still held':'It would keep',nq(f.kept)]])q('.would').append(el('span',null,k),el('b',null,v));
+  q('p').textContent=`The bid reached ${cents(rec.price)} at ${hms(f.crossed)} and stayed there. At ${hms(f.at)} it ${sold?'sold':'would have sold'}.${f.sold<f.qty-1e-9?` The book only had buyers for ${nq(f.sold)}.`:''}`;
+  markSeen(spec.slug,rec);heldSig='';heldRender();
+  if(!sold){
+    q('.new').onclick=e=>{e.stopPropagation();stopSheet(spec,null)};
+    armSlide(q('.sl.undo'),true,()=>stopRemove('Stop cleared'));
+  }
+}
+// a real sale the exchange would not fill (cannot happen while stops are in test mode)
+function stopFailed(spec,rec){
+  const b=stopBox(spec,'Stop fired \u00b7 not sold'),q=s=>b.el.querySelector(s);
+  q('.body').innerHTML=`<div class='done'><h4></h4><p class='bidn'></p><p>The exchange did not fill the sale. The relay is still trying.</p><div class='sl go'><i>\u00bb</i><span></span></div><div class='sl undo on'><i>\u00ab</i><span>Slide to stop trying</span></div></div>`;
+  let v=null;const go=q('.sl.go');
+  b.paint=()=>{
+    const h=held(),qty=h?rd(h.qty-1):0;v=h&&b.lad&&qty>0&&b.live?sellWalk(b.lad,qty):null;if(v)v.pl=v.get-h.paid*qty/h.qty;
+    q('h4').textContent=h?`Still holding ${nq(h.qty)}`:'No longer held';
+    q('.bidn').textContent=b.lad&&b.lad.length?`Bid now ${cents(b.lad[0][0])}`:'Nobody is bidding';
+    go.classList.toggle('on',!!v);go.querySelector('span').textContent=qty>0?`Slide to sell ${nq(qty)} now`:'Slide to sell';
+  };
+  armSlide(go,false,()=>{if(!v)return;markSeen(b.slug,rec);b.done=true;clearInterval(b.timer);sellSend(v)});
+  armSlide(q('.sl.undo'),true,()=>stopRemove('Stopped trying'));
+  b.timer=setInterval(()=>{if(!document.hidden)stopBook()},5000);
+  b.paint();stopBook();
+}
+document.addEventListener('click',e=>{  // a stop tag in the list opens its card (the name around it is a link)
+  const t=e.target.closest&&e.target.closest('.hv2 .stg[data-stop]');
+  if(!t||!tok()||!pos||!pos[t.dataset.stop])return;
+  e.preventDefault();stopOpen(heldSpec(t.dataset.stop,t.closest('a')?t.closest('a').href:null));
+});
 document.addEventListener('click',e=>{
   const a=e.target.closest&&e.target.closest('.rw[data-s] a.pick');
   if(!a||e.defaultPrevented||!tok()||e.metaKey||e.ctrlKey||e.shiftKey)return;  // no token: the numbers stay a link

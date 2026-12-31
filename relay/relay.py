@@ -26,6 +26,7 @@ from aiohttp import ClientSession, ClientTimeout, WSMsgType, WSServerHandshakeEr
 
 from signer import load_private_key, sign_headers
 import rowmath
+import stops
 try:                      # the relay's own screening (shadow stage); the relay runs without it if the import fails
     import rowlist
 except Exception as _e:   # noqa
@@ -190,6 +191,10 @@ class Config:
         self.compare_seconds = float(env.get("COMPARE_SECONDS", "60"))     # shadow: how often the scan's row list is fetched and compared
         self.screen_max = int(env.get("SCREEN_MAX", "900"))                # shadow: most extra markets subscribed (candidates not remembered as hopeless, plus siblings)
         self.screen_ttl = float(env.get("SCREEN_TTL_SECONDS", "1200"))     # shadow: how long a hard drop (done, never traded, one-sided) is remembered
+        # stops (log-only): saved on the service's volume when it has one (Railway names its mount path), else memory only
+        volume = env.get("RAILWAY_VOLUME_MOUNT_PATH", "").strip()
+        self.stops_file = env.get("STOPS_FILE", "").strip() or (os.path.join(volume, "stops.json") if volume else "")
+        self.stop_hold = float(env.get("STOP_HOLD_SECONDS", "20"))   # how long the bid must stay at or under a stop before it fires
         self.port = int(env.get("PORT", "8080"))
 
 
@@ -225,6 +230,7 @@ class State(Account):
         super().__init__()
         self.order_ids = set()       # ids of orders already sent since start: a repeat is refused
         self.ordering = False        # one order at a time
+        self.stops = None            # stops.Stops once the relay has a key to watch with
         self.ryan = Account("second account: ", "poller_ryan")
         self.seen_side = {}          # slug -> side last held, to name a sold sports position
         self.event_of = {}           # held market slug -> its event slug (from the position's metadata)
@@ -1924,6 +1930,9 @@ async def positions(request):
             "closed": closed_rows(state, acct)}
     if acct is state and cfg.max_trade and request.app.get("key") is not None:
         body["trade"] = {"max": cfg.max_trade}   # only the first account's full token may place orders; the page shows paper for everyone else
+    if acct is state and state.stops is not None:
+        body["stops"] = state.stops.public()     # the owner's full token only
+        body["stopInfo"] = {"test": True, "hold": state.stops.hold, "durable": state.stops.durable}
     return web.json_response(body, headers={"Cache-Control": "no-store"})
 
 
@@ -2039,6 +2048,124 @@ async def order(request, selling=False):
     return _order_reply("unknown", why="upstream %d" % status)
 
 
+# ---- stops on held positions: log-only (stops.py). RELAY_TOKEN only; none of this can place an order. ----
+
+def _stop_reply(result, status=200, **extra):
+    return web.json_response(dict(extra, result=result), status=status, headers={"Cache-Control": "no-store"})
+
+
+async def _stop_request(request):
+    """(Stops, body) for an owner's request, or a refusal."""
+    cfg, state = request.app["cfg"], request.app["state"]
+    if not _bearer_ok(request, cfg.token):
+        return None, web.json_response({"error": "unauthorized"}, status=401, headers={"Cache-Control": "no-store"})
+    if state.stops is None:
+        return None, _stop_reply("rejected", 503, why="the relay isn't watching")
+    try:
+        b = await request.json()
+        if not (isinstance(b["slug"], str) and ORDER_SLUG.match(b["slug"])):
+            raise ValueError
+    except Exception:
+        return None, _stop_reply("rejected", 400, why="bad request")
+    return state.stops, b
+
+
+async def stop_set(request):
+    st, b = await _stop_request(request)
+    if st is None:
+        return b
+    slug, side, price = b["slug"], b.get("side"), b.get("price")
+    if side not in ("YES", "NO") or type(price) not in (int, float) or not 0.01 <= price <= 0.98:
+        return _stop_reply("rejected", 400, why="bad request")
+    if slug not in st.items and len(st.items) >= stops.MAX_STOPS:
+        return _stop_reply("rejected", 409, why="too many stops")
+    held = await _stop_positions(request.app)
+    if held is None:
+        return _stop_reply("rejected", 503, why="couldn't confirm your position")
+    p = held.get(slug)
+    if not p or p["side"] != side or p["qty"] <= stops.KEEP:
+        return _stop_reply("rejected", 409, why="you don't hold more than 1 of that")
+    try:
+        md = await _stop_book(request.app, slug)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        md = None
+    if md is None:
+        return _stop_reply("rejected", 503, why="couldn't read the market's book")
+    levels = stops.best_first(md, side)
+    if not stops.is_open(md) or not levels:
+        return _stop_reply("rejected", 409, why="nobody is bidding right now")
+    if price >= levels[0][0] - 1e-9:
+        return _stop_reply("rejected", 409, why="the bid is already at or under that")
+    meta = _meta(request.app, slug)
+    st.set(slug, side, price, meta[1] if meta else ORDER_FEE_DEFAULT)
+    st.take(slug, md)
+    return _stop_reply("set", stop=st.public()[slug])
+
+
+async def stop_remove(request):
+    st, b = await _stop_request(request)
+    if st is None:
+        return b
+    st.remove(b["slug"])
+    return _stop_reply("removed")
+
+
+async def _stop_positions(app):
+    try:
+        return (await fetch_positions(app["cfg"], app["key"], app["session"]))[0]
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        log.warning("stops: positions read failed: %s", "status %s" % e.status if isinstance(e, UpstreamError) else type(e).__name__)
+        return None
+
+
+async def _stop_book(app, slug):
+    status, text = await fetch_book(app["cfg"], app["session"], slug)
+    if status != 200:
+        return None
+    j = json.loads(text)
+    md = j.get("marketData", j) if isinstance(j, dict) else None
+    return md if isinstance(md, dict) else None
+
+
+async def _stop_stream(app, slugs, on_book):
+    """A markets-stream connection for the watched markets only, apart from the page's: it stays up with no page open."""
+    cfg, key = app["cfg"], app["key"]
+    url = cfg.api_base.replace("https://", "wss://", 1).replace("http://", "ws://", 1) + "/v1/ws/markets"
+    try:
+        async with ClientSession(timeout=ClientTimeout(total=None, sock_connect=15)) as session, \
+                session.ws_connect(url, headers=sign_headers(cfg.key_id, key, "GET", "/v1/ws/markets"), heartbeat=20) as ws:
+            await ws.send_json({"subscribe": {"requestId": "stops-1", "subscriptionType": "SUBSCRIPTION_TYPE_MARKET_DATA", "marketSlugs": slugs}})
+            log.info("stops: stream connected, watching=%d", len(slugs))
+            async for msg in ws:
+                if msg.type != WSMsgType.TEXT:
+                    continue
+                try:
+                    md = json.loads(msg.data).get("marketData")
+                except (ValueError, AttributeError):
+                    continue
+                if isinstance(md, dict) and md.get("marketSlug") in slugs:
+                    on_book(md["marketSlug"], md)
+            log.warning("stops: stream closed (code %s)", ws.close_code)
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        log.warning("stops: stream failed: %s", type(e).__name__)
+
+
+def start_stops(app):
+    cfg, state = app["cfg"], app["state"]
+    st = state.stops = stops.Stops(cfg.stops_file or None, cfg.stop_hold)
+    st.wake = asyncio.Event()
+    st.load()
+    app["stops"] = asyncio.create_task(st.run(
+        lambda slug: _stop_book(app, slug), lambda: _stop_positions(app),
+        (lambda slugs, on_book: _stop_stream(app, slugs, on_book)) if cfg.ws_books else None))
+
+
 async def preflight(request):
     return web.Response(status=204)
 
@@ -2064,6 +2191,7 @@ async def on_startup(app):
         log.error("PM_SECRET could not be loaded: %s", e)
         return
     app["poller"] = asyncio.create_task(poll_loop(app))
+    start_stops(app)
     if cfg.screen_on:
         if rowlist is None:
             log.error("RELAY_SCREEN is on but rowlist could not be imported (%s); the relay screening is off", _ROWLIST_ERROR)
@@ -2098,7 +2226,7 @@ def start_second_account(app):
 
 async def on_cleanup(app):
     await stop_stream(app)
-    for name in ("poller", "poller_ryan", "booker", "wsprobe", "privprobe", "shadow", "heldtotals"):
+    for name in ("poller", "poller_ryan", "booker", "wsprobe", "privprobe", "shadow", "heldtotals", "stops"):
         task = app.get(name)
         if task:
             task.cancel()
@@ -2117,6 +2245,8 @@ def make_app(cfg=None):
     app.router.add_get("/positions", positions)
     app.router.add_post("/order", order)
     app.router.add_post("/sell", sell)
+    app.router.add_post("/stop", stop_set)
+    app.router.add_post("/stop/remove", stop_remove)
     app.router.add_get("/books", books)
     app.router.add_get("/rows", rows)
     app.router.add_get("/rowlist", rowlist_endpoint)

@@ -395,3 +395,63 @@ html.lt .bx.sell .would b{color:#431407}
 html.lt .bx.sell .done p{color:#9a5b36}
 html.lt .bx.sell .paper{border-color:#a16207;color:#a16207}
 html.lt .bx.sell .paper.ok{border-color:#4d7c0f;color:#3f6212}
+/* stops (red: a stop is set or being set) */
+.stg{display:inline-block;margin-left:4px;padding:0 5px;border-radius:5px;border:1px solid #f87171;background:#7f1d1d;color:#fff;font-size:9.5px;font-weight:800;letter-spacing:.04em;line-height:13px;white-space:nowrap;cursor:pointer}
+.stg.blind{border-color:#facc15;background:#3f3a12;color:#facc15}
+.stg.done{border-color:#64748b;background:#2f3a4d;color:#cbd5e1}
+.hd2>summary:has(.stpb){flex-wrap:wrap;height:auto;row-gap:0;padding-bottom:0}
+.hd2>summary:has(.stpb)>:not(.stpb):not(.old){line-height:34px;margin-top:0}
+.hd2 .stpb{flex:0 0 calc(100% + 20px);box-sizing:border-box;margin:0 -10px;padding:5px 10px;font-weight:700;color:#fff;background:#7f1d1d;border-top:1px solid #f87171}
+.hv2 .cl .stm{display:block;font-size:9px;font-weight:800;color:#f87171}
+.bx .sx.stp{border-color:#f87171;background:#7f1d1d}
+.bx .pos .acts{display:flex;justify-content:flex-end;gap:10px;margin:4px 0 2px}
+.bx.stop{background:#2a0d10;border:2px solid #f87171}
+.bx.stop .hdr{margin:-14px -16px 0;padding:13px 16px 11px;background:#7f1d1d;border-radius:16px 16px 0 0;align-items:center}
+.bx.stop .sv{display:block;width:max-content;margin-bottom:6px;background:#fff;color:#7f1d1d;font-size:11px;font-weight:800;letter-spacing:.08em;border-radius:5px;padding:0 7px;text-transform:uppercase}
+.bx.stop .x{color:#fff}
+.bx.stop .sub{margin-top:10px}
+.bx.stop .sub .lead{color:#facc15;font-weight:700}
+.bx.stop .lk,.bx.stop .set,.bx.stop .say,.bx.stop .now,.bx.stop .colh,.bx.stop .det,.bx.stop .done p,.bx.stop .would{color:#f3b8b8}
+.bx.stop .set{font-size:12px;margin-bottom:8px;text-align:center}
+.bx.stop .say{font-size:13px;text-align:center}
+.bx.stop .big{font-size:46px;font-weight:800;line-height:54px;text-align:center;color:#fff}
+.bx.stop .now{font-size:12px;text-align:center}
+.bx.stop .rng{margin:10px 0 14px}
+.bx.stop .trk i{background:#f87171}
+.bx.stop .thumb{background:#fecaca}
+.bx.stop .colh,.bx.stop .tr{display:grid;grid-template-columns:1fr 72px 76px;column-gap:8px;padding:0 4px}
+.bx.stop .tr{line-height:26px;font-size:13.5px;border-top:1px solid #f871712e}
+.bx.stop .tr span+span{text-align:right;white-space:nowrap}
+.bx.stop .tr.at{font-weight:700;color:#fff}
+.bx.stop .tr .w{color:#bef264}.bx.stop .tr .l{color:#fca5a5}
+.bx.stop .det{margin-top:8px}
+.bx.stop .sl{background:#180607;border-color:#f8717166;color:#b98080}
+.bx.stop .sl i{background:#4c1d1d;color:#b98080}
+.bx.stop .sl.on{color:#fecaca;border-color:#f87171}.bx.stop .sl.on i{background:#f87171;color:#2a0d10}
+.bx.stop .sl.undo{margin-top:10px;height:46px;color:#f3b8b8;border-style:dashed}
+.bx.stop .sl.undo i{left:auto;right:4px;width:36px;height:36px;border-radius:18px;background:#7f1d1d;color:#fff}
+.bx.stop .would{border-color:#f8717155;margin-top:10px}.bx.stop .would b{color:#fff}
+.bx.stop .btn{background:#4c1d1d}
+.bx.stop .new{display:block;width:100%;border:0;background:none;color:#fecaca;text-decoration:underline;font-size:13px;padding:12px 0 2px}
+.bx.stop .done .sl.go{margin-top:4px}
+html.lt .stg{background:#b91c1c;border-color:#b91c1c}
+html.lt .stg.blind{background:#fde68a;border-color:#a16207;color:#713f12}
+html.lt .stg.done{background:#e2e8f1;border-color:#cbd5e1;color:#475569}
+html.lt .hd2 .stpb{background:#fee2e2;border-color:#b91c1c;color:#7f1d1d}
+html.lt .hv2 .cl .stm{color:#b91c1c}
+html.lt .bx.stop{background:#fef2f2;border-color:#dc2626;color:#450a0a}
+html.lt .bx.stop .hdr{background:#b91c1c;color:#fff}
+html.lt .bx.stop .hdr .tg.no{background:#fee2e2}
+html.lt .bx.stop .hdr .out{color:#fecaca}
+html.lt .bx.stop .sub .lead{color:#92400e}
+html.lt .bx.stop .lk,html.lt .bx.stop .set,html.lt .bx.stop .say,html.lt .bx.stop .now,html.lt .bx.stop .colh,html.lt .bx.stop .det,html.lt .bx.stop .done p,html.lt .bx.stop .would{color:#8a4b4b}
+html.lt .bx.stop .big,html.lt .bx.stop .tr.at,html.lt .bx.stop .would b{color:#450a0a}
+html.lt .bx.stop .trk{background:#fecaca}html.lt .bx.stop .trk i{background:#dc2626}
+html.lt .bx.stop .thumb{background:#b91c1c}
+html.lt .bx.stop .tr .w{color:#3f6212}html.lt .bx.stop .tr .l{color:#b91c1c}
+html.lt .bx.stop .sl{background:#fff;border-color:#fca5a5;color:#a16262}
+html.lt .bx.stop .sl i{background:#fecaca;color:#7f1d1d}
+html.lt .bx.stop .sl.on{color:#7f1d1d;border-color:#dc2626}html.lt .bx.stop .sl.on i{background:#dc2626;color:#fff}
+html.lt .bx.stop .sl.undo i{background:#b91c1c;color:#fff}
+html.lt .bx.stop .btn{background:#fecaca;color:#450a0a}
+html.lt .bx.stop .new{color:#7f1d1d}
