@@ -292,18 +292,24 @@ function tidy(){
 }
 // ---- held positions (private): fetched from the token-protected relay with a bearer token kept only in this phone's localStorage ----
 const RELAY='__RELAY__',TK='pw_tok',HO='pw_held_open';
-let pos=null,bal=null,hstate='off',trade=null,shut=[],shutOpen=false;  // shut: positions closed in the last 8 hours; its section starts folded on every opening  // trade: {max} when the relay will place real orders for this token (the owner's only)  // pos: slug -> {side, qty, cost, name}; null = hide every marker (no token, relay stale, or failing)
+let pos=null,bal=null,hstate='off',trade=null,shut=[],shutOpen=false;  // shut: positions closed in the last 8 hours; its section starts folded on every opening  // trade: {max} when the relay will place real orders for this token (the owner's only)  // pos: slug -> {side, qty, cost, name}; null = none to show (no token, token refused, or no answer yet); a failed request keeps the last ones
+// a failed request keeps the last positions (and cash, closed, trade): okAt = when the last good answer arrived, posAsOf = the time its figures are from, posFail = the latest request failed
+let okAt=0,posAsOf=0,posFail=false;
+const STALE_NOTE=30000;  // how long without a good answer before the bar says so
+const forget=()=>{shut=[];pos=null;bal=null;trade=null;posFail=false;okAt=0};
 const tok=()=>{try{return localStorage.getItem(TK)||''}catch(e){return ''}};
 async function pull(){
-  const t=tok();if(!t||rrScope==='public'){shut=[];pos=null;bal=null;trade=null;hstate='off';return}  // a public token (a view for someone else) has no positions to show
+  const t=tok();if(!t||rrScope==='public'){forget();hstate='off';return}  // a public token (a view for someone else) has no positions to show
   const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),8000);
   try{
     const r=await fetch(RELAY+'/positions',{headers:{Authorization:'Bearer '+t},cache:'no-store',signal:ctl.signal});
+    if(t!==tok())return;  // the token was changed while this was on its way
+    if(r.status===401||r.status===403){forget();hstate='denied';return}  // only a refused token takes the positions away
     if(!r.ok)throw 0;
     const j=await r.json();
     if(!j||!j.positions||typeof j.positions!=='object'||Date.now()/1000-j.asOf>600)throw 0;
-    shut=Array.isArray(j.closed)?j.closed:[];pos=j.positions;bal=j.balance&&typeof j.balance==='object'?j.balance:null;hstate='ok';trade=j.trade&&+j.trade.max>0?{max:+j.trade.max}:null;  // bal: cash fields from the account balance (dollars)
-  }catch(e){shut=[];pos=null;bal=null;trade=null;hstate='bad'}finally{clearTimeout(to)}
+    shut=Array.isArray(j.closed)?j.closed:[];pos=j.positions;bal=j.balance&&typeof j.balance==='object'?j.balance:null;hstate='ok';trade=j.trade&&+j.trade.max>0?{max:+j.trade.max}:null;okAt=Date.now();posAsOf=+j.asOf;posFail=false;  // bal: cash fields from the account balance (dollars)
+  }catch(e){if(t!==tok())return;posFail=true;if(!pos)hstate='bad'}finally{clearTimeout(to)}
 }
 const el=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e};
 const money=n=>'$'+Math.round(n).toLocaleString('en-US'),kfmt=n=>n>=1000?'$'+(n/1000).toFixed(1)+'K':money(n);
@@ -394,16 +400,18 @@ function shutEl(){
   }
   return box;
 }
+const oldNote=()=>posFail&&!!pos&&Date.now()-okAt>STALE_NOTE;
+const asOfText=()=>{const d=new Date(posAsOf*1000);return (d.toDateString()===new Date().toDateString()?'':d.toLocaleDateString('en-US',{month:'short',day:'numeric'})+', ')+d.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})};
 let heldSig='',shading=false;  // shading: the held panel is opening or closing
 // after a refresh: redraw the held list only when a number changed, or the time-left labels may have (every 15 s); a redraw of the rows calls heldRender itself
-function heldUpdate(){seedOdds();const s=JSON.stringify([hstate,bal,pos,shut,odds,pos&&Object.keys(pos).map(heldM),Math.floor(Date.now()/15000)]);if(s!==heldSig){heldSig=s;heldRender()}}
+function heldUpdate(){seedOdds();const s=JSON.stringify([hstate,oldNote(),bal,pos,shut,odds,pos&&Object.keys(pos).map(heldM),Math.floor(Date.now()/15000)]);if(s!==heldSig){heldSig=s;heldRender()}}
 function heldRender(){
   if(shading)return;
   seedOdds();
   document.querySelectorAll('.mine').forEach(x=>x.remove());document.querySelectorAll('.rw.own').forEach(x=>x.classList.remove('own'));
   const box=$('held');if(!box)return;
   const L=pos?Object.entries(pos).map(([slug,p])=>({slug,side:p.side,title:p.title||slug,outcome:p.outcome||'',cost:+p.cost,win:(+p.qty)-(+p.cost),qty:+p.qty,event:typeof p.event==='string'?p.event:'',odds:odds[slug]==null?null:Math.round(odds[slug]*100),val:Number.isFinite(+p.value)&&p.value!==null?+p.value:(odds[slug]==null?null:(+p.qty)*odds[slug])})).filter(p=>(p.side==='YES'||p.side==='NO')&&p.win>0.005):[];  // win = profit if it settles our way: contracts x $1 minus what we paid
-  if(!L.length&&!shut.length){box.replaceChildren();if(hstate==='bad')box.append(el('div','hoff','positions unavailable \u00b7 check the token in the menu'));return}
+  if(!L.length&&!shut.length){box.replaceChildren();if(hstate==='denied')box.append(el('div','hoff','positions unavailable \u00b7 check the token in the menu'));else if(hstate==='bad')box.append(el('div','hoff','positions unavailable \u00b7 reconnecting'));return}
   const wt=L.reduce((a,p)=>a+p.win,0),ct=L.reduce((a,p)=>a+p.cost,0);L.forEach(p=>p.pct=p.win/wt*100);
   const pc=p=>p.pct<1?'<1%':Math.round(p.pct)+'%',risk=p=>p.odds!==null&&p.odds<RISKPX*100;  // at risk: the side we hold has slipped below 70% (Rob's call; the scan's own window is still 75%)
   const rows={};document.querySelectorAll('.rw[data-s]').forEach(r=>rows[r.dataset.s]=r);
@@ -445,6 +453,7 @@ function heldRender(){
     const hr=ga('hr'+(risk(p)?' risk':''),mkt(p),nameEl(p),od,iv(p.cost,p.val),wn(money(p.win),pc(p)));hr.dataset.p=p.slug;list.append(hr);
   }
   if(L.length)list.append(ga('ht','https://polymarket.us/portfolio',el('span','nm','Total \u00b7 '+L.length+' position'+(L.length===1?'':'s')),el('span','od',wodds===null?'\u2013':String(wodds)),iv(ct,L.every(p=>p.val!==null)?L.reduce((a,p)=>a+p.val,0):null),wn(money(wt),'100%')));
+  if(oldNote())sum.append(el('span','old','Reconnecting \u00b7 positions as of '+asOfText()));  // inside the bar, so it shows with the list closed too
   det.replaceChildren(sum);  // the list follows the bar instead of sitting inside it: the bar stays pinned, the list scrolls
   const old=det.nextElementSibling;old?old.replaceWith(list):det.after(list);
 }
@@ -467,7 +476,7 @@ function menuOpen(){
   const q=s=>w.querySelector(s),input=q('input');
   const paint=()=>{for(const b of q('.seg').children)b.classList.toggle('on',b.dataset.t===themeNow());
     q('.st').textContent=tok()?'Linked on this phone. Clear the field and save to unlink.':'Not linked. Paste a token and save.'};
-  const save=()=>{const v=input.value.trim();try{v?localStorage.setItem(TK,v):localStorage.removeItem(TK);localStorage.removeItem(SK)}catch(e){}input.blur();paint();refreshHeld()};
+  const save=()=>{const v=input.value.trim();try{v?localStorage.setItem(TK,v):localStorage.removeItem(TK);localStorage.removeItem(SK)}catch(e){}input.blur();forget();hstate='off';paint();refreshHeld()};
   input.value=tok()||'';
   input.addEventListener('keydown',e=>{if(e.key==='Enter')save()});
   w.addEventListener('click',e=>{
