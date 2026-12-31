@@ -117,10 +117,11 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .hm{font-size:10.5px;line-height:14px;font-weight:500;color:#8fb09c;margin-top:1px}
 .hv2 .dv{display:flex;justify-content:space-between;height:17px;box-sizing:content-box;padding:0 10px;background:#243513;border-bottom:1px solid #37501f;font-size:10px;font-weight:700;letter-spacing:.04em;line-height:17px;color:#7b984f;white-space:nowrap}
 .hv2 .od{display:flex;flex-direction:column;align-items:flex-end;font-size:12px;font-weight:700;color:#f2faf5}
-.hv2 .od.lo{color:#f59e0b}
+.hv2 .od.lo{color:#fcd34d;align-self:center;align-items:center;margin:0 -4px;padding:3px 0;border:1.5px solid #f59e0b;border-radius:6px;background:#4a3005}  /* at risk: a box around the odds and the change */
 .hv2 .dl{font-style:normal;font-size:10px;font-weight:700;line-height:11px;color:#8fb09c}
 .hv2 .dl.dn{color:#f59e0b}
 .hv2 .dl.up{color:#4ade80}
+.hv2 .od.lo .dl.dn{color:#fcd34d}
 .hv2 .iv{text-align:right;font-size:12px;font-weight:600;color:#c8dccf;display:flex;flex-direction:column;align-items:flex-end;line-height:1.15}
 .hv2 .iv small{font-size:10.5px;font-weight:600;color:#8fb09c}.hv2 .iv small.up{color:#22c55e}.hv2 .iv small.dn{color:#f59e0b}
 .hv2 .wn{display:flex;flex-direction:column;align-items:flex-end;font-size:12px;font-weight:700;color:#d9f99d}
@@ -291,10 +292,11 @@ html.lt .hv2 .hr.risk{box-shadow:inset 3px 0 0 #ea580c}
 html.lt .hm{color:#5d7a4c}
 html.lt .hv2 .dv{background:#d3e7ba;border-bottom-color:#c0da9f;color:#56752f}
 html.lt .hv2 .dv b{color:#14240f}
-html.lt .hv2 .od.lo{color:#c2410c}
 html.lt .hv2 .dl{color:#5d7a4c}
 html.lt .hv2 .dl.dn{color:#c2410c}
 html.lt .hv2 .dl.up{color:#15803d}
+html.lt .hv2 .od.lo,html.lt .hv2 .od.lo .dl.dn{color:#9a3412}
+html.lt .hv2 .od.lo{border-color:#ea580c;background:#ffe4c4}
 html.lt .hv2 .iv{color:#2f4a24}
 html.lt .hv2 .iv small{color:#5d7a4c}
 html.lt .hv2 .iv small.up{color:#15803d}
