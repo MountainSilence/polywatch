@@ -403,7 +403,7 @@ function heldRender(){
   document.querySelectorAll('.mine').forEach(x=>x.remove());document.querySelectorAll('.rw.own').forEach(x=>x.classList.remove('own'));
   const box=$('held');if(!box)return;
   const L=pos?Object.entries(pos).map(([slug,p])=>({slug,side:p.side,title:p.title||slug,outcome:p.outcome||'',cost:+p.cost,win:(+p.qty)-(+p.cost),qty:+p.qty,event:typeof p.event==='string'?p.event:'',odds:odds[slug]==null?null:Math.round(odds[slug]*100),val:Number.isFinite(+p.value)&&p.value!==null?+p.value:(odds[slug]==null?null:(+p.qty)*odds[slug])})).filter(p=>(p.side==='YES'||p.side==='NO')&&p.win>0.005):[];  // win = profit if it settles our way: contracts x $1 minus what we paid
-  if(!L.length&&!shut.length){box.replaceChildren();if(hstate==='bad')box.append(el('div','hoff','positions unavailable \u00b7 tap the title to relink'));return}
+  if(!L.length&&!shut.length){box.replaceChildren();if(hstate==='bad')box.append(el('div','hoff','positions unavailable \u00b7 check the token in the menu'));return}
   const wt=L.reduce((a,p)=>a+p.win,0),ct=L.reduce((a,p)=>a+p.cost,0);L.forEach(p=>p.pct=p.win/wt*100);
   const pc=p=>p.pct<1?'<1%':Math.round(p.pct)+'%',risk=p=>p.odds!==null&&p.odds<RISKPX*100;  // at risk: the side we hold has slipped below 70% (Rob's call; the scan's own window is still 75%)
   const rows={};document.querySelectorAll('.rw[data-s]').forEach(r=>rows[r.dataset.s]=r);
@@ -449,10 +449,39 @@ function heldRender(){
   const old=det.nextElementSibling;old?old.replaceWith(list):det.after(list);
 }
 const refreshHeld=async p=>{await (p||pull());if(p&&rrScope==='public')await pull();heldUpdate();if(pos){await pullOdds();heldUpdate()}};
-// tap the title to paste or clear the relay token (typed on the phone only; blank clears it)
-const h1=document.querySelector('h1');
-if(h1)h1.addEventListener('click',()=>{const v=prompt('Relay token (leave blank to unlink)','');if(v===null)return;
-  try{v.trim()?localStorage.setItem(TK,v.trim()):localStorage.removeItem(TK);localStorage.removeItem(SK)}catch(e){}refreshHeld()});
+// the menu (three lines, top right): appearance and the relay token (typed on the phone only; blank clears it), in a card like the buy box
+let mn=null;  // the open menu; null when closed
+const themeNow=()=>{let t=window.pwTheme;if(!t)try{t=localStorage.getItem('pw_theme')}catch(e){}return t==='light'||t==='dark'?t:'auto'};
+function menuClose(){
+  if(!mn)return;mn.remove();mn=null;
+  if(window.visualViewport){visualViewport.removeEventListener('resize',menuLift);visualViewport.removeEventListener('scroll',menuLift)}
+}
+function menuLift(){  // keep the card above the on-screen keyboard
+  if(!mn||!window.visualViewport)return;const k=innerHeight-visualViewport.height-visualViewport.offsetTop;
+  const s=mn.querySelector('.bx').style,up=k>80;s.bottom=up?(k+10)+'px':'';s.maxHeight=up?(visualViewport.height-20)+'px':'';
+}
+function menuOpen(){
+  menuClose();
+  const w=el('div');w.id='menu';
+  w.innerHTML=`<div class='bx-bg'></div><div class='bx mn' role='dialog' aria-label='Menu'><div class='hdr'><div class='t'>Menu</div><button type='button' class='x' aria-label='Close'>\u2715</button></div><h5>Appearance</h5><div class='seg'><button type='button' data-t='light'>Light</button><button type='button' data-t='dark'>Dark</button><button type='button' data-t='auto'>Automatic</button></div><h5>Token</h5><div class='tk'><input type='text' autocomplete='off' autocapitalize='off' autocorrect='off' spellcheck='false' enterkeyhint='done' aria-label='Token' placeholder='Paste token'><button type='button' class='save'>Save</button></div><div class='st'></div></div>`;
+  const q=s=>w.querySelector(s),input=q('input');
+  const paint=()=>{for(const b of q('.seg').children)b.classList.toggle('on',b.dataset.t===themeNow());
+    q('.st').textContent=tok()?'Linked on this phone. Clear the field and save to unlink.':'Not linked. Paste a token and save.'};
+  const save=()=>{const v=input.value.trim();try{v?localStorage.setItem(TK,v):localStorage.removeItem(TK);localStorage.removeItem(SK)}catch(e){}input.blur();paint();refreshHeld()};
+  input.value=tok()||'';
+  input.addEventListener('keydown',e=>{if(e.key==='Enter')save()});
+  w.addEventListener('click',e=>{
+    const hit=s=>e.target.closest(s);
+    if(hit('.x')||hit('.bx-bg'))return menuClose();
+    if(hit('.save'))return save();
+    const t=hit('.seg button');
+    if(t){const v=t.dataset.t;window.pwTheme=v;try{v==='auto'?localStorage.removeItem('pw_theme'):localStorage.setItem('pw_theme',v)}catch(x){}window.pwApply();paint()}
+  });
+  w.addEventListener('touchmove',e=>{const s=q('.bx');if(e.cancelable&&!(s.contains(e.target)&&s.scrollHeight>s.clientHeight))e.preventDefault()},{passive:false});
+  mn=w;paint();document.body.append(w);
+  if(window.visualViewport){visualViewport.addEventListener('resize',menuLift);visualViewport.addEventListener('scroll',menuLift)}
+}
+$('mbtn').addEventListener('click',menuOpen);
 let last=0,busy=false,fails=0,total=0;
 let nrel=0,ndir=0;  // this cycle: rows served from the relay's books vs rows the relay did not serve (fetched directly, or kept as they were until their next direct fetch is due)
 async function one(row){
@@ -594,7 +623,7 @@ if(navigator.standalone===true){
     for(let i=0;busy&&i<100;i++)await wait(100);
     await cycle();
   };
-  document.addEventListener('touchstart',e=>{on=false;from=!running&&!bk&&e.touches.length===1&&scrollY<=0?[e.touches[0].clientX,e.touches[0].clientY]:null},{passive:true});
+  document.addEventListener('touchstart',e=>{on=false;from=!running&&!bk&&!mn&&e.touches.length===1&&scrollY<=0?[e.touches[0].clientX,e.touches[0].clientY]:null},{passive:true});
   document.addEventListener('touchmove',e=>{
     if(!from)return;
     if(e.touches.length>1){from=null;if(on)close();on=false;return}

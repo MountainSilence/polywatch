@@ -10,7 +10,8 @@ PAGE = os.path.join(OUT, "watchlist.html"); ROWS = os.path.join(OUT, "rows.json"
 SITE = "https://mountainsilence.github.io/polywatch/"
 
 
-def route_site(pg, rows_status=200, rows_body=None, intro=False):
+def route_site(pg, rows_status=200, rows_body=None, intro=False, scheme="dark"):
+    if scheme: pg.emulate_media(color_scheme=scheme)  # the page follows the phone by default, and a headless browser says light
     if not intro: pg.add_init_script("try{sessionStorage.setItem('pw_still','1')}catch(e){}")
     page = open(PAGE, encoding="utf-8").read(); rows = rows_body if rows_body is not None else open(ROWS, encoding="utf-8").read()
     def h(r):

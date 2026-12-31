@@ -10,6 +10,9 @@ RELAY_URL = os.environ.get("RELAY_URL", "https://polywatch-relay-production.up.r
 WINS = (50, 100, 200)  # every row shows the stake needed to win each of these (as far as its book goes)
 VIEWS = (("main", "Main", ""), ("sports", "Sports", "sports"), ("short", "Short-cycle", "short"))  # key, name, candidate class
 
+# light or dark, decided before first paint: the saved choice (pw_theme), else the phone's own setting (Automatic)
+THEME = "<script>(()=>{const m=matchMedia('(prefers-color-scheme: light)'),apply=()=>{let t=null;try{t=localStorage.getItem('pw_theme')}catch(e){}t=window.pwTheme||t;document.documentElement.classList.toggle('lt',t==='light'||(t!=='dark'&&m.matches))};apply();m.addEventListener('change',apply);window.pwApply=apply})();</script>"
+
 def read(name):
     with open(os.path.join(HERE, name), encoding="utf-8") as f: return f.read()
 
@@ -24,8 +27,8 @@ def html(on_github):
     # go() is the full reload, used only for a new page version; the timestamp in the URL dodges the cached copy
     reload_js = ("<script>const go=()=>{try{sessionStorage.setItem('pw_still','1')}catch(e){}const q=new URLSearchParams(location.search);q.set('t',Date.now());location.replace(location.pathname+'?'+q)};</script>"
                  if on_github else "")
-    page = (f"<!doctype html><html class='jsrc'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><link rel='apple-touch-icon' href='apple-touch-icon.png'><link rel='icon' type='image/png' sizes='32x32' href='favicon-32.png'><meta name='apple-mobile-web-app-title' content='Polywatch'><title>Polywatch</title><style>{css}</style>{BOOT}</head><body><div class='wrap'>"
-            f"<header><h1><svg viewBox='0 0 32 32' aria-hidden='true'><rect width='32' height='32' fill='#0f1626'/><g transform='translate(16 16) scale(1.18) translate(-16 -16)'><circle cx='16' cy='16' r='10.2' fill='none' stroke='#2a3a55' stroke-width='3.2'/><circle cx='16' cy='16' r='10.2' fill='none' stroke='#bef264' stroke-width='3.2' stroke-linecap='round' stroke-dasharray='57.7 64.1' transform='rotate(-90 16 16)'/><path d='M18.8 12.9L13.2 19.1' stroke='#fff' stroke-width='1.4'/><circle cx='13.9' cy='13.9' r='1.1' fill='none' stroke='#fff' stroke-width='1.1'/><circle cx='18.1' cy='18.1' r='1.1' fill='none' stroke='#fff' stroke-width='1.1'/></g></svg>Polywatch</h1><span id='live' class='livestamp'></span></header><div id='below'><div id='held'></div>"
+    page = (f"<!doctype html><html class='jsrc'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><link rel='apple-touch-icon' href='apple-touch-icon.png'><link rel='icon' type='image/png' sizes='32x32' href='favicon-32.png'><meta name='apple-mobile-web-app-title' content='Polywatch'><title>Polywatch</title><style>{css}</style>{THEME}{BOOT}</head><body><div class='wrap'>"
+            f"<header><h1><svg viewBox='0 0 32 32' aria-hidden='true'><rect width='32' height='32' fill='#0f1626'/><g transform='translate(16 16) scale(1.18) translate(-16 -16)'><circle class='trk' cx='16' cy='16' r='10.2' fill='none' stroke='#2a3a55' stroke-width='3.2'/><circle class='arc' cx='16' cy='16' r='10.2' fill='none' stroke='#bef264' stroke-width='3.2' stroke-linecap='round' stroke-dasharray='57.7 64.1' transform='rotate(-90 16 16)'/><path class='pct' d='M18.8 12.9L13.2 19.1' stroke='#fff' stroke-width='1.4'/><circle class='pct' cx='13.9' cy='13.9' r='1.1' fill='none' stroke='#fff' stroke-width='1.1'/><circle class='pct' cx='18.1' cy='18.1' r='1.1' fill='none' stroke='#fff' stroke-width='1.1'/></g></svg>Polywatch</h1><span id='live' class='livestamp'></span><button type='button' id='mbtn' aria-label='Menu'><i></i><i></i><i></i></button></header><div id='below'><div id='held'></div>"
             # the filter line (with the view chip) sits under the positions bar (and its list); one view shows at a time, each its own container so day bars, sub-bars and drawers never mix
             "<div id='fbar'></div>"
             f"{''.join(f'<div class=vw data-v={k}' + ('' if k == 'main' else ' hidden') + '></div>' for k, _, _ in VIEWS)}"
