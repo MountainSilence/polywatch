@@ -229,7 +229,7 @@ html.lt .mn .st{color:#64748b}
 html.lt .mn .seg button,html.lt .mn .tk input{background:#f6f8fb;border-color:#d5dde9}
 html.lt .mn .seg button.on{border-color:#4d7c0f;background:#eef8df;color:#3f6212}
 html.lt .mn .tk button{background:#e2e8f1}
-/* light mode (html.lt, set before first paint by the script in page.py); the sell dialog stays burnt orange in both */
+/* light mode (html.lt, set before first paint by the script in page.py); the sell dialog is burnt orange all over in dark, cream with an orange header here */
 html.lt body,html.lt header{background:#f3f5f9;color:#0f172a}
 html.lt .rw{background:#fff;border-bottom-color:#dde3ec}
 html.lt .out{color:#475569}
@@ -353,4 +353,29 @@ html.lt .bx:not(.sell) .would b{color:#0f172a}
 html.lt .bx:not(.sell) .done p{color:#475569}
 html.lt .bx:not(.sell) .paper{border-color:#a16207;color:#a16207}
 html.lt .bx:not(.sell) .paper.ok{border-color:#4d7c0f;color:#3f6212}
-html.lt .bx.sell .out{color:#b8c4d6}
+html.lt .bx.sell{background:#fff7ed;border-color:#ea580c;color:#431407}
+html.lt .bx.sell .hdr{background:#c2410c;color:#fff}
+html.lt .bx.sell .hdr .tg.no{background:#fee2e2}
+html.lt .bx.sell .out{color:#ffe4d1}
+html.lt .bx.sell .sv{color:#c2410c}
+html.lt .bx.sell .colh,html.lt .bx.sell .det,html.lt .bx.sell .opt small,html.lt .bx.sell .sub,html.lt .bx.sell .lk,html.lt .bx.sell .back,html.lt .bx.sell .cust:not(.open) .r{color:#9a5b36}
+html.lt .bx.sell .sub b,html.lt .bx.sell .det b{color:#431407}
+html.lt .bx.sell .sub em{color:#a16207}html.lt .bx.sell .sub em.real{color:#3f6212}
+html.lt .bx.sell .warn{color:#713f12;background:#fde68a;border-radius:3px;padding:0 3px}
+html.lt .bx.sell .opt,html.lt .bx.sell .pos,html.lt .bx.sell .sl{background:#fff;border-color:#fdba74;color:#431407}
+html.lt .bx.sell .opt.on{border-color:#ea580c;background:#ffedd5;box-shadow:0 0 0 1px #ea580c inset}
+html.lt .bx.sell .opt .r{color:#431407}html.lt .bx.sell .opt .r.off{color:#b91c1c}
+html.lt .bx.sell .cust input{background:#fff;border-color:#ea580c;color:#431407}
+html.lt .bx.sell .pos .g3,html.lt .bx.sell .pos .k,html.lt .bx.sell .pos .ph,html.lt .bx.sell .pos .r{color:#9a5b36}
+html.lt .bx.sell .pos .new,html.lt .bx.sell .pos .new span,html.lt .bx.sell .pos .new .k{color:#431407;border-top-color:#fdba74}
+html.lt .bx.sell .sl{background:#ffedd5;color:#9a5b36}
+html.lt .bx.sell .sl i{background:#fed7aa;color:#9a3412}
+html.lt .bx.sell .sl.on{color:#9a3412;border-color:#ea580c}html.lt .bx.sell .sl.on i{background:#ea580c;color:#fff}
+html.lt .bx.sell .btn{background:#ffedd5}
+html.lt .bx.sell .pos .g3 .w{color:#9a3412}
+html.lt .bx.sell .max{background:#fff;border-color:#ea580c;color:#431407}
+html.lt .bx.sell .would{color:#9a5b36;border-color:#fdba74}
+html.lt .bx.sell .would b{color:#431407}
+html.lt .bx.sell .done p{color:#9a5b36}
+html.lt .bx.sell .paper{border-color:#a16207;color:#a16207}
+html.lt .bx.sell .paper.ok{border-color:#4d7c0f;color:#3f6212}
