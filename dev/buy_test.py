@@ -1,4 +1,4 @@
-"""The buy box: opens from a row's numbers when a token is saved, picks and custom amounts, the slider, the paper result (nothing sent), and the live path when the relay allows trading.
+"""The buy box: opens from a row's numbers when a token is saved, picks and the amount slider, slide to buy, the paper result (nothing sent), and the live path when the relay allows trading.
 python3 dev/mock_scan.py first (TZ=America/Los_Angeles). Usage: python3 dev/buy_test.py"""
 import copy, json, os, sys
 from playwright.sync_api import sync_playwright
@@ -47,13 +47,17 @@ with sync_playwright() as p:
     check("shows the limit price and cash", "no worse than" in T("#buy .det") and "cash $3,100" in T("#buy .det"), T("#buy .det"))
     pg.screenshot(path=os.path.join(OUT, "buy-picked.png"))
     pg.click("#buy .sl"); slide(0.5); check("a tap or half a slide does not execute", pg.locator("#buy .done").count() == 0)
-    pg.click("#buy .cust"); check("custom: focused, slider dead while empty", pg.evaluate("document.activeElement.tagName") == "INPUT" and "on" not in pg.get_attribute("#buy .sl", "class"))
-    pg.keyboard.type("600")
-    w = T("#buy .cust .g"); check("custom is the money paid and shows what it wins", T("#buy .sl span") == "Slide to buy NO · $600" and w.startswith("+$") and 55 < float(w[2:]) < 80, (w, T("#buy .sl span")))
-    pg.screenshot(path=os.path.join(OUT, "buy-custom.png"))
-    slide(0.4); check("touching the slider keeps the keyboard's field focused", pg.evaluate("document.activeElement.tagName") == "INPUT")
-    pg.keyboard.type("00"); check("more than the book holds: dead, says the most", "at most" in T("#buy .det") and "on" not in pg.get_attribute("#buy .sl", "class"), T("#buy .det"))
-    pg.click("#buy .max"); check("'Use it' takes the whole book", "on" in pg.get_attribute("#buy .sl", "class"))
+    def drag(frac):
+        r = pg.locator("#buy .trk").bounding_box(); y = r["y"] + r["height"] / 2
+        pg.mouse.move(r["x"] + r["width"] * 0.3, y); pg.mouse.down(); pg.mouse.move(r["x"] + r["width"] * frac, y, steps=8); pg.mouse.up(); pg.wait_for_timeout(200)
+    num = lambda t: float(t.strip("+$").replace(",", ""))
+    check("no typed amount on the buy box", pg.locator("#buy input").count() == 0)
+    drag(-0.1); w = T("#buy .cur .g"); check("far left wins $5 and arms the slider", w == "+$5" and T("#buy .sl span") == f"Slide to buy NO · {T('#buy .cur .w >> nth=0')}", (w, T("#buy .sl span")))
+    check("only the slider's row is lit", pg.locator("#buy .opts .opt.on").count() == 0 and "on" in pg.get_attribute("#buy .cur", "class"))
+    drag(0.5); mid = num(T("#buy .cur .g")); check("the middle is in between", 5 < mid, mid)
+    pg.screenshot(path=os.path.join(OUT, "buy-slider.png"))
+    drag(1.1); most = num(T("#buy .cur .g")); check("far right takes all the book offers, still armed", most > mid and "on" in pg.get_attribute("#buy .sl", "class") and pg.locator("#buy .trk .cap").count() == 0, (mid, most))
+    pg.click("#buy .opts .opt >> nth=0"); check("a preset takes over from the slider", "empty" in pg.get_attribute("#buy .cur", "class") and pg.locator("#buy .opts .opt.on").count() == 1)
     pg.click("#buy .opts .opt >> nth=0"); n = len(sent); slide(1)
     check("a full slide shows the paper result", "PAPER TRADE" in T("#buy .done") and "No trade was made" in T("#buy .done"), "")
     pg.screenshot(path=os.path.join(OUT, "buy-paper.png"))
@@ -72,7 +76,10 @@ with sync_playwright() as p:
     pg.click(".rw[data-s=m1] a.pick"); pg.wait_for_selector("#buy .opts .opt"); r = pg.locator("#buy .opts .opt .r").first
     check("a return short of the odds is yellow, with the shortfall", "off" in r.get_attribute("class") and "\u2212" in r.inner_text(), (r.get_attribute("class"), r.inner_text()))
     pg.screenshot(path=os.path.join(OUT, "buy-off.png")); pg.click("#buy .x"); openbox()
-    check("a fair return is not flagged", "off" not in pg.locator("#buy .opts .opt .r").first.get_attribute("class")); pg.click("#buy .x")
+    # yellow whenever the whole-number return is under what the odds would give, and only then
+    cells = pg.eval_on_selector_all("#buy .opts .opt .r", "e=>e.map(x=>[x.className,x.childNodes[0].textContent,x.innerText])"); odds = int(T("#buy .odds"))
+    want = [round((100 - odds) / odds * 100) - int(c[1].rstrip("%")) for c in cells]
+    check("the flag follows the odds' return exactly", all(("off" in c[0]) == (d > 0) and (d <= 0 or f"\u2212{d})" in c[2]) for c, d in zip(cells, want)), (odds, cells)); pg.click("#buy .x")
     check("no position: no position block", pg.evaluate("!document.querySelector('#buy')")); openbox(); check("nothing held: block hidden", not pg.locator("#buy .pos").is_visible()); pg.click("#buy .x")
     held["p"] = {"m2": {"side": "NO", "qty": 346, "cost": 310, "title": "t"}}; ready(); pg.wait_for_selector(".rw[data-s=m2].own")
     openbox(); t = T("#buy .pos"); check("held: now, and a dash for after", "$310" in t and "+$36" in t and "\u2013" in t, t)
@@ -88,8 +95,8 @@ with sync_playwright() as p:
     openbox(); check("live box says real money", T("#buy .mode") == "real money", T("#buy .sub"))
     third = pg.locator("#buy .opts .opt").nth(2)
     check("an amount over the limit is off", third.is_disabled() and "over $1,000 limit" in third.inner_text(), third.inner_text())
-    pg.click("#buy .cust"); pg.keyboard.type("1500"); check("custom over the limit: dead, says so", "limit is $1,000" in T("#buy .det") and "on" not in pg.get_attribute("#buy .sl", "class"), T("#buy .det"))
-    pg.click("#buy .max"); check("'Use it' takes the limit", pg.input_value("#buy input") == "1000" and "on" in pg.get_attribute("#buy .sl", "class"))
+    drag(1.1); check("the slider stops at the trade limit, the rest striped", T("#buy .cur .w >> nth=0") == "$1,000" and pg.locator("#buy .trk .cap").count() == 1 and "on" in pg.get_attribute("#buy .sl", "class"), T("#buy .cur"))
+    pg.screenshot(path=os.path.join(OUT, "buy-limit.png"))
     slide(1); pg.wait_for_selector("#buy .paper.ok"); o = orders.pop(); pg.click("#buy .btn"); openbox()
     check("at the limit: every contract at the limit price still fits $1,000", o["qty"] * o["limit"] <= 1000, o)
     pg.click("#buy .opts .opt >> nth=0"); pg.screenshot(path=os.path.join(OUT, "buy-live.png"))

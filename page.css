@@ -198,6 +198,14 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .bx .back{display:block;width:100%;margin-top:10px;height:40px;border:0;background:none;color:#8493ab;font-size:13px}
 .bx .sub em.real{color:#bef264;font-weight:700}
 .bx .opt:disabled{opacity:.4;cursor:default}
+.bx .cur{cursor:default;margin-bottom:0}.bx .cur.empty .w:first-child{grid-column:1/-1;font-size:13px;font-weight:400;color:#8493ab}.bx .cur.empty span+span{display:none}
+.bx .rng{position:relative;height:34px;margin:2px 11px 0;touch-action:none;cursor:pointer}.bx .rng.dead{opacity:.4}
+.bx .trk{position:absolute;left:0;right:0;top:15px;height:4px;border-radius:2px;overflow:hidden;background:#0b1222}
+.bx .trk i{position:absolute;top:0;bottom:0;background:#4d6b23}
+.bx .trk i.cap{background:repeating-linear-gradient(45deg,#0b1222 0 3px,#475569 3px 6px)}
+.bx .thumb{position:absolute;top:6px;width:22px;height:22px;margin-left:-11px;border-radius:11px;background:#bef264;box-shadow:0 1px 6px #000a;transition:transform .1s}
+.bx .rng.drag .thumb{transform:scale(1.25)}
+.bx .rng+.det{margin-top:2px}
 .bx .paper.ok{border-color:#bef264;color:#bef264;border-style:solid}.bx .paper.wait{border-style:solid}
 .bx .done .lk{display:block;font-size:12.5px;margin:0 0 12px}
 /* closed positions (last 8 hours): neutral gray so they read apart from the open ones */
@@ -311,9 +319,15 @@ html.lt .bx:not(.sell) .sub em.real{color:#3f6212}
 html.lt .bx:not(.sell) .opt{background:#f6f8fb;border-color:#d5dde9;color:#0f172a}
 html.lt .bx:not(.sell) .opt .r{color:#475569}
 html.lt .bx:not(.sell) .opt .r.off{color:#a16207}
+html.lt .bx:not(.sell) .opt .r small{color:inherit}
 html.lt .bx:not(.sell) .opt.on{border-color:#4d7c0f;background:#eef8df;box-shadow:0 0 0 1px #4d7c0f inset}
 html.lt .bx:not(.sell) .cust input{color:#0f172a}
 html.lt .bx:not(.sell) .det b{color:#1e293b}
+html.lt .bx:not(.sell) .cur.empty .w:first-child{color:#64748b}
+html.lt .bx:not(.sell) .trk{background:#dbe3ee}
+html.lt .bx:not(.sell) .trk i{background:#8cb350}
+html.lt .bx:not(.sell) .trk i.cap{background:repeating-linear-gradient(45deg,#e8edf4 0 3px,#94a3b8 3px 6px)}
+html.lt .bx:not(.sell) .thumb{background:#65a30d;box-shadow:0 1px 5px #0f172a55}
 html.lt .bx:not(.sell) .sl{background:#e8edf4;border-color:#d5dde9}
 html.lt .bx:not(.sell) .sl i{background:#cbd5e1;color:#475569}
 html.lt .bx:not(.sell) .sl.on{color:#3f6212;border-color:#84a83f}
