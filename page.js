@@ -819,7 +819,7 @@ function buyOpen(m,selling){
   w.innerHTML=`<div class='bx-bg'></div><div class='bx' role='dialog' aria-label='${selling?'Sell':'Buy'}'><div class='hdr'><div class='t'></div><button type='button' class='x' aria-label='Close'>\u2715</button></div><div class='sub'><span>Odds <b class='odds'></b> \u00b7 live \u00b7 <em class='mode'></em></span><a class='lk' target='_blank' rel='noopener noreferrer'>Open in Polymarket \u2197</a></div><div class='body'><div class='colh'><span>${selling?'Sell':'You pay'}</span><span>${selling?'You get':'To win'}</span><span>${selling?'P / L':'Return'}</span></div><div class='opts'></div><div class='opt cust'><span class='w'><span class='lb'>Custom</span><span class='in'>${selling?'':'$'}<input type='text' inputmode='decimal' enterkeyhint='done' autocomplete='off' aria-label='${selling?'Contracts to sell':'Amount to pay'}'>${selling?'':'<small>custom</small>'}</span></span><span class='w g'></span><span class='r'></span></div><div class='det'></div><div class='pos' hidden></div><div class='sl'><i>\u00bb</i><span></span></div>${selling?`<button type='button' class='back'>\u2039 Back to buy</button>`:''}</div></div>`;
   const q=s=>w.querySelector(s),live=trade;
   q('.mode').textContent=live?'real money':'paper only';q('.mode').classList.toggle('real',!!live);
-  if(selling){q('.bx').classList.add('sell');q('.t').append(el('span','sv','Sell \u00b7 '))}
+  if(selling){q('.bx').classList.add('sell');q('.t').append(el('span','sv','Selling'))}
   q('.t').append(m.name.cloneNode(true),' ',el('span','tg '+m.side.toLowerCase(),m.side));q('.lk').href=m.href;
   const input=q('input'),sl=q('.sl'),knob=sl.querySelector('i');
   let from=null,dx=0;
