@@ -445,7 +445,8 @@ function heldRender(){
     const hr=ga('hr'+(risk(p)?' risk':''),mkt(p),nameEl(p),od,iv(p.cost,p.val),wn(money(p.win),pc(p)));hr.dataset.p=p.slug;list.append(hr);
   }
   if(L.length)list.append(ga('ht','https://polymarket.us/portfolio',el('span','nm','Total \u00b7 '+L.length+' position'+(L.length===1?'':'s')),el('span','od',wodds===null?'\u2013':String(wodds)),iv(ct,L.every(p=>p.val!==null)?L.reduce((a,p)=>a+p.val,0):null),wn(money(wt),'100%')));
-  det.replaceChildren(sum,list);
+  det.replaceChildren(sum);  // the list follows the bar instead of sitting inside it: the bar stays pinned, the list scrolls
+  const old=det.nextElementSibling;old?old.replaceWith(list):det.after(list);
 }
 const refreshHeld=async p=>{await (p||pull());if(p&&rrScope==='public')await pull();heldUpdate();if(pos){await pullOdds();heldUpdate()}};
 // tap the title to paste or clear the relay token (typed on the phone only; blank clears it)
@@ -555,14 +556,19 @@ const calm=()=>matchMedia('(prefers-reduced-motion:reduce)').matches;
   scrollTo(0,0);root.classList.add('intro');play();
  });
 }
+// the positions bar pins right under the header, whatever height the header comes out at
+{const h=document.querySelector('header');new ResizeObserver(()=>document.documentElement.style.setProperty('--hh',h.offsetHeight+'px')).observe(h)}
 // held positions: the panel is a window shade, and everything under it slides as one layer (no re-layout per frame)
 document.addEventListener('click',async e=>{
-  const sm=e.target.closest&&e.target.closest('.hd2>summary');if(!sm||calm()||!sm.animate)return;
+  const sm=e.target.closest&&e.target.closest('.hd2>summary');if(!sm)return;
+  if(!shading&&scrollY>0)scrollTo(0,0);  // the list is at the top of the page: tapping the pinned bar further down goes there
+  if(calm()||!sm.animate)return;
   e.preventDefault();if(shading)return;shading=true;
   const det=sm.parentNode,opening=!det.open,run=[];
   try{
     if(opening)det.open=true;
-    const list=det.children[1],H=list.offsetHeight,after=[];
+    const list=det.nextElementSibling;
+    const H=list.offsetHeight,after=[];
     for(let n=$('held').nextElementSibling;n;n=n.nextElementSibling)after.push(n);
     const o={duration:Math.min(420,240+H*.4),easing:'cubic-bezier(.22,.8,.24,1)',fill:'both'};
     const go2=(el,shut,open)=>run.push(el.animate(opening?[shut,open]:[open,shut],o));

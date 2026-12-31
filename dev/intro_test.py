@@ -34,9 +34,16 @@ with sync_playwright() as p:
     pg.wait_for_selector(".rw")
     pg, errs = open_page()
     pg.wait_for_timeout(2600)
-    pg.evaluate("""()=>{const d=document.createElement('details');d.className='hd2';d.innerHTML="<summary>held</summary><div style='height:300px'></div>";document.getElementById('held').replaceChildren(d)}""")
+    pg.evaluate("""()=>{const d=document.createElement('details');d.className='hd2';d.innerHTML="<summary>held</summary>";const l=document.createElement('div');l.className='hv2';l.style.height='600px';document.getElementById('held').replaceChildren(d,l)}""")
     pg.click(".hd2>summary"); pg.wait_for_timeout(100)
     check("opening the panel moves what is below it", pg.evaluate("document.getAnimations().length") >= 2)
     pg.wait_for_timeout(600)
+    pg.evaluate("""()=>{const d=document.createElement('details');d.className='hd2';d.open=true;d.innerHTML="<summary>held</summary>";const l=document.createElement('div');l.className='hv2';l.style.height='600px';document.getElementById('held').replaceChildren(d,l)}""")  # the redraw after the animation dropped the stand-in
+    tops="()=>[document.querySelector('header').getBoundingClientRect().top,document.querySelector('.hd2').getBoundingClientRect().top-document.querySelector('header').offsetHeight,scrollY]"
+    pg.evaluate("scrollTo(0,500)"); pg.wait_for_timeout(100)
+    h, s, y = pg.evaluate(tops)
+    check("scrolled past the list: header and positions bar stay at the top", y > 300 and abs(h) < 1 and abs(s) < 1)
+    pg.click(".hd2>summary"); pg.wait_for_timeout(700)
+    check("closing it from down the page goes to the top", pg.evaluate("scrollY") == 0 and not pg.is_visible(".hv2") and not errs)
     b.close()
 raise SystemExit(0 if ok else 1)

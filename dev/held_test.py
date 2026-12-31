@@ -95,6 +95,7 @@ def order_check(pg, what):
     gk = lambda e: e // 60 + (1 if time.localtime(e).tm_min == 59 else 0)
     want = sorted(got, key=lambda k: (gk(end[k]), WIN[k]))
     check(f"{what}: sorted by end time, then least money to win (risk is not a sort key)", got == want, (got, want))
+    pg.evaluate("()=>{document.querySelector('details.hd2').open=true}")  # a closed list has no layout to measure
     seq = pg.evaluate("()=>[...document.querySelectorAll('.hv2 > .hr, .hv2 > .dv')].map(r=>r.classList.contains('dv')?{dv:[...r.children].map(x=>x.textContent),l:r.firstChild.getBoundingClientRect().left,r:r.lastChild.getBoundingClientRect().right,h:r.offsetHeight,cols:new Set([...r.children].map(x=>getComputedStyle(x).color)).size}:{name:r.querySelector('.nm').textContent})")
     def day(e):
         t = time.localtime(e + (60 if time.localtime(e).tm_min == 59 else 0)); n = time.localtime()
@@ -109,6 +110,7 @@ def order_check(pg, what):
     check(f"{what}: one bar before each end time: the day, then clock time and time left", got_seq in (seq_at(0), seq_at(20)), (got_seq, seq_at(0)))  # the list is redrawn at least every 15 s, so a label may lag a minute that just turned
     dvs = [x for x in seq if "dv" in x]
     check(f"{what}: bars run edge to edge with one text color and the old height", all(x["l"] == 10 and x["r"] == 420 and x["h"] == 18 and x["cols"] == 1 for x in dvs), dvs)
+    pg.evaluate("()=>{document.querySelector('details.hd2').open=false}")
 
 ok = True
 def check(name, cond, extra=""):

@@ -1,6 +1,6 @@
 body{margin:0;background:#0b0f19;color:#f1f5f9;font-family:-apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums}
 .wrap{max-width:540px;margin:auto;padding-bottom:calc(140px + env(safe-area-inset-bottom))}
-header{display:flex;align-items:center;gap:6px;padding:12px 10px 8px}
+header{display:flex;align-items:center;gap:6px;padding:12px 10px 8px;position:sticky;top:0;z-index:20;background:#0b0f19}  /* the header and the positions bar stay at the top; everything else scrolls under them */
 h1{margin:0;font-size:18px;display:flex;align-items:center;gap:7px;white-space:nowrap;position:relative;z-index:2}
 .intro h1{opacity:0}.intro #live,.intro #below{visibility:hidden}  /* until the opening animation reveals them */
 h1 svg{width:24px;height:24px;flex:none;border-radius:6px}
@@ -87,7 +87,8 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .mine b{font-size:10px}
 .mine{white-space:nowrap}.mine q{quotes:none;margin:0 5px;color:#8fb09c}.mine em{font-style:normal;color:#8fb09c}.mine em.up{color:#4ade80}.mine em.dn{color:#f59e0b}
 .tri svg{height:.95em;width:auto;vertical-align:-.1em}
-.hd2{border-bottom:1px solid #24402e;background:#0f1a14}
+#held{display:contents}  /* so the positions bar can stay pinned for the whole page, not just for the height of its own box */
+.hd2{border-bottom:1px solid #24402e;background:#0f1a14;position:sticky;top:var(--hh,44px);z-index:19}
 .hd2>summary{list-style:none;display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;font-size:11px;color:#8fb09c;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .hd2>summary::-webkit-details-marker{display:none}
 .hd2 .cv::before{content:'\25B8';display:inline-block;width:10px;color:#bef264}
@@ -97,7 +98,8 @@ details.wd{border-bottom:1px solid #1e293b;background:#0d1320}
 .hd2 .sm s{text-decoration:none;color:#4d8a63;font-weight:600;margin:0 4px}
 .hd2 .sm .rk{color:#f59e0b}
 .hd2 .sm .ok{color:#4ade80}
-.hv2{background:#0f1a14}
+.hv2{background:#0f1a14;border-bottom:1px solid #24402e}
+.hd2:not([open])+.hv2{display:none}
 .hv2 .nm{color:#f2faf5}
 .hv2 .g{display:grid;grid-template-columns:1fr 34px 50px 46px;column-gap:6px;align-items:center;padding:0 10px}
 .hv2 .hh2{height:20px;font-size:9px;font-weight:700;letter-spacing:.05em;color:#8fb09c;border-bottom:1px solid #24402e}
