@@ -187,7 +187,8 @@ const OK='pw_open',gk=d=>((d.closest('.vw')||{dataset:{}}).dataset.v||'')+'|'+d.
 // each group's Watching drawer remembers whether it was left open; stale keys are dropped on the next toggle
 function reopen(){try{const o=new Set(JSON.parse(localStorage.getItem(OK)||'[]'));document.querySelectorAll('.wd').forEach(d=>{if(o.has(gk(d)))d.open=true})}catch(e){}}
 document.addEventListener('toggle',()=>{try{localStorage.setItem(OK,JSON.stringify([...document.querySelectorAll('.wd[open]')].map(gk)))}catch(e){}},true);
-let warm=false,warms=0,drawn=false,drawnAt=0,drawing=false;
+let warm=false,warms=0,drawn=false,drawnAt=0,drawing=0;
+const DRAWMAX=30000;
 // the relay said it is still starting: look again in 10 s for its list (at most 8 times in a row)
 function rewarm(){if(warm&&warms<8){warms++;setTimeout(refresh,10000)}else if(!warm)warms=0}
 function show(L){
@@ -220,12 +221,12 @@ function render(j,src){
     if(y>0)for(const [s,was] of at){const r=document.querySelector(`.rw[data-s="${CSS.escape(s)}"]`),now=r&&r.getBoundingClientRect();if(now&&now.height){scrollBy(0,now.top-was.top);break}}
 }
 async function refresh(){
-  if(drawing||document.hidden)return;drawing=true;
+  if(drawing&&Date.now()-drawing<DRAWMAX||document.hidden)return;const me=drawing=Date.now();  // drawing: when the redraw now running began; one that has hung is given up on
   try{
     try{const r=await fetch('version.txt?t='+Date.now(),{cache:'no-store'}),v=r.ok?(await r.text()).trim():'';
       if(/^[0-9a-f]{12}$/.test(v)&&v!==VER&&typeof go==='function'){await introDone;go();return}}catch(e){}  // a new version waits for the opening to finish
     await draw();rewarm();
-  }finally{drawing=false}
+  }finally{if(drawing===me)drawing=0}
 }
 // a Watching row whose book refilled moves out of its group's drawer into the listed rows of the same group, in its live odds order
 function place(row){
@@ -496,6 +497,10 @@ function menuOpen(){
 }
 $('mbtn').addEventListener('click',menuOpen);
 let last=0,busy=false,fails=0,total=0;
+// a request that never settles (seen possible after the phone suspends the app; its time limit may not end it) must not stop the refreshing for good:
+// a cycle with no step finished for STUCK ms is given up on and a new one starts; the old one does nothing more if it wakes
+let beat=0,gen=0;
+const STUCK=25000,stuck=()=>busy&&Date.now()-beat>=STUCK;
 let nrel=0,ndir=0;  // this cycle: rows served from the relay's books vs rows the relay did not serve (fetched directly, or kept as they were until their next direct fetch is due)
 async function one(row){
   try{
@@ -512,10 +517,11 @@ async function one(row){
 let headStart=null;  // the positions asked for while the page was still drawing its first rows
 let again=false;  // the list was switched while a refresh was running: do one more for the rows now showing
 async function cycle(){
-  if(busy)return;busy=true;fails=0;nrel=0;ndir=0;const p=headStart||(mayPull()?pull():null);headStart=null;await pullRows();refreshHeld(p);
+  if(busy&&!stuck())return;busy=true;const me=++gen;beat=Date.now();fails=0;nrel=0;ndir=0;const p=headStart||(mayPull()?pull():null);headStart=null;await pullRows();if(me!==gen)return;beat=Date.now();refreshHeld(p);
   if(rr&&lastJ&&(filtering()||LG.size))for(const r of lastJ.rows){const c=rr[r.slug];if(c&&c.s&&rrAsOf-c.at<=rrStale&&c.m&&c.m[0]===r.side&&Math.abs(c.m[1]-r.fee)<1e-9)liveS.set(lkey(r.slug,r.side,r.fee),{S:c.s,at:Date.now()})}  // rows the filters hide are not on the page: keep their numbers live too, so a redraw judges them on current prices
   const rows=[...document.querySelectorAll('.rw[data-s]')];total=0;let i=0;
-  await Promise.all(Array.from({length:6},async()=>{while(i<rows.length)await one(rows[i++])}));
+  await Promise.all(Array.from({length:6},async()=>{while(me===gen&&i<rows.length){await one(rows[i++]);if(me===gen)beat=Date.now()}}));
+  if(me!==gen)return;
   last=Date.now();busy=false;resort();tidy();stamp();
   if(again){again=false;setTimeout(cycle,0)}
   every=rr?FAST:SLOW;  // while the relay answers, ask it every 5 s (cheap); rows it does not serve are fetched directly on their own slower schedule (DIRECT), so a few of them no longer slow every row down; with no relay at all everything is direct, every 30 s
@@ -1108,11 +1114,11 @@ document.addEventListener('click',e=>{
   e.preventDefault();buyOpen(heldSpec(r.dataset.p,r.href));
 });
 if(mayPull())(headStart=pull()).then(()=>{if(document.documentElement.classList.contains('built'))heldUpdate()});
-drawing=true;const {late}=await firstDraw();setView(VIEW);document.documentElement.classList.add('built');
-Promise.resolve(late).then(L=>{if(L)show(L)}).finally(()=>{drawing=false;rewarm()});
+drawing=Date.now();const {late}=await firstDraw();setView(VIEW);document.documentElement.classList.add('built');
+Promise.resolve(late).then(L=>{if(L)show(L)}).finally(()=>{drawing=0;rewarm()});
 setInterval(refresh,LIST);
 setInterval(stamp,1000);
-setInterval(()=>{if(!document.hidden&&!busy&&Date.now()-last>=every)cycle()},1000);
+setInterval(()=>{if(!document.hidden&&(stuck()||!busy&&Date.now()-last>=every))cycle()},1000);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)return;if(Date.now()-drawnAt>60000)refresh();if(Date.now()-last>every)cycle()});
 cycle();
 })();
