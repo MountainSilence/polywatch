@@ -174,8 +174,8 @@ class Config:
         self.ws_probe = env.get("WS_PROBE", "0").strip() == "1"            # one read-only look at the markets stream per start (it has done its job; off by default)
         self.ws_books = env.get("WS_BOOKS", "1").strip() != "0"            # keep books from the markets stream (REST polling is the fallback)
         self.ws_backoff = float(env.get("WS_BACKOFF_SECONDS", "2"))        # first reconnect delay; doubles to 60 s
-        self.reconcile_seconds = float(env.get("RECONCILE_SECONDS", "300"))  # how often the stream's books are checked against REST
-        self.reconcile_sample = int(env.get("RECONCILE_SAMPLE", "20"))        # books compared per reconcile (rotating, so all get covered over time)
+        self.recheck_seconds = float(env.get("RECHECK_SECONDS", "45"))       # a stream book not confirmed for this long is read again over REST (above the gateway's 30 s cache)
+        self.recheck_max = int(env.get("RECHECK_MAX", "110"))                # most books re-read per pass, oldest first
         self.rest_gap = float(env.get("REST_GAP_SECONDS", "0.25"))           # minimum spacing between our REST book requests (the gateway throttles bursts)
         self.stats_seconds = float(env.get("STREAM_STATS_SECONDS", "60"))    # how often the stream's counts are logged
         self.ws_private_probe = env.get("WS_PRIVATE_PROBE", "0").strip() == "1"   # a read-only listener on the PRIVATE stream (positions, balances) to learn its messages; logs counts, timings, field names and types only; off by default
@@ -264,8 +264,8 @@ class State(Account):
         self.wanted = set()          # candidates + held markets right now; stream messages for others are dropped
         self.subscribed = set()      # slugs subscribed on the current connection (a book here is current while the stream is ok)
         self.sub_counter = 0
-        self.reconcile_at = None
-        self.reconcile_cursor = 0
+        self.recheck_tried = {}      # slug -> when its book was last re-read, so one that keeps failing doesn't hold the front of the queue
+        self.recheck_log_at = 0.0
         self.rest_next = 0.0         # pacer: earliest time (monotonic) the next REST book request may start
         self.rest_cool_until = 0.0   # after a 429: no REST book requests until then
         self.stream_msgs = 0
@@ -275,6 +275,7 @@ class State(Account):
         self.stream_kinds = set()    # non-book message kinds seen (field names only), to log each once
         self.screener = None         # rowlist.Screener while the shadow run is on
         self.shadow_books = {}       # slug -> marketData dict from the stream, for the shadow screening only (the served books above are untouched)
+        self.shadow_at = {}      # shadow: slug -> when that book was last heard or confirmed
         self.shadow_wanted = set()   # shadow: slugs to subscribe
         self.shadow_keep = set()     # shadow: slugs whose stream books are kept (candidates + needed siblings)
         self.shadow_over = set()     # shadow: siblings left unsubscribed because the connection is full: their books never come, so nothing waits for them
@@ -1019,7 +1020,7 @@ def _seed_served_from_shadow(state):
     """A market that is wanted now but has no served book yet, and that the screening already streams, gets that book at once: a quiet market sends no second snapshot."""
     for k in state.wanted:
         if k not in state.books and k in state.subscribed and k in state.shadow_books:
-            state.books[k] = (time.time(), json.dumps({"marketData": state.shadow_books[k]}, separators=(",", ":")))
+            state.books[k] = (state.shadow_at.get(k, 0), json.dumps({"marketData": state.shadow_books[k]}, separators=(",", ":")))
 
 
 def _adopt_screen_rows(app):
@@ -1076,6 +1077,7 @@ def _on_stream_message(app, data):
         slug = md.get("marketSlug")
         if slug in state.shadow_keep and slug in state.subscribed:
             state.shadow_books[slug] = md
+            state.shadow_at[slug] = time.time()
         if slug in state.subscribed and slug in state.wanted:
             # every message is a complete book (verified by the probe), so the stored book is simply replaced
             state.books[slug] = (time.time(), json.dumps({"marketData": md}, separators=(",", ":")))
@@ -1109,13 +1111,14 @@ async def stream_run(app):
     url = cfg.api_base.replace("https://", "wss://", 1).replace("http://", "ws://", 1) + "/v1/ws/markets"
     state.stream_state, state.subscribed = "starting", set()
     state.shadow_books.clear()
+    state.shadow_at.clear()
     try:
         async with ClientSession(timeout=ClientTimeout(total=None, sock_connect=15)) as ws_session, \
                 ws_session.ws_connect(url, headers=sign_headers(cfg.key_id, key, "GET", "/v1/ws/markets"), heartbeat=20) as ws:
             await _subscribe_new(app, ws)
             if state.screener is not None:
                 state.screener.restart_waits()     # before "ok", which lets the screening run again
-            state.stream_state, state.stream_failures, state.reconcile_at = "ok", 0, time.monotonic()
+            state.stream_state, state.stream_failures = "ok", 0
             state.stream_msgs = state.stream_msgs_prev = 0
             state.stream_seen = set()
             state.stats_next = time.monotonic() + min(10.0, cfg.stats_seconds)   # first counts after 10 s: do subscriptions send a book at once?
@@ -1146,6 +1149,7 @@ async def stream_run(app):
         state.stream_backoff_until = time.monotonic() + min(cfg.ws_backoff * 2 ** (state.stream_failures - 1), 60.0)
         state.stream_state, state.subscribed = "backoff", set()
         state.shadow_books.clear()
+        state.shadow_at.clear()
 
 
 def ensure_stream(app):
@@ -1168,30 +1172,32 @@ async def stop_stream(app):
     state.stream_task, state.stream_state = None, "off"
     state.subscribed, state.stream_failures, state.stream_backoff_until = set(), 0, 0.0
     state.shadow_books.clear()
+    state.shadow_at.clear()
 
 
-async def reconcile(app):
-    """Compare a rotating sample of streamed books with fresh REST copies (paced; stops on a 429). A mismatch on a book
-    the stream has not touched for 45 s (longer than the edge cache) means missed updates: take the REST copy."""
+async def recheck(app):
+    """Confirm the books the stream has said nothing about for `recheck_seconds`, by reading them over REST (oldest first,
+    paced, stops on a 429). The same book counts as confirmed now; a different one means a missed update: take the REST copy.
+    A book's time is only ever when it was last heard or confirmed, so the page reads for itself what is too old."""
     cfg, state, session = app["cfg"], app["state"], app["session"]
-    state.reconcile_at = time.monotonic()
     if time.monotonic() < state.rest_cool_until:
         return
-    slugs = sorted(x for x in state.subscribed if x in state.books)
-    n = min(len(slugs), max(1, cfg.reconcile_sample))
-    start = state.reconcile_cursor % len(slugs) if slugs else 0
-    pick = [slugs[(start + i) % len(slugs)] for i in range(n)]
-    state.reconcile_cursor = start + n
-    stats = {"same": 0, "replaced": 0, "recent": 0, "failed": 0, "throttled": 0}
-    queue = list(pick)
+    due = time.time() - cfg.recheck_seconds
+    old = sorted((max(at, state.recheck_tried.get(k, 0)), k) for k, (at, _) in state.books.items() if k in state.subscribed and at <= due)
+    queue = [k for t, k in old if t <= due][:max(1, cfg.recheck_max)]
+    if not queue:
+        return
+    queue.reverse()      # workers take from the end: the oldest first
+    stats = {"same": 0, "replaced": 0, "failed": 0, "throttled": 0}
 
     async def worker():
         while queue and not stats["throttled"]:
             slug = queue.pop()
             await _pace(state, cfg.rest_gap)
-            if stats["throttled"] or slug not in state.books:
+            held = state.books.get(slug)
+            if stats["throttled"] or held is None or held[0] > due:
                 continue
-            at, stored = state.books[slug]
+            state.recheck_tried[slug] = time.time()
             try:
                 status, text = await fetch_book(cfg, session, slug)
                 if status == 429:
@@ -1201,24 +1207,28 @@ async def reconcile(app):
                 if text is None:
                     raise ValueError(status)
                 rest = json.loads(text)
-                same = _book_sig(rest.get("marketData", rest)) == _book_sig(json.loads(stored).get("marketData", {}))
+                md = rest.get("marketData", rest)
+                same = _book_sig(md) == _book_sig(json.loads(held[1]).get("marketData", {}))
             except asyncio.CancelledError:
                 raise
             except Exception:
                 stats["failed"] += 1
                 continue
-            if same:
-                stats["same"] += 1
-            elif time.time() - at > 45 and state.books.get(slug, (None,))[0] == at:
-                state.books[slug] = (time.time(), text)
-                stats["replaced"] += 1
-            else:
-                stats["recent"] += 1
+            if state.books.get(slug) is not held:
+                continue      # a stream message arrived meanwhile: it is newer
+            now = time.time()
+            state.books[slug] = (now, held[1] if same else text)     # the same text object keeps the row's cached summary
+            if not same and slug in state.shadow_books:
+                state.shadow_books[slug] = md      # the screening (the row list) was missing the update too
+            if slug in state.shadow_books:
+                state.shadow_at[slug] = now
+            stats["same" if same else "replaced"] += 1
 
     await asyncio.gather(*(worker() for _ in range(max(1, cfg.book_workers))))
-    log.info("stream reconcile: compared=%d of=%d identical=%d replaced=%d differing_but_recent=%d failed=%d throttled=%d",
-             stats["same"] + stats["replaced"] + stats["recent"], len(slugs), stats["same"], stats["replaced"], stats["recent"],
-             stats["failed"], stats["throttled"])
+    if stats["replaced"] or stats["throttled"] or time.monotonic() >= state.recheck_log_at:
+        state.recheck_log_at = time.monotonic() + 300
+        log.info("stream recheck: due=%d same=%d replaced=%d failed=%d throttled=%d",
+                 len(old), stats["same"], stats["replaced"], stats["failed"], stats["throttled"])
 
 
 async def book_loop(app):
@@ -1239,9 +1249,9 @@ async def book_loop(app):
             if cfg.ws_books and app.get("key") is not None:
                 ensure_stream(app)
             if state.stream_state in ("starting", "ok"):
-                # the stream feeds the books; the loop only double-checks them against REST now and then
-                if state.stream_state == "ok" and time.monotonic() - (state.reconcile_at or 0) >= cfg.reconcile_seconds:
-                    await reconcile(app)
+                # the stream feeds the books; the loop confirms the quiet ones over REST
+                if state.stream_state == "ok":
+                    await recheck(app)
             else:
                 wanted, st = await refresh_books(app)    # no stream (off, refused, reconnecting): poll REST
                 log.info("books: wanted=%d ok=%d failed=%d bytes=%d took=%.1fs codes=%s%s",
@@ -1372,6 +1382,7 @@ def _seed_shadow_from_served(state):
         if k not in state.shadow_books and k in state.books and k in state.subscribed:
             try:
                 state.shadow_books[k] = json.loads(state.books[k][1])["marketData"]
+                state.shadow_at[k] = state.books[k][0]
             except (ValueError, KeyError, TypeError):
                 pass
 
@@ -1794,8 +1805,7 @@ async def books(request):
     _demand(state, state)
     visible = _visible(request.app, state)
     now = int(time.time())
-    live = state.stream_state == "ok"   # a quiet market's last message may be old, but its book is current while the stream is up
-    parts = ['"%s":{"at":%d,"d":%s}' % (json.dumps(k)[1:-1], int(now if live and k in state.subscribed else at), text)
+    parts = ['"%s":{"at":%d,"d":%s}' % (json.dumps(k)[1:-1], int(at), text)
              for k, (at, text) in state.books.items() if visible(k)]
     body = '{"asOf":%d,"staleAfter":%d,"books":{%s}}' % (now, int(cfg.book_stale_seconds), ",".join(parts))
     resp = web.Response(text=body, content_type="application/json", headers={"Cache-Control": "no-store"})
@@ -1833,7 +1843,6 @@ def row_summaries(app):
     """slug -> (at, summary) for every book held: the page's per-row numbers for every win size, computed here once."""
     cfg, state = app["cfg"], app["state"]
     now = int(time.time())
-    live = state.stream_state == "ok"
     out, bad = {}, 0
     for slug, (at, text) in list(state.books.items()):
         meta = _meta(app, slug)
@@ -1850,7 +1859,7 @@ def row_summaries(app):
         if summ is None:
             bad += 1
             continue
-        out[slug] = (int(now if live and slug in state.subscribed else at), summ)
+        out[slug] = (int(at), summ)
     for k in [k for k in state.rows_cache if k not in state.books]:
         del state.rows_cache[k]
     note = "rows: served=%d unreadable=%d with_meta=%d" % (len(out), bad, sum(1 for k in out if _meta(app, k)))

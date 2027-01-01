@@ -20,7 +20,7 @@ with sync_playwright() as p:
         if u.endswith(("/order", "/sell")):
             (orders if u.endswith("/order") else sales).append(r.request.post_data_json)
             return r.abort() if held["reply"] is None else r.fulfill(status=200, content_type="application/json", headers=H, body=json.dumps(held["reply"]))
-        if u.endswith("/rows"): return r.fulfill(status=200, content_type="application/json", headers=H, body=json.dumps({"asOf": 0, "scope": scope["s"], "rows": {}}))
+        if u.endswith("/rows"): return r.fulfill(status=200, content_type="application/json", headers=H, body=json.dumps({"asOf": 1000, "staleAfter": 90, "scope": scope["s"], "rows": scope.get("rows", {})}))
         if u.endswith("/positions"): return r.fulfill(status=200, content_type="application/json", headers=H, body=json.dumps({"asOf": 4e9, "balance": held.get("bal", {"buyingPower": 30000}), "positions": held["p"], **({"trade": held["trade"]} if held["trade"] else {})}))
         r.fulfill(status=404, headers=H, body="")
     pg.route("https://polywatch-relay-production.up.railway.app/**", relay)
@@ -71,6 +71,22 @@ with sync_playwright() as p:
     check("a worse price disarms the slider and says so", "on" not in pg.get_attribute("#buy .sl", "class") and "Price changed" in T("#buy .det"), T("#buy .det"))
     books["b"] = BOOKS; pg.click("#buy .x"); check("the X closes", pg.locator("#buy").count() == 0)
     openbox(); pg.mouse.click(10, 10); check("tapping outside closes", pg.locator("#buy").count() == 0)
+    # the box's book read also goes to the row behind it, when the relay's number for that row was confirmed long before
+    import importlib.util, time
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "relay")); import rowmath
+    side, fee = pg.get_attribute(".rw[data-s=m2]", "data-side"), float(pg.get_attribute(".rw[data-s=m2]", "data-f"))
+    summ = rowmath.summarize(BOOKS["m2"]["marketData"], side, fee, [5, 10, 20, 50, 100, 200, 500, 1000])
+    cheap = copy.deepcopy(BOOKS)
+    for k in ("bids", "offers"):
+        for x in cheap["m2"]["marketData"][k]: x["px"]["value"] = str(round(float(x["px"]["value"]) - 0.03, 3))
+    odds = lambda: pg.inner_text(".rw[data-s=m2] .pod")
+    for age, label, moves in ((60, "an old relay number gives way to the box's read, and stays that way", True), (0, "a fresh relay number stays on the row", False)):
+        scope["rows"] = {"m2": {"at": 1000 - age, "s": summ, "m": [side, fee]}}; books["b"] = BOOKS; ready()
+        pg.wait_for_function("document.getElementById('live').textContent.includes('relay')", timeout=20000)
+        before = odds(); books["b"] = cheap; openbox(); pg.wait_for_timeout(6500)  # through at least one relay refresh
+        after = odds(); check(label, (after != before and after == T("#buy .odds")) if moves else after == before, (before, after, T("#buy .odds")))
+        pg.click("#buy .x")
+    scope.pop("rows"); books["b"] = BOOKS
     bad = [x for x in sent if x[0] not in ("GET", "OPTIONS")]
     check("nothing but reads ever left the page", not bad, bad)
     pg.click(".rw[data-s=m1] a.pick"); pg.wait_for_selector("#buy .opts .opt"); r = pg.locator("#buy .opts .opt .r").first

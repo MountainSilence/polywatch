@@ -1170,19 +1170,32 @@ class StreamBooksTests(unittest.IsolatedAsyncioTestCase):
         await relay.refresh_books(self.client.app)
         self.assertEqual(json.loads(self.state.books["c1"][1])["marketData"]["bids"][0]["px"]["value"], "0.11")
 
-    async def test_reconcile_replaces_only_books_the_stream_has_missed(self):
+    async def test_recheck_confirms_quiet_books_and_replaces_missed_ones(self):
         await self.start()
         await self.books(["c1", "c2", "c3"])
         old = json.dumps({"marketData": self.book("0.50")})
+        same = self.state.books["c3"][1]
         self.state.books["c1"] = (time.time() - 120, old)          # silent for 2 min and different from REST: missed updates
-        self.state.books["c2"] = (time.time() - 5, old)            # different but touched 5 s ago: REST may just be cached
+        self.state.books["c2"] = (time.time() - 5, old)            # heard 5 s ago: not re-read
+        self.state.books["c3"] = (time.time() - 120, same)         # silent but right: confirmed
+        self.rest_calls.clear()
         with self.assertLogs("relay", level="INFO") as cm:
-            await relay.reconcile(self.client.app)
+            await relay.recheck(self.client.app)
+        self.assertEqual(sorted(self.rest_calls), ["c1", "c3"])
         body = await self.books(["c1", "c2", "c3"])
-        self.assertEqual(self.bid_of(body, "c1"), "0.90")          # replaced from REST
-        self.assertEqual(self.bid_of(body, "c2"), "0.50")          # left alone
-        text = "\n".join(cm.output)
-        self.assertIn("compared=5 of=5 identical=3 replaced=1 differing_but_recent=1 failed=0 throttled=0", text)
+        self.assertEqual(self.bid_of(body, "c1"), "0.90")
+        self.assertEqual(self.bid_of(body, "c2"), "0.50")
+        self.assertIs(self.state.books["c3"][1], same)
+        self.assertGreater(self.state.books["c3"][0], time.time() - 5)
+        self.assertIn("due=2 same=1 replaced=1 failed=0 throttled=0", "\n".join(cm.output))
+
+    async def test_a_quiet_book_is_not_served_as_current(self):
+        await self.start()
+        await self.rows(want=["c1"])
+        self.state.books["c1"] = (time.time() - 300, self.state.books["c1"][1])
+        status, body = await self.rows(want=["c1"])
+        self.assertGreater(body["asOf"] - body["rows"]["c1"]["at"], body["staleAfter"])
+        self.assertGreater((await self.books(["c1"]))["asOf"] - (await self.books(["c1"]))["books"]["c1"]["at"], 200)
 
     async def test_dropped_candidates_leave_memory_and_responses(self):
         await self.start()
@@ -1306,28 +1319,27 @@ class StreamBooksTests(unittest.IsolatedAsyncioTestCase):
             for slug in ("c1", "c2", "c3", "one", "two"):
                 self.assertNotRegex(line, r"\b%s\b" % slug)
 
-    async def test_reconcile_compares_a_rotating_sample(self):
-        await self.start(RECONCILE_SAMPLE="2")
+    async def test_recheck_takes_the_oldest_first_up_to_the_cap(self):
+        await self.start(RECHECK_MAX="2")
         await self.books(["c1", "c2", "c3", "one", "two"])
+        for i, k in enumerate(["c1", "c2", "c3", "one", "two"]):
+            self.state.books[k] = (time.time() - 500 + i * 60, self.state.books[k][1])
         seen = []
         for _ in range(3):
             self.rest_calls.clear()
-            with self.assertLogs("relay", level="INFO") as cm:
-                await relay.reconcile(self.client.app)
-            self.assertIn("compared=2 of=5", "\n".join(cm.output))
-            self.assertEqual(len(self.rest_calls), 2)
-            seen.append(list(self.rest_calls))
-        self.assertEqual(len({s for batch in seen[:2] for s in batch}), 4)     # the first two rounds cover different books
-        self.assertEqual(len({s for batch in seen for s in batch}), 5)         # and three rounds wrap around the whole set
+            await relay.recheck(self.client.app)
+            seen.append(sorted(self.rest_calls))
+        self.assertEqual(seen, [["c1", "c2"], ["c3", "one"], ["two"]])
 
-    async def test_throttled_reconcile_is_not_counted_as_failure(self):
+    async def test_throttled_recheck_is_not_counted_as_failure(self):
         await self.start()
         await self.books(["c1", "c2", "c3", "one", "two"])
+        for k, (_, text) in list(self.state.books.items()):
+            self.state.books[k] = (time.time() - 120, text)
         self.throttle_after = 0
         with self.assertLogs("relay", level="INFO") as cm:
-            await relay.reconcile(self.client.app)
-        text = "\n".join(cm.output)
-        self.assertIn("failed=0 throttled=1", text)
+            await relay.recheck(self.client.app)
+        self.assertIn("failed=0 throttled=1", "\n".join(cm.output))
         self.assertGreater(self.state.rest_cool_until, time.monotonic())
 
     async def test_logs_carry_no_slugs(self):

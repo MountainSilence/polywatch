@@ -334,9 +334,21 @@ async function pullRows(){
 const dlast={};  // when this page last fetched a book directly, per row (key: slug) and per held market (slug|h)
 // what the relay's last answer has for a row, or null when it has nothing usable
 const served=(slug,side,fee)=>{const c=rr&&rr[slug];return c&&c.s&&rrAsOf-c.at<=rrStale&&(!side||(c.m&&c.m[0]===side&&Math.abs(c.m[1]-fee)<1e-9))?c.s:null};
+// the buy box's own book read also goes to the row behind it, so the two agree. It stays there over a relay number that was
+// last confirmed more than 30 s (the gateway's cache) before that read; the relay wins again once it has something newer.
+const boxRead={};
+const boxed=(slug,side,fee)=>{const b=boxRead[lkey(slug,side,fee)],age=b?(Date.now()-b.at)/1000:Infinity;return age<90&&rr&&rr[slug]&&rrAsOf-rr[slug].at>age+30?b.S:null};
+function fromBox(slug,side,fee,md){
+  const S=summarize(md,side,fee,WINS),k=lkey(slug,side,fee),at=Date.now();
+  boxRead[k]={S,at};
+  if(served(slug,side,fee)&&!boxed(slug,side,fee))return;  // the relay's number is as new: leave the row on it
+  liveS.set(k,{S,at});
+  for(const r of document.querySelectorAll('.rw[data-s]'))if(r.dataset.s===slug&&r.dataset.side===side&&Math.abs(parseFloat(r.dataset.f)-fee)<1e-9)update(r,S);
+  resort();tidy();
+}
 async function getSum(slug,side,fee,throttle){
   const c=served(slug,side,fee);
-  if(c)return {S:c,via:'r'};
+  if(c)return {S:boxed(slug,side,fee)||c,via:'r'};
   if(throttle){const k=side?slug:slug+'|h';if(Date.now()-(dlast[k]||0)<DIRECT)return {S:null,via:'s'};dlast[k]=Date.now()}  // not served by the relay: fetch it directly at most about every 25 s (the gateway caches a book for 30 s), whatever the cycle rate; until then the row keeps what it shows
   const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),8000);
   try{
@@ -825,6 +837,7 @@ async function buyBook(){  // the row's public book, on opening and every 5 s wh
     b.lad=(b.selling?sellLadder:ladderFor)(md,b.side,b.fee);b.closed=!b.lad&&!!md.state&&md.state!=='MARKET_STATE_OPEN';b.fail=false;if(!b.lad&&!b.closed)b.lad=[];
     b.odds=p==null?null:Math.round((b.side==='YES'?p:1-p)*100);
     const now=pick();
+    fromBox(b.slug,b.side,b.fee,md);
     if(was&&(!now||rate(now)<rate(was)*0.995)){b.sel=null;b.moved=true;b.reset()}  // the chosen amount got worse: disarm, and say so
     buyPaint();
   }catch(e){if(bk===b&&!b.lad){b.fail=true;buyPaint()}}finally{clearTimeout(to);b.reading=false}
