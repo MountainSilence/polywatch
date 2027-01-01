@@ -100,16 +100,17 @@ def order_check(pg, what):
     def day(e):
         t = time.localtime(e + (60 if time.localtime(e).tm_min == 59 else 0)); n = time.localtime()
         return "TODAY" if (t.tm_year, t.tm_yday) == (n.tm_year, n.tm_yday) else f"{time.strftime('%a %b', t).upper()} {t.tm_mday}"
+    atrisk = {next(v for k, v in NAMES.items() if n.startswith(k)) for n in pg.evaluate("()=>[...document.querySelectorAll('.hv2 .hr.risk .nm')].map(e=>e.textContent)")}
     def seq_at(ago):
         out, prev = [], None
         for k in got:
             if gk(end[k]) != prev:
-                clock, span = lab(end[k], ago); total = "$" + format(int(sum(payload(extra=True)["positions"][x]["qty"] for x in got if gk(end[x]) == gk(end[k])) + .5), ",")
+                clock, span = lab(end[k], ago); total = "$" + format(int(sum(payload(extra=True)["positions"][x]["qty"] for x in got if gk(end[x]) == gk(end[k]) and x not in atrisk) + .5), ",")
                 out.append([f"{day(end[k])} \u00b7 {clock}", f"{total} \u00b7 {span}"]); prev = gk(end[k])
             out.append(k)
         return out
     got_seq = [x["dv"] if "dv" in x else next(v for k, v in NAMES.items() if x["name"].startswith(k)) for x in seq]
-    check(f"{what}: one bar before each end time: the day and clock time, then the total payout and time left", got_seq in (seq_at(0), seq_at(20)), (got_seq, seq_at(0)))  # the list is redrawn at least every 15 s, so a label may lag a minute that just turned
+    check(f"{what}: one bar before each end time: the day and clock time, then the payout without at-risk positions and time left", got_seq in (seq_at(0), seq_at(20)), (got_seq, seq_at(0)))  # the list is redrawn at least every 15 s, so a label may lag a minute that just turned
     dvs = [x for x in seq if "dv" in x]
     check(f"{what}: bars run edge to edge at the old height, the total in the win color", all(x["l"] == 10 and x["r"] == 420 and x["h"] == 18 and x["cols"] <= 2 for x in dvs), dvs)
     pg.evaluate("()=>{document.querySelector('details.hd2').open=false}")
