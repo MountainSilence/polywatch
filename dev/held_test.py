@@ -104,12 +104,12 @@ def order_check(pg, what):
         out, prev = [], None
         for k in got:
             if gk(end[k]) != prev:
-                clock, span = lab(end[k], ago); total = "$" + format(int(sum(WIN[x] for x in got if gk(end[x]) == gk(end[k])) + .5), ",")
+                clock, span = lab(end[k], ago); total = "$" + format(int(sum(payload(extra=True)["positions"][x]["qty"] for x in got if gk(end[x]) == gk(end[k])) + .5), ",")
                 out.append([f"{day(end[k])} \u00b7 {clock}", f"{total} \u00b7 {span}"]); prev = gk(end[k])
             out.append(k)
         return out
     got_seq = [x["dv"] if "dv" in x else next(v for k, v in NAMES.items() if x["name"].startswith(k)) for x in seq]
-    check(f"{what}: one bar before each end time: the day and clock time, then the total to win and time left", got_seq in (seq_at(0), seq_at(20)), (got_seq, seq_at(0)))  # the list is redrawn at least every 15 s, so a label may lag a minute that just turned
+    check(f"{what}: one bar before each end time: the day and clock time, then the total payout and time left", got_seq in (seq_at(0), seq_at(20)), (got_seq, seq_at(0)))  # the list is redrawn at least every 15 s, so a label may lag a minute that just turned
     dvs = [x for x in seq if "dv" in x]
     check(f"{what}: bars run edge to edge at the old height, the total in the win color", all(x["l"] == 10 and x["r"] == 420 and x["h"] == 18 and x["cols"] <= 2 for x in dvs), dvs)
     pg.evaluate("()=>{document.querySelector('details.hd2').open=false}")
