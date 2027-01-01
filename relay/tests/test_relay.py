@@ -311,10 +311,22 @@ class ClosedTests(unittest.TestCase):
             self.trade("bought", None, "5"), self.trade("still-held", "1", "3"),
             self.trade("busted", "1", "3", state="TRADE_STATE_BUSTED"),
             self.trade("old", "1", "3", at="2026-12-30T09:59:00Z"),
-        ], {"still-held"}, self.NOW)
+        ], {"still-held": "YES"}, self.NOW)
         self.assertEqual({k: (v["result"], v["cost"], v["pnl"]) for k, v in got.items()},
                          {"won": ("won", 8.0, 2.0), "lost-no-figure": ("lost", 9.0, -9.0),
                           "won-no-side": ("won", 9.0, 1.0), "sold": ("sold", 7.0, 0.75)})
+
+    def test_sale_stays_listed_after_buying_the_other_side(self):
+        order = lambda i: {"intent": "ORDER_INTENT_" + i}
+        got = relay.parse_closed([
+            self.trade("flip-yes", "1", "3", isAggressor=True, aggressor=order("SELL_LONG"), passive=order("BUY_LONG")),
+            self.trade("flip-no", "-1", "3", isAggressor=False, aggressor=order("SELL_LONG"), passive=order("SELL_SHORT")),
+            self.trade("partial", "1", "3", isAggressor=True, aggressor=order("SELL_LONG")),
+        ], {"flip-yes": "NO", "flip-no": "YES", "partial": "YES"}, self.NOW)
+        self.assertEqual({k: v["side"] for k, v in got.items()}, {"flip-yes": "YES", "flip-no": "NO"})
+        state = relay.State()
+        state.closed, state.positions = got, {"flip-yes": {"side": "NO"}, "flip-no": {"side": "YES"}}
+        self.assertEqual(len(relay.closed_rows(state, state, now=self.NOW)), 2)
 
 
 class ClosedServedTests(unittest.TestCase):

@@ -389,8 +389,19 @@ def _when(a):
     return body, (dt.timestamp() if dt else None)
 
 
+def _sold_side(trade):
+    """YES or NO: the side of the position this trade of ours reduced, from our own order's intent; None if it doesn't say."""
+    order = trade.get("aggressor" if trade.get("isAggressor") else "passive")
+    intent = str(order.get("intent", "")) if isinstance(order, dict) else ""
+    for ending, side in (("SELL_LONG", "YES"), ("BUY_SHORT", "YES"), ("SELL_SHORT", "NO"), ("BUY_LONG", "NO")):
+        if intent.endswith(ending):
+            return side
+    return None
+
+
 def parse_closed(activities, held, now):
-    """{slug: {result, cost, pnl, at, side, meta}} for positions closed within CLOSED_WINDOW and no longer held.
+    """{slug: {result, cost, pnl, at, side, meta}} for positions closed within CLOSED_WINDOW.
+    held is {slug: side}. A held market is listed only for the other side (sold, then bought the opposite side).
     A settlement is a position resolution; an early sale is a trade that carries a non-zero realized P&L (trades carry no buy/sell field)."""
     res, sales, settled_by = [], [], set()
     for a in activities:
@@ -398,7 +409,7 @@ def parse_closed(activities, held, now):
         if body is None or at is None or at < now - CLOSED_WINDOW:
             continue
         slug = body.get("marketSlug")
-        if not slug or slug in held:
+        if not slug:
             continue
         if a["type"] == "ACTIVITY_TYPE_POSITION_RESOLUTION":
             res.append((slug, body, at))
@@ -409,6 +420,8 @@ def parse_closed(activities, held, now):
     out = {}
 
     def add(slug, result, cost, pnl, at, side=None, meta=None):
+        if slug in held and side in (None, held[slug]):
+            return                        # still held (a partial sale), or the side can't be told
         e = out.get(slug)
         if e is None:
             out[slug] = {"result": result, "cost": cost, "pnl": pnl, "at": int(at), "side": side, "meta": meta}
@@ -446,7 +459,7 @@ def parse_closed(activities, held, now):
         if not pnl:
             continue                      # a buy
         cost = _num(body.get("costBasis"))
-        add(slug, "sold", None if cost is None else float(abs(cost)), float(pnl), at)
+        add(slug, "sold", None if cost is None else float(abs(cost)), float(pnl), at, _sold_side(body))
     return out
 
 
@@ -500,7 +513,7 @@ async def refresh_closed(app, acct, key, key_id, held):
     acct.closed_read, acct.closed_held = now, held
     try:
         items = await fetch_activities(cfg, key, session, key_id)
-        acct.closed = parse_closed(items, held, time.time())
+        acct.closed = parse_closed(items, dict(held), time.time())
         kinds, constants, shapes = describe_activities(items)
         note = "closed: positions=%d" % len(acct.closed)
         for kind, shape in shapes.items():
@@ -521,7 +534,8 @@ def closed_rows(state, acct, now=None):
     now = time.time() if now is None else now
     rows = []
     for slug, c in acct.closed.items():
-        if c["at"] < now - CLOSED_WINDOW or slug in acct.positions:
+        mine = acct.positions.get(slug)
+        if c["at"] < now - CLOSED_WINDOW or (mine and c["side"] in (None, mine["side"])):
             continue
         meta = c["meta"] or {}
         title, outcome = _title_outcome(meta)
@@ -811,7 +825,7 @@ async def poll_loop(app, acct=None, key=None, key_id=None):
                     state.event_of[slug] = ev
             for slug, p in positions.items():
                 state.seen_side[slug] = p["side"]
-            await asyncio.gather(refresh_closed(app, acct, key, key_id, frozenset(positions)), resolve(app, list(positions), acct))
+            await asyncio.gather(refresh_closed(app, acct, key, key_id, frozenset((s, p["side"]) for s, p in positions.items())), resolve(app, list(positions), acct))
             for slug, c in acct.closed.items():
                 ev = (c["meta"] or {}).get("eventSlug")
                 if isinstance(ev, str) and ev:
