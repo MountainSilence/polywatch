@@ -329,6 +329,43 @@ class ClosedTests(unittest.TestCase):
         self.assertEqual(len(relay.closed_rows(state, state, now=self.NOW)), 2)
 
 
+class LossTests(unittest.TestCase):
+    def buy(self, slug, qty, price, at, intent="BUY_LONG"):
+        return {"type": "ACTIVITY_TYPE_TRADE", "trade": {"id": "b%s%s" % (slug, at), "marketSlug": slug, "createTime": at, "updateTime": at, "qtyDecimal": qty,
+                "price": {"value": price}, "isAggressor": True, "aggressor": {"intent": "ORDER_INTENT_" + intent}}}
+
+    def sale(self, slug, qty, pnl, cost, at):
+        return {"type": "ACTIVITY_TYPE_TRADE", "trade": {"id": "s%s%s" % (slug, at), "marketSlug": slug, "createTime": at, "updateTime": at, "qtyDecimal": qty,
+                "realizedPnl": {"value": pnl}, "costBasis": {"value": cost}, "isAggressor": True, "aggressor": {"intent": "ORDER_INTENT_SELL_LONG"}}}
+
+    def test_settled_losses_and_losing_sales_only(self):
+        res = ClosedTests().res
+        got = relay.parse_losses([   # given newest first, as the API does
+            res("lost", "10", "9", "SHORT", at="2026-12-05T00:00:00Z"),
+            res("won", "10", "9", "LONG", at="2026-12-05T00:00:00Z"),
+            self.sale("down", "10", "-3", "8", "2026-12-04T00:00:00Z"),
+            self.sale("up", "10", "1", "8", "2026-12-04T00:00:00Z"),
+            self.sale("mixed", "5", "-1", "4", "2026-12-03T00:00:00Z"),
+            self.sale("mixed", "5", "2", "4", "2026-12-02T00:00:00Z"),
+            self.buy("lost", "10", "0.9", "2026-12-01T00:00:00Z"), self.buy("down", "10", "0.8", "2026-12-01T00:00:00Z"),
+            self.buy("mixed", "10", "0.8", "2026-11-30T00:00:00Z"), self.buy("open", "10", "0.9", "2026-12-01T00:00:00Z"),
+        ])
+        by = {r["slug"]: r for r in got}
+        self.assertEqual(sorted(by), ["down", "lost", "mixed"])
+        self.assertEqual((by["lost"]["how"], by["lost"]["loss"], by["lost"]["cost"], by["lost"]["odds"], by["lost"]["side"]), ("lost", 9.0, 9.0, 0.9, "YES"))
+        self.assertEqual((by["down"]["how"], by["down"]["loss"], by["down"]["odds"], by["down"]["exit"]), ("sold", 3.0, 0.8, 0.5))
+        self.assertEqual((by["mixed"]["loss"], by["mixed"]["cost"]), (1.0, 4.0))   # the gain on the other half is not netted in
+        self.assertEqual(by["down"]["bought"], int(datetime(2026, 12, 1, tzinfo=timezone.utc).timestamp()))
+        self.assertEqual(got[0]["slug"], "lost")
+
+    def test_two_stays_in_one_market_are_two_rows_and_missing_cost_uses_the_buys(self):
+        first = [self.buy("m", "10", "0.9", "2026-12-01T00:00:00Z", "BUY_SHORT"), self.sale("m", "10", "-2", "3", "2026-12-02T00:00:00Z")]
+        first[1]["trade"]["costBasis"] = None
+        first[1]["trade"]["aggressor"]["intent"] = "ORDER_INTENT_SELL_SHORT"
+        got = relay.parse_losses(first + [self.buy("m", "10", "0.7", "2026-12-03T00:00:00Z"), self.sale("m", "10", "-1", "7", "2026-12-04T00:00:00Z")])
+        self.assertEqual([(r["side"], round(r["odds"], 2), r["cost"]) for r in got], [("YES", 0.7, 7.0), ("NO", 0.1, None)])
+
+
 class ClosedServedTests(unittest.TestCase):
     def test_closed_rows_are_newest_first_and_expire(self):
         state = relay.State()
@@ -763,6 +800,27 @@ class SecondAccountTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_second_token_equal_to_the_public_one_is_refused(self):
         await self.start(RYAN_TOKEN=self.PUB)
         self.assertEqual((await self.get("/positions", self.PUB)).status, 401)
+
+
+class LossesEndpointTests(unittest.IsolatedAsyncioTestCase):
+    RYAN, PUB = "r" * 30, "p" * 30
+    async def test_losses_are_served_to_a_full_token_only_and_kept(self):
+        await self.start()
+        real, reads = relay.read_history, []
+        async def history(*a):
+            reads.append(1)
+            return [ClosedTests().res("gone", "10", "9", "SHORT")], True
+        relay.read_history = history
+        self.addCleanup(setattr, relay, "read_history", real)
+        self.assertEqual((await self.get("/losses", self.PUB)).status, 401)
+        for _ in range(2):
+            j = await (await self.get("/losses", TOKEN)).json()
+        self.assertEqual((len(reads), j["complete"], [(r["slug"], r["loss"]) for r in j["losses"]]), (1, True, [("gone", 9.0)]))
+        self.assertTrue((await self.wait_for(TOKEN))["history"])
+
+
+for _n in ("asyncSetUp", "asyncTearDown", "start", "get", "wait_for"):
+    setattr(LossesEndpointTests, _n, getattr(SecondAccountTests, _n))
 
 
 class OrderTests(unittest.IsolatedAsyncioTestCase):

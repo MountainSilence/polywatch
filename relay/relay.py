@@ -40,6 +40,8 @@ ACTIVITIES_PATH = "/v1/portfolio/activities"
 CLOSED_WINDOW = 8 * 3600      # how long a closed position stays in the list (Rob, 2026-12-30)
 CLOSED_POLL_SECONDS = 60      # activity is read at most this often, and at once when the set of held markets changes
 CLOSED_MAX_PAGES = 5
+LOSSES_SECONDS = 300             # the all-time losses are worked out again at most this often, and when the held set changes
+LOSSES_MAX_PAGES = 200           # pages of 100 activities; more than this and the history is reported as cut off
 MAX_PAGES = 20
 
 MONEY_FIELDS = ("cost", "avgPx", "costPerShare", "baseCost", "cashValue", "realized", "fees")
@@ -223,6 +225,10 @@ class Account:
         self.closed_held = None      # the held markets at that read
         self.closed_shapes = set()   # activity kinds whose field types have been logged
         self.closed_log = None       # closed count / errors, to log only on change
+        self.losses = None           # the last /losses answer: {"rows", "since", "complete"}
+        self.losses_at = None        # monotonic time it was worked out
+        self.losses_held = None      # the held markets then
+        self.losses_lock = None      # one history read at a time
 
 
 class State(Account):
@@ -399,6 +405,27 @@ def _sold_side(trade):
     return None
 
 
+def _settlement(body):
+    """{qty, cost|None, pnl, side, meta} of a position resolution, or None when nothing was held or the result can't be told."""
+    before = body.get("beforePosition") if isinstance(body.get("beforePosition"), dict) else {}
+    after = body.get("afterPosition") if isinstance(body.get("afterPosition"), dict) else {}
+    q = _num(before.get("netPositionDecimal", before.get("netPosition")))
+    if not q:
+        return None                       # nothing was held at settlement (sold earlier: the trades cover it)
+    cost = _num(before.get("cost"))
+    cost = None if cost is None else float(abs(cost))
+    r0, r1 = _num(before.get("realized")), _num(after.get("realized"))
+    pnl = None if r1 is None else float(r1 - (r0 or 0))
+    winner = str(body.get("side", "")).upper()
+    won = None if ("LONG" in winner) == ("SHORT" in winner) else ("LONG" in winner) == (q > 0)
+    if not pnl and won is not None and cost is not None:
+        pnl = float(abs(q)) - cost if won else -cost     # no realized figure: each winning contract pays $1
+    if pnl is None:
+        return None
+    meta = before.get("marketMetadata") or after.get("marketMetadata")
+    return {"qty": float(abs(q)), "cost": cost, "pnl": pnl, "side": "YES" if q > 0 else "NO", "meta": meta if isinstance(meta, dict) else None}
+
+
 def parse_closed(activities, held, now):
     """{slug: {result, cost, pnl, at, side, meta}} for positions closed within CLOSED_WINDOW.
     held is {slug: side}. A held market is listed only for the other side (sold, then bought the opposite side).
@@ -434,24 +461,11 @@ def parse_closed(activities, held, now):
         e["side"], e["meta"] = e["side"] or side, e["meta"] or meta
 
     for slug, body, at in res:
-        before = body.get("beforePosition") if isinstance(body.get("beforePosition"), dict) else {}
-        after = body.get("afterPosition") if isinstance(body.get("afterPosition"), dict) else {}
-        q = _num(before.get("netPositionDecimal", before.get("netPosition")))
-        if not q:
-            continue                      # nothing was held at settlement (sold earlier: the trades cover it)
-        cost = _num(before.get("cost"))
-        cost = None if cost is None else float(abs(cost))
-        r0, r1 = _num(before.get("realized")), _num(after.get("realized"))
-        pnl = None if r1 is None else float(r1 - (r0 or 0))
-        winner = str(body.get("side", "")).upper()
-        won = None if ("LONG" in winner) == ("SHORT" in winner) else ("LONG" in winner) == (q > 0)
-        if not pnl and won is not None and cost is not None:
-            pnl = float(abs(q)) - cost if won else -cost     # no realized figure: each winning contract pays $1
-        if pnl is None:
+        got = _settlement(body)
+        if got is None:
             continue
-        result = "won" if pnl > 0.005 else "lost" if pnl < -0.005 else "settled"
-        meta = before.get("marketMetadata") or after.get("marketMetadata")
-        add(slug, result, cost, pnl, at, "YES" if q > 0 else "NO", meta if isinstance(meta, dict) else None)
+        result = "won" if got["pnl"] > 0.005 else "lost" if got["pnl"] < -0.005 else "settled"
+        add(slug, result, got["cost"], got["pnl"], at, got["side"], got["meta"])
     for slug, body, at in sales:
         if body.get("id") in settled_by or any(w in str(body.get("state", "")) for w in ("BUSTED", "REJECTED")):
             continue
@@ -461,6 +475,195 @@ def parse_closed(activities, held, now):
         cost = _num(body.get("costBasis"))
         add(slug, "sold", None if cost is None else float(abs(cost)), float(pnl), at, _sold_side(body))
     return out
+
+
+def _price(total, qty):
+    """total dollars over contracts as a price, or None when it can't be one."""
+    if total is None or not qty or qty <= 0:
+        return None
+    p = total / qty
+    return p if 0 < p <= 1.0001 else None
+
+
+def parse_losses(activities):
+    """[{slug, side|None, how: "lost"|"sold", bought|None, at, odds|None, exit|None, loss, cost|None, meta}], newest close first.
+    One row per stay in a market (opened, then closed out) that lost money: a losing settlement and/or sales at a loss, added up. Sales at a gain
+    are left out, not netted against them. odds = the average price paid for the side held (0-1); exit = the average price of the losing sales."""
+    events, settled_by = [], set()
+    for a in activities:
+        body, at = _when(a)
+        if body is None or at is None or not body.get("marketSlug"):
+            continue
+        settle = a["type"] == "ACTIVITY_TYPE_POSITION_RESOLUTION"
+        if settle and body.get("tradeId"):
+            settled_by.add(body["tradeId"])
+        if not settle:
+            made = _parse_dt(body.get("createTime"))
+            at = made.timestamp() if made else at
+        events.append((at, settle, body))
+    events.sort(key=lambda e: (e[0], e[1]))
+    stays, rows = {}, []
+
+    def new():
+        return {"open": 0.0, "bought": None, "paid": 0.0, "got": 0.0, "side": None, "meta": None,
+                "loss": 0.0, "cost": 0.0, "no_cost": False, "lqty": 0.0, "sold_qty": 0.0, "sold_for": 0.0, "at": None, "how": None}
+
+    def lose(st, at, how, qty, cost, pnl):
+        st["loss"] -= pnl
+        st["at"], st["how"] = int(at), how
+        if cost is None:
+            st["no_cost"] = True
+        else:
+            st["cost"] += cost
+            st["lqty"] += qty or 0
+
+    def close(slug):
+        st = stays.pop(slug, None)
+        if not st or st["loss"] <= 0.005:
+            return
+        cost = None if st["no_cost"] else st["cost"]
+        odds = _price(cost, st["lqty"])            # what the exchange says the lost contracts cost
+        if odds is None and st["got"] and st["side"]:      # else from the buys seen (trade prices are the YES price)
+            p = st["paid"] / st["got"]
+            odds = p if st["side"] == "YES" else 1 - p
+        rows.append({"slug": slug, "side": st["side"], "how": st["how"], "bought": None if st["bought"] is None else int(st["bought"]), "at": st["at"],
+                     "odds": odds, "exit": _price(st["sold_for"], st["sold_qty"]) if st["how"] == "sold" else None,
+                     "loss": st["loss"], "cost": cost, "meta": st["meta"]})
+
+    for at, settle, body in events:
+        slug = body["marketSlug"]
+        if settle:
+            got = _settlement(body)
+            if got is not None:
+                st = stays.setdefault(slug, new())
+                st["side"], st["meta"] = got["side"], got["meta"] or st["meta"]
+                if got["pnl"] < -0.005:
+                    lose(st, at, "lost", got["qty"], got["cost"], got["pnl"])
+            close(slug)
+            continue
+        if body.get("id") in settled_by or any(w in str(body.get("state", "")) for w in ("BUSTED", "REJECTED")):
+            continue
+        qty, price, pnl = _num(body.get("qtyDecimal", body.get("qty"))), _num(body.get("price")), _num(body.get("realizedPnl"))
+        qty = None if qty is None else float(abs(qty))
+        price = None if price is None else float(price)
+        order = body.get("aggressor" if body.get("isAggressor") else "passive")
+        intent = str(order.get("intent", "")) if isinstance(order, dict) else ""
+        st = stays.get(slug)
+        if not pnl and not intent.endswith(("SELL_LONG", "SELL_SHORT")):   # a buy
+            st = stays.setdefault(slug, new())
+            if st["bought"] is None:
+                st["bought"] = at
+            if intent.endswith("BUY_LONG"):
+                st["side"] = "YES"
+            elif intent.endswith("BUY_SHORT"):
+                st["side"] = "NO"
+            if qty:
+                st["open"] += qty
+                if price is not None:
+                    st["paid"] += price * qty
+                    st["got"] += qty
+            continue
+        st = stays.setdefault(slug, new())      # a sale (or anything that reduced the position)
+        st["side"] = _sold_side(body) or st["side"]
+        if pnl and pnl < -0.005:
+            cost = _num(body.get("costBasis"))
+            cost = None if cost is None else float(abs(cost))
+            lose(st, at, "sold", qty, cost, float(pnl))
+            if cost is not None and qty:
+                st["sold_qty"] += qty
+                st["sold_for"] += cost + float(pnl)
+        if qty and st["open"] > 0:
+            st["open"] -= qty
+            if st["open"] <= 0.001:
+                close(slug)
+    for slug in list(stays):
+        close(slug)
+    return sorted(rows, key=lambda r: -r["at"])
+
+
+async def read_history(cfg, key, session, key_id=None):
+    """(every activity of the account, whether that is all the API has)."""
+    items, cursor, seen = [], None, set()
+    for _ in range(LOSSES_MAX_PAGES):
+        headers = sign_headers(key_id or cfg.key_id, key, "GET", ACTIVITIES_PATH)
+        params = {"limit": "100"}
+        if cursor:
+            params["cursor"] = cursor
+        for wait in (*LOOKUP_RETRY_SECONDS, None):
+            async with session.get(cfg.api_base + ACTIVITIES_PATH, headers=headers, params=params) as r:
+                if r.status == 429 and wait is not None:
+                    await asyncio.sleep(wait)
+                    continue
+                if r.status != 200:
+                    raise UpstreamError(r.status)
+                payload = await r.json(content_type=None)
+                break
+        page = payload.get("activities") if isinstance(payload, dict) else None
+        if not isinstance(page, list):
+            raise ValueError("no activities field")
+        items += page
+        cursor = payload.get("nextCursor")
+        if not cursor or payload.get("eof") is True:
+            return items, True
+        if cursor in seen:
+            break
+        seen.add(cursor)
+    return items, False
+
+
+async def losses(request):
+    """All past losses of the account whose full token this is; read from its activity history when asked."""
+    app = request.app
+    cfg, state = app["cfg"], app["state"]
+    nostore = {"Cache-Control": "no-store"}
+    acct = _account(request)
+    if acct is None:
+        return web.json_response({"error": "unauthorized"}, status=401, headers=nostore)
+    key, key_id = (app.get("key"), None) if acct is state else (app.get("ryan_key"), cfg.ryan_key_id)
+    if key is None:
+        return web.json_response({"error": "off"}, status=503, headers=nostore)
+    if acct.losses_lock is None:
+        acct.losses_lock = asyncio.Lock()
+    async with acct.losses_lock:
+        held = frozenset((s, p.get("side")) for s, p in acct.positions.items())
+        if acct.losses is None or time.monotonic() - acct.losses_at > LOSSES_SECONDS or held != acct.losses_held:
+            try:
+                items, complete = await read_history(cfg, key, app["session"], key_id)
+                rows = parse_losses(items)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                log.info("%slosses unavailable: %s", acct.label, f"status {e.status}" if isinstance(e, UpstreamError) else type(e).__name__)
+                return web.json_response({"error": "unavailable"}, status=503, headers=nostore)
+            times = [t for t in (_when(a)[1] for a in items) if t is not None]
+            acct.losses = {"rows": rows, "since": int(min(times)) if times else None, "complete": complete}
+            acct.losses_at, acct.losses_held = time.monotonic(), held
+            log.info("%slosses: rows=%d activities=%d complete=%s no_odds=%d no_bought=%d", acct.label, len(rows), len(items), complete,
+                     sum(r["odds"] is None for r in rows), sum(r["bought"] is None for r in rows))
+    rows = acct.losses["rows"]
+    for r in rows:
+        ev = (r["meta"] or {}).get("eventSlug")
+        if isinstance(ev, str) and ev:
+            state.event_of[r["slug"]] = ev
+    await resolve(app, [r["slug"] for r in rows], acct)
+    out = []
+    for r in rows:
+        slug, side = r["slug"], r["side"]
+        title, outcome = _title_outcome(r["meta"] or {})
+        if slug in state.names:
+            title, outcome = state.names[slug][0], state.names[slug][1]
+        if slug in state.sport_names:
+            title, outcome = state.sport_names[slug][side] if side else (state.sport_names[slug]["YES"][0], "")
+        q = {"slug": slug, "title": title or slug, "outcome": outcome, "side": side, "how": r["how"], "bought": r["bought"], "at": r["at"],
+             "odds": None if r["odds"] is None else round(r["odds"], 4), "exit": None if r["exit"] is None else round(r["exit"], 4),
+             "loss": round(r["loss"], 4), "cost": None if r["cost"] is None else round(r["cost"], 4)}
+        if state.event_of.get(slug):
+            q["event"] = state.event_of[slug]
+        out.append(q)
+    resp = web.Response(text=json.dumps({"losses": out, "since": acct.losses["since"], "complete": acct.losses["complete"]}, separators=(",", ":")),
+                        content_type="application/json", headers=nostore)
+    resp.enable_compression()
+    return resp
 
 
 async def fetch_activities(cfg, key, session, key_id=None):
@@ -1950,7 +2153,7 @@ async def positions(request):
         q["m"] = held_market(state, k)   # the whole market's open interest and turnover; null = not known (yet)
         held[k] = q
     body = {"asOf": int(acct.ok_epoch), "positions": held, "balance": acct.balance if cash_fresh else None,
-            "closed": closed_rows(state, acct)}
+            "closed": closed_rows(state, acct), "history": True}   # history: /losses is there to be asked
     if acct is state and cfg.max_trade and request.app.get("key") is not None:
         body["trade"] = {"max": cfg.max_trade}   # only the first account's full token may place orders; the page shows paper for everyone else
     if acct is state and state.stops is not None:
@@ -2243,6 +2446,7 @@ def start_second_account(app):
     except Exception as e:
         log.error("second account: PM_SECRET_RYAN could not be loaded: %s", type(e).__name__)
         return
+    app["ryan_key"] = key
     app[acct.task] = asyncio.create_task(poll_loop(app, acct, key, cfg.ryan_key_id))
     log.info("second account: ready")
 
@@ -2271,6 +2475,7 @@ def make_app(cfg=None):
     app.router.add_post("/stop", stop_set)
     app.router.add_post("/stop/remove", stop_remove)
     app.router.add_get("/books", books)
+    app.router.add_get("/losses", losses)
     app.router.add_get("/rows", rows)
     app.router.add_get("/rowlist", rowlist_endpoint)
     app.router.add_route("OPTIONS", "/{tail:.*}", preflight)

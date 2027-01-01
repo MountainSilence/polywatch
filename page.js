@@ -297,8 +297,9 @@ let stops=null,stopInfo=null;  // stops: slug -> the relay's record (owner's tok
 let pos=null,bal=null,hstate='off',trade=null,shut=[],shutOpen=false;  // shut: positions closed in the last 8 hours; its section starts folded on every opening  // trade: {max} when the relay will place real orders for this token (the owner's only)  // pos: slug -> {side, qty, cost, name}; null = none to show (no token, token refused, or no answer yet); a failed request keeps the last ones
 // a failed request keeps the last positions (and cash, closed, trade): okAt = when the last good answer arrived, posAsOf = the time its figures are from, posFail = the latest request failed
 let okAt=0,posAsOf=0,posFail=false;
+let history_=false,lossOpen=false,lossData=null,lossAt=0,lossBusy=false,lossFail=false;  // all-time losses: asked of the relay only when its section is opened
 const STALE_NOTE=30000;  // how long without a good answer before the bar says so
-const forget=()=>{stops=null;stopInfo=null;shut=[];pos=null;bal=null;trade=null;posFail=false;okAt=0};
+const forget=()=>{history_=false;lossData=null;lossOpen=false;lossFail=false;stops=null;stopInfo=null;shut=[];pos=null;bal=null;trade=null;posFail=false;okAt=0};
 const tok=()=>{try{return localStorage.getItem(TK)||''}catch(e){return ''}};
 async function pull(){
   const t=tok();if(!t||rrScope==='public'){forget();hstate='off';return}  // a public token (a view for someone else) has no positions to show
@@ -310,7 +311,7 @@ async function pull(){
     if(!r.ok)throw 0;
     const j=await r.json();
     if(!j||!j.positions||typeof j.positions!=='object'||Date.now()/1000-j.asOf>600)throw 0;
-    shut=Array.isArray(j.closed)?j.closed:[];pos=j.positions;bal=j.balance&&typeof j.balance==='object'?j.balance:null;hstate='ok';trade=j.trade&&+j.trade.max>0?{max:+j.trade.max}:null;stops=j.stops&&typeof j.stops==='object'?j.stops:null;stopInfo=j.stopInfo||null;okAt=Date.now();posAsOf=+j.asOf;posFail=false;  // bal: cash fields from the account balance (dollars)
+    shut=Array.isArray(j.closed)?j.closed:[];history_=j.history===true;pos=j.positions;bal=j.balance&&typeof j.balance==='object'?j.balance:null;hstate='ok';trade=j.trade&&+j.trade.max>0?{max:+j.trade.max}:null;stops=j.stops&&typeof j.stops==='object'?j.stops:null;stopInfo=j.stopInfo||null;okAt=Date.now();posAsOf=+j.asOf;posFail=false;  // bal: cash fields from the account balance (dollars)
   }catch(e){if(t!==tok())return;posFail=true;if(!pos)hstate='bad'}finally{clearTimeout(to)}
 }
 const el=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e};
@@ -416,18 +417,55 @@ function shutEl(){
   }
   return box;
 }
+// every past loss (settled, or sold at a loss), newest first under a line per month; folded on every opening of the page
+async function pullLosses(){
+  const t=tok();if(!t||lossBusy)return;lossBusy=true;lossFail=false;heldRender();
+  const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),45000);
+  try{
+    const r=await fetch(RELAY+'/losses',{headers:{Authorization:'Bearer '+t},cache:'no-store',signal:ctl.signal});
+    if(!r.ok)throw 0;
+    const j=await r.json();
+    if(!j||!Array.isArray(j.losses))throw 0;
+    if(t===tok()){lossData=j;lossAt=Date.now()}
+  }catch(e){lossFail=true}finally{clearTimeout(to);lossBusy=false;heldRender()}
+}
+const mday=t=>new Date(t*1000).toLocaleDateString('en-US',{month:'short',day:'numeric'});
+const lossOdds=p=>String(Math.round(p*100));
+function lossEl(){
+  const box=el('div','cl ls'),rows=lossData?lossData.losses:null,sum=a=>a.reduce((n,c)=>n+(+c.loss||0),0);
+  const bar=el('button','cbar lbar');bar.type='button';bar.setAttribute('aria-expanded',String(lossOpen));
+  bar.append(el('span','ar',lossOpen?'\u25be':'\u25b8'),el('b',null,rows?rows.length+(rows.length===1?' loss':' losses'):'Losses'),
+    el('span','sub',rows&&!lossData.complete&&lossData.since?'since '+mday(lossData.since):'all time'),el('span','cpl'+(rows&&rows.length?' l':''),rows&&rows.length?'\u2212'+money(sum(rows)):''));
+  bar.onclick=()=>{lossOpen=!lossOpen;if(lossOpen&&(!lossData||Date.now()-lossAt>300000))pullLosses();else heldRender()};box.append(bar);
+  if(!lossOpen)return box;
+  if(!rows){const m=el('button','lmsg',lossFail?'Couldn\u2019t load the history. Tap to try again.':'Reading your history\u2026');m.type='button';if(lossFail)m.onclick=pullLosses;box.append(m);return box}
+  if(!rows.length){box.append(el('div','lmsg','No losses in your history.'));return box}
+  const h=el('div','g lg ch');h.append(el('span'),el('span',null,'BOUGHT'),el('span',null,'ODDS'),el('span',null,'LOSS'));box.append(h);
+  const month=c=>new Date(c.at*1000).toLocaleDateString('en-US',{month:'long',year:'numeric'}).toUpperCase();
+  let mk=null;
+  for(const c of rows){
+    if(month(c)!==mk){mk=month(c);const d=el('div','mo');d.append(el('span',null,mk),el('b',null,'\u2212'+money(sum(rows.filter(x=>month(x)===mk)))));box.append(d)}
+    const r=el(c.event?'a':'div','g lg cr');if(c.event){r.href='https://polymarket.us/event/'+encodeURIComponent(c.event)+'?marketSlug='+encodeURIComponent(c.slug);r.target='_blank';r.rel='noopener noreferrer'}
+    const nm=el('span','nm',c.outcome?c.title+': '+c.outcome:c.title);if(c.side)nm.append(' ',el('span','tg '+c.side.toLowerCase(),c.side));
+    nm.append(el('div','wh',(c.how==='sold'?'Sold ':'Lost ')+mday(c.at)+(c.how==='sold'&&c.exit!=null?' at '+lossOdds(c.exit):'')));
+    const lv=el('span','lv','\u2212'+money(+c.loss));if(c.cost!=null)lv.append(el('i',null,'of '+money(+c.cost)));
+    r.append(nm,el('span','bd',c.bought?mday(c.bought):'\u2013'),el('span','od2',c.odds==null?'\u2013':lossOdds(c.odds)),lv);box.append(r);
+  }
+  if(lossData.since)box.append(el('div','lmsg','History goes back to '+new Date(lossData.since*1000).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})+'.'));
+  return box;
+}
 const oldNote=()=>posFail&&!!pos&&Date.now()-okAt>STALE_NOTE;
 const asOfText=()=>{const d=new Date(posAsOf*1000);return (d.toDateString()===new Date().toDateString()?'':d.toLocaleDateString('en-US',{month:'short',day:'numeric'})+', ')+d.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})};
 let heldSig='',shading=false;  // shading: the held panel is opening or closing
 // after a refresh: redraw the held list only when a number changed, or the time-left labels may have (every 15 s); a redraw of the rows calls heldRender itself
-function heldUpdate(){seedOdds();const s=JSON.stringify([hstate,oldNote(),bal,pos,shut,stops,odds,pos&&Object.keys(pos).map(heldM),Math.floor(Date.now()/15000)]);if(s!==heldSig){heldSig=s;heldRender()}}
+function heldUpdate(){seedOdds();const s=JSON.stringify([hstate,oldNote(),bal,pos,shut,history_,stops,odds,pos&&Object.keys(pos).map(heldM),Math.floor(Date.now()/15000)]);if(s!==heldSig){heldSig=s;heldRender()}}
 function heldRender(){
   if(shading)return;
   seedOdds();
   document.querySelectorAll('.mine').forEach(x=>x.remove());document.querySelectorAll('.rw.own').forEach(x=>x.classList.remove('own'));
   const box=$('held');if(!box)return;
   const L=pos?Object.entries(pos).map(([slug,p])=>({slug,side:p.side,title:p.title||slug,outcome:p.outcome||'',cost:+p.cost,win:(+p.qty)-(+p.cost),qty:+p.qty,event:typeof p.event==='string'?p.event:'',odds:odds[slug]==null?null:Math.round(odds[slug]*100),val:Number.isFinite(+p.value)&&p.value!==null?+p.value:(odds[slug]==null?null:(+p.qty)*odds[slug])})).filter(p=>(p.side==='YES'||p.side==='NO')&&p.win>0.005):[];  // win = profit if it settles our way: contracts x $1 minus what we paid
-  if(!L.length&&!shut.length){box.replaceChildren();if(hstate==='denied')box.append(el('div','hoff','positions unavailable \u00b7 check the token in the menu'));else if(hstate==='bad')box.append(el('div','hoff','positions unavailable \u00b7 reconnecting'));return}
+  if(!L.length&&!shut.length&&!history_){box.replaceChildren();if(hstate==='denied')box.append(el('div','hoff','positions unavailable \u00b7 check the token in the menu'));else if(hstate==='bad')box.append(el('div','hoff','positions unavailable \u00b7 reconnecting'));return}
   const wt=L.reduce((a,p)=>a+p.win,0),ct=L.reduce((a,p)=>a+p.cost,0);L.forEach(p=>p.pct=p.win/wt*100);
   const pc=p=>p.pct<1?'<1%':Math.round(p.pct)+'%',risk=p=>p.odds!==null&&p.odds<RISKPX*100;  // at risk: the side we hold has slipped below 70% (Rob's call; the scan's own window is still 75%)
   const rows={};document.querySelectorAll('.rw[data-s]').forEach(r=>rows[r.dataset.s]=r);
@@ -455,6 +493,7 @@ function heldRender(){
   const ga=(cls,href,...kids)=>{if(!href)return g(cls,...kids);const d=el('a','g '+cls);d.href=href;d.target='_blank';d.rel='noopener noreferrer';d.append(...kids);return d};  // a whole row as a link (opens in a new tab, like the rows below)
   const mkt=p=>{if(p.event)return 'https://polymarket.us/event/'+encodeURIComponent(p.event)+'?marketSlug='+encodeURIComponent(p.slug);const a=document.querySelector(`.rw[data-s="${CSS.escape(p.slug)}"] a.pick`);return a?a.href:null};  // the market's page: from the event slug the relay sends, else the link of the same row below
   if(shut.length)list.append(shutEl());
+  if(history_)list.append(lossEl());
   if(L.length)list.append(g('hh2',el('span'),el('span',null,'ODDS'),el('span',null,'IN'),el('span',null,'WIN')));
   const gk=p=>{if(!p.end)return Infinity;return Math.floor(p.end/60)+(new Date(p.end*1000).getMinutes()===59?1:0)};  // end time to the minute, :59 snapped forward a minute: the same "group time" the rows use
   L.sort((a,b)=>gk(a)-gk(b)||a.win-b.win||a.cost-b.cost);  // soonest end first; if the same time, the least money to win first; no end time last
