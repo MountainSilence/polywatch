@@ -82,10 +82,10 @@ WIN = {"m4": 15.7, "m3": 20.0, "m2": 8.0, "off-page": 410.0, "off-a": 10.0, "off
 NAMES = {"Top Ne": "m4", "Oracle": "m3", "The Vo": "m2", "Fed ho": "off-page", "Alpha ": "off-a", "Beta m": "off-b", "Gamma ": "off-c"}
 OFF_END = {"off-page": int(time.time()) + 5400}  # relay end times of the off-page positions, as the fake relay sends them (the sort scenario adds two)
 def lab(e, ago=0):
-    """A divider's right side: the clock time and time left, both of the group time (:59 snapped forward), rounded down like the rows' bars."""
+    """A divider's clock time and time left, both of the group time (:59 snapped forward), rounded down like the rows' bars."""
     now = time.time() - ago; g = (e // 60 + (1 if time.localtime(e).tm_min == 59 else 0)) * 60; t = time.localtime(g); m = int((g - now) // 60)
     span = "ended" if e <= now else "<1m" if m < 1 else f"{m}m" if m < 60 else f"{m // 60}h" if m < 2880 else f"{m // 1440}d"
-    return f"{t.tm_hour % 12 or 12}:{t.tm_min:02d} {'AM' if t.tm_hour < 12 else 'PM'} \u00b7 {span}"
+    return f"{t.tm_hour % 12 or 12}:{t.tm_min:02d} {'AM' if t.tm_hour < 12 else 'PM'}", span
 def order_check(pg, what):
     """The held list is ordered by end time (to the minute, :59 snapped forward; soonest first), then least money to win; each name ends with its time left."""
     rows = pg.evaluate("()=>[...document.querySelectorAll('.hv2 .hr')].map(r=>({name:r.querySelector('.nm').textContent}))")
@@ -103,13 +103,15 @@ def order_check(pg, what):
     def seq_at(ago):
         out, prev = [], None
         for k in got:
-            if gk(end[k]) != prev: out.append([day(end[k]), lab(end[k], ago)]); prev = gk(end[k])
+            if gk(end[k]) != prev:
+                clock, span = lab(end[k], ago); total = "$" + format(int(sum(WIN[x] for x in got if gk(end[x]) == gk(end[k])) + .5), ",")
+                out.append([f"{day(end[k])} \u00b7 {clock}", f"{total} \u00b7 {span}"]); prev = gk(end[k])
             out.append(k)
         return out
     got_seq = [x["dv"] if "dv" in x else next(v for k, v in NAMES.items() if x["name"].startswith(k)) for x in seq]
-    check(f"{what}: one bar before each end time: the day, then clock time and time left", got_seq in (seq_at(0), seq_at(20)), (got_seq, seq_at(0)))  # the list is redrawn at least every 15 s, so a label may lag a minute that just turned
+    check(f"{what}: one bar before each end time: the day and clock time, then the total to win and time left", got_seq in (seq_at(0), seq_at(20)), (got_seq, seq_at(0)))  # the list is redrawn at least every 15 s, so a label may lag a minute that just turned
     dvs = [x for x in seq if "dv" in x]
-    check(f"{what}: bars run edge to edge with one text color and the old height", all(x["l"] == 10 and x["r"] == 420 and x["h"] == 18 and x["cols"] == 1 for x in dvs), dvs)
+    check(f"{what}: bars run edge to edge at the old height, the total in the win color", all(x["l"] == 10 and x["r"] == 420 and x["h"] == 18 and x["cols"] <= 2 for x in dvs), dvs)
     pg.evaluate("()=>{document.querySelector('details.hd2').open=false}")
 
 ok = True
