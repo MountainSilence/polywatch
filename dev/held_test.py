@@ -78,6 +78,7 @@ def run(br, mode, token=TOKEN, query="", https=False):
 
 
 import re, time
+def kf(v): return f"${v/1000:.1f}K" if v >= 1000 else "$" + format(int(v + .5), ",")  # the list's short form
 WIN = {"m4": 15.7, "m3": 20.0, "m2": 8.0, "off-page": 410.0, "off-a": 10.0, "off-b": 12.0, "off-c": 390.0}  # contracts - cost: what each position wins
 NAMES = {"Top Ne": "m4", "Oracle": "m3", "The Vo": "m2", "Fed ho": "off-page", "Alpha ": "off-a", "Beta m": "off-b", "Gamma ": "off-c"}
 OFF_END = {"off-page": int(time.time()) + 5400}  # relay end times of the off-page positions, as the fake relay sends them (the sort scenario adds two)
@@ -105,9 +106,9 @@ def order_check(pg, what):
         out, prev = [], None
         for k in got:
             if gk(end[k]) != prev:
-                clock, span = lab(end[k], ago); total = "$" + format(int(sum(payload(extra=True)["positions"][x]["qty"] for x in got if gk(end[x]) == gk(end[k]) and x not in atrisk) + .5), ",")
+                clock, span = lab(end[k], ago); total = kf(sum(payload(extra=True)["positions"][x]["qty"] for x in got if gk(end[x]) == gk(end[k]) and x not in atrisk))
                 lost = sum(payload(extra=True)["positions"][x]["cost"] for x in got if gk(end[x]) == gk(end[k]) and x in atrisk)
-                out.append([f"{day(end[k])} \u00b7 {clock}", (f"\u2212${int(lost + .5):,} \u00b7 " if lost else "") + f"{total} \u00b7 {span}"]); prev = gk(end[k])
+                out.append([f"{day(end[k])} \u00b7 {clock}", (f"\u2212{kf(lost)} \u00b7 " if lost else "") + f"{total} \u00b7 {span}"]); prev = gk(end[k])
             out.append(k)
         return out
     got_seq = [x["dv"] if "dv" in x else next(v for k, v in NAMES.items() if x["name"].startswith(k)) for x in seq]

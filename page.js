@@ -487,7 +487,7 @@ function heldRender(){
   if(pv!==null)sm.append(money(pv)+' value',dot());
   if(cash!==null)sm.append(money(cash)+' cash',dot());
   if(nrisk){const k=el('span','rk');k.append(warnEl('warning'),' '+nrisk+' at risk');sm.append(k)}else sm.append(el('span','ok','\u2713 none at risk'));
-  const iv=(cost,v)=>{const w=el('span','iv');w.append(el('span',null,money(cost)));if(v!==null)w.append(el('small',v>cost+1?'up':v<cost-1?'dn':'',money(v)));return w};  // amount in, with what it is worth now underneath
+  const iv=(cost,v)=>{const w=el('span','iv');w.append(el('span',null,kfmt(cost)));if(v!==null)w.append(el('small',v>cost+1?'up':v<cost-1?'dn':'',kfmt(v)));return w};  // amount in, with what it is worth now underneath
   const wn=(a,b)=>{const w=el('span','wn');w.append(el('span',null,a),el('span','sh',b));return w};  // win $ with its share of the total win underneath, small
   const list=el('div','hv2'),g=(cls,...kids)=>{const d=el('div','g '+cls);d.append(...kids);return d};
   const ga=(cls,href,...kids)=>{if(!href)return g(cls,...kids);const d=el('a','g '+cls);d.href=href;d.target='_blank';d.rel='noopener noreferrer';d.append(...kids);return d};  // a whole row as a link (opens in a new tab, like the rows below)
@@ -501,13 +501,13 @@ function heldRender(){
   const dl=p=>{if(!p.end)return 'NO END TIME';const d=new Date((p.end+(new Date(p.end*1000).getMinutes()===59?60:0))*1000);return d.toDateString()===new Date().toDateString()?'TODAY':DN[d.getDay()]+' '+MN[d.getMonth()]+' '+d.getDate()};
   let pk=null;
   for(const p of L){
-    if(gk(p)!==pk){pk=gk(p);const d=el('div','dv'),t=pk*60,s=el('span');d.append(el('span',null,dl(p)+(p.end?' \u00b7 '+jclock(new Date(t*1000)):'')));const lost=L.reduce((a,x)=>gk(x)===pk&&risk(x)?a+x.cost:a,0);if(lost)s.append(el('u',null,'\u2212'+money(lost)),' \u00b7 ');s.append(el('i',null,money(L.reduce((a,x)=>gk(x)===pk&&!risk(x)?a+x.cost+x.win:a,0))));if(p.end)s.append(' \u00b7 ',el('b',null,left(p.end,t)));d.append(s);list.append(d)}  // a bar per end time: the day and clock time at the left; at the right the cash the group's positions pay back if they win (put in plus winnings; at-risk ones left out), in front of that what was put into the at-risk ones (lost if they lose), then the time left; a day with several end times repeats
+    if(gk(p)!==pk){pk=gk(p);const d=el('div','dv'),t=pk*60,s=el('span');d.append(el('span',null,dl(p)+(p.end?' \u00b7 '+jclock(new Date(t*1000)):'')));const lost=L.reduce((a,x)=>gk(x)===pk&&risk(x)?a+x.cost:a,0);if(lost)s.append(el('u',null,'\u2212'+kfmt(lost)),' \u00b7 ');s.append(el('i',null,kfmt(L.reduce((a,x)=>gk(x)===pk&&!risk(x)?a+x.cost+x.win:a,0))));if(p.end)s.append(' \u00b7 ',el('b',null,left(p.end,t)));d.append(s);list.append(d)}  // a bar per end time: the day and clock time at the left; at the right the cash the group's positions pay back if they win (put in plus winnings; at-risk ones left out), in front of that what was put into the at-risk ones (lost if they lose), then the time left; a day with several end times repeats
     const od=el('span','od'+(risk(p)?' lo':'')),ent=Math.round(p.cost/p.qty*100);
     od.append(el('span',null,p.odds===null?'\u2013':String(p.odds)));
     if(p.odds!==null){const d=p.odds-ent;od.append(el('em','dl'+(d<-1?' dn':d>1?' up':''),'('+(d>0?'+':d<0?'\u2212':'\u00b1')+Math.abs(d)+')'))}
-    const hr=ga('hr'+(risk(p)?' risk':''),mkt(p),nameEl(p),od,iv(p.cost,p.val),wn(money(p.win),pc(p)));hr.dataset.p=p.slug;list.append(hr);
+    const hr=ga('hr'+(risk(p)?' risk':''),mkt(p),nameEl(p),od,iv(p.cost,p.val),wn(kfmt(p.win),pc(p)));hr.dataset.p=p.slug;list.append(hr);
   }
-  if(L.length)list.append(ga('ht','https://polymarket.us/portfolio',el('span','nm','Total \u00b7 '+L.length+' position'+(L.length===1?'':'s')),el('span','od',wodds===null?'\u2013':String(wodds)),iv(ct,L.every(p=>p.val!==null)?L.reduce((a,p)=>a+p.val,0):null),wn(money(wt),'100%')));
+  if(L.length)list.append(ga('ht','https://polymarket.us/portfolio',el('span','nm','Total \u00b7 '+L.length+' position'+(L.length===1?'':'s')),el('span','od',wodds===null?'\u2013':String(wodds)),iv(ct,L.every(p=>p.val!==null)?L.reduce((a,p)=>a+p.val,0):null),wn(kfmt(wt),'100%')));
   if(oldNote())sum.append(el('span','old','Reconnecting \u00b7 positions as of '+asOfText()));  // inside the bar, so it shows with the list closed too
   stopBanners(sum);
   det.replaceChildren(sum);  // the list follows the bar instead of sitting inside it: the bar stays pinned, the list scrolls
