@@ -39,6 +39,7 @@ now = int(time.time())
 row = lambda slug, title, result, cost, pnl, ago: {"slug": slug, "title": title, "outcome": "", "result": result, "cost": cost, "pnl": pnl, "at": now - ago, "event": "ev-" + slug}
 CLOSED = [row("w", "Chiefs vs. Broncos: Chiefs", "won", 662, 119, 3600), row("s", "Fed decision in December: Hold", "sold", 540, 22, 9000),
           row("l", "Bitcoin above $100K on Dec 29", "lost", 543, -543, 12000)]
+CLOSED[0]["side"], CLOSED[2]["side"] = "YES", "NO"   # the middle one has no known side: no tag
 
 with sync_playwright() as p:
     br = p.chromium.launch()
@@ -50,6 +51,7 @@ with sync_playwright() as p:
     bar.click(); pg.wait_for_timeout(200)
     text = pg.locator(".cl").inner_text()
     check("a tap opens the rows", pg.locator(".cr").count() == 3 and all(x in text for x in ("WON", "SOLD", "LOST", "$781", "+$119", "$0", "\u2212$543")), text)
+    check("each row shows the side bought, when known", pg.evaluate("()=>[...document.querySelectorAll('.cr')].map(r=>(r.querySelector('.nm .tg')||{}).textContent||'')") == ["YES", "", "NO"])
     check("the block is above the open positions", pg.evaluate("()=>document.querySelector('.hv2').firstElementChild.classList.contains('cl')"))
     check("no sideways overflow", pg.evaluate("()=>document.documentElement.scrollWidth<=430"))
     if shot: pg.screenshot(path=shot, clip={"x": 0, "y": 0, "width": 430, "height": 420})

@@ -410,7 +410,9 @@ function shutEl(){
   const h=el('div','g ch');h.append(el('span'),el('span'),el('span',null,'IN'),el('span',null,'P / L'));box.append(h);
   for(const c of shut){
     const r=el(c.event?'a':'div','g cr');if(c.event){r.href='https://polymarket.us/event/'+encodeURIComponent(c.event)+'?marketSlug='+encodeURIComponent(c.slug);r.target='_blank';r.rel='noopener noreferrer'}
-    const nm=el('span','nm',c.outcome?c.title+': '+c.outcome:c.title);nm.append(el('div','wh',shutWhen(c.at)));
+    const nm=el('span','nm'),full=c.outcome?c.title+': '+c.outcome:c.title,cut=full.lastIndexOf(' ')+1;
+    if(c.side){const w=el('span','nw',full.slice(cut));w.append(el('span','tg '+c.side.toLowerCase(),c.side));nm.append(full.slice(0,cut),w)}else nm.append(full);  // the side bought, as on the open positions
+    nm.append(el('div','wh',shutWhen(c.at)));
     const res=el('span','res'+tone(+c.pnl));res.append(el('b',null,String(c.result).toUpperCase()));if(stops&&stops[c.slug]&&stops[c.slug].state==='sold'&&String(c.result).toLowerCase()==='sold')res.append(el('small','stm','STOP'));
     const iv=el('span','iv'),cost=c.cost===null?null:+c.cost;iv.append(el('span',null,cost===null?'\u2013':money(cost)));if(cost!==null)iv.append(el('small',null,money(Math.max(0,cost+(+c.pnl)))));
     r.append(nm,res,iv,el('span','pl'+tone(+c.pnl),signed(+c.pnl)));box.append(r);

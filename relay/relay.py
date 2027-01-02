@@ -749,6 +749,8 @@ def closed_rows(state, acct, now=None):
             title, outcome = state.sport_names[slug][side] if side else (state.sport_names[slug]["YES"][0], "")
         q = {"slug": slug, "title": title or slug, "outcome": outcome, "result": c["result"], "at": c["at"],
              "cost": None if c["cost"] is None else round(c["cost"], 4), "pnl": round(c["pnl"], 4)}
+        if side:
+            q["side"] = side          # which side of the market was bought
         ev = state.event_of.get(slug)
         if isinstance(ev, str) and ev:
             q["event"] = ev

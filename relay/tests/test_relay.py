@@ -373,6 +373,8 @@ class ClosedServedTests(unittest.TestCase):
                         for s, t in (("a", 1000), ("b", 2000), ("c", 1))}
         rows = relay.closed_rows(state, state, now=1000 + relay.CLOSED_WINDOW)
         self.assertEqual([r["slug"] for r in rows], ["b", "a"])
+        state.closed["a"]["side"], state.seen_side["b"] = "NO", "YES"
+        self.assertEqual({r["slug"]: r["side"] for r in relay.closed_rows(state, state, now=1000 + relay.CLOSED_WINDOW)}, {"a": "NO", "b": "YES"})
 
 
 class BooksTests(unittest.IsolatedAsyncioTestCase):
